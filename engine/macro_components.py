@@ -1,4 +1,4 @@
-"""CPI and GDP decomposition: dated weights, exact calendar comparisons, no fill."""
+"""CPI and GDP decomposition: dated weights and exact calendar comparisons."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -111,6 +111,22 @@ def cpi_effects(indexes, months=1, weights=None):
     effects['Headline CPI'] = headline
     effects['Unallocated difference'] = headline - effects[list(CPI_GROUPS)].sum(axis=1,min_count=len(CPI_GROUPS))
     return effects.rename(columns=CPI_GROUPS).dropna(subset=[*CPI_GROUPS.values()])
+
+
+def cpi_periods(indexes, observed=None):
+    """Build display periods, naming every value dependent on an interpolated index."""
+    periods = {}
+    for months in [1, 12]:
+        rates = calendar_change(indexes, months).rename(columns={**CPI_GROUPS, **CPI_DETAIL}) if not indexes.empty else pd.DataFrame()
+        effects = cpi_effects(indexes, months) if not indexes.empty else pd.DataFrame()
+        if observed is not None:
+            originals = [calendar_change(observed, months).rename(columns={**CPI_GROUPS, **CPI_DETAIL}), cpi_effects(observed, months)]
+            for values, original in zip([rates, effects], originals):
+                original = original.reindex(index=values.index, columns=values.columns)
+                dependent = values.notna() & original.isna()
+                values['Unofficial estimate'] = dependent.apply(lambda row: '; '.join(row.index[row]), axis=1)
+        periods[str(months)] = {'rates': rates, 'effects': effects}
+    return periods
 
 
 def parse_gdp(payload):

@@ -50,6 +50,15 @@ export function effectiveObservation(item, snapshot, now=new Date()) {
   }
   return o;
 }
+export function effectiveEstimate(item, snapshot, now=new Date()) {
+  const e=item.estimate,o=item.observation,time=now.getTime();
+  if(!e||!Number.isFinite(e.value)||item.live_ok!==true||o.status!=='insufficient history'||!o.known_limitation||
+     e.observed_at!==o.observed_at||!Number.isFinite(Date.parse(snapshot.expires))||time>Date.parse(snapshot.expires)||
+     !Number.isFinite(Date.parse(snapshot.generated))||Date.parse(snapshot.generated)>time+300000)return null;
+  const age=(time-Date.parse(e.observed_at))/86400000;
+  if(!Number.isFinite(age)||age<0||(item.timing?.deadline?now.toISOString().slice(0,10)>item.timing.deadline:age>item.max_age_days+1))return null;
+  return e;
+}
 export function clip(points, years, now=new Date()) {
   if(!years) return points;
   const cutoff=new Date(now);cutoff.setUTCFullYear(cutoff.getUTCFullYear()-years);
