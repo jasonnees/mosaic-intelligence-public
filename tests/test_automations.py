@@ -15,7 +15,10 @@ class FakeAPI:
     def __init__(self):
         self.states = {}
         self.ages = {'deploy.yml': 2, 'security.yml': 3, 'health.yml': 1, 'browser.yml': 24}
-        self.browser_smoke = 'success'
+        self.job_conclusions = {}
+        self.job_statuses = {}
+        self.missing_jobs = set()
+        self.run_ids = {name: index + 10 for index, name in enumerate(audit.WORKFLOWS)}
         self.empty = set()
         self.failures = set()
         self.run_branch = 'main'
@@ -27,7 +30,13 @@ class FakeAPI:
         if path == '/repos/jasonnees/mosaic-income':
             return {'default_branch': 'main'}
         if path.endswith('/jobs'):
-            return {'jobs': [{'name': 'smoke', 'status': 'completed', 'conclusion': self.browser_smoke}]}
+            run_id = int(path.split('/runs/')[1].split('/')[0])
+            name = next(name for name, value in self.run_ids.items() if value == run_id)
+            if name in self.missing_jobs:
+                return {'jobs': []}
+            return {'jobs': [{'name': audit.REQUIRED_JOBS[name],
+                              'status': self.job_statuses.get(name, 'completed'),
+                              'conclusion': self.job_conclusions.get(name, 'success')}]}
         name = path.split('/workflows/')[1].split('/')[0]
         if self.states.get(name) == 'missing':
             raise ValueError('Unavailable')
@@ -35,7 +44,7 @@ class FakeAPI:
             return {'state': self.states.get(name, 'active'), 'path': '.github/workflows/' + name}
         if name in self.empty:
             return {'workflow_runs': []}
-        run = {'id': 10, 'head_branch': self.run_branch, 'event': self.event, 'status': 'completed',
+        run = {'id': self.run_ids[name], 'head_branch': self.run_branch, 'event': self.event, 'status': 'completed',
                'conclusion': 'success', 'updated_at': (NOW-timedelta(hours=self.ages[name])).isoformat()}
         if name in self.failures and 'status' not in params:
             run.update(id=11, conclusion='failure', updated_at=NOW.isoformat())
@@ -96,13 +105,26 @@ def test_no_successful_run_is_explicit_bootstrap_pending():
     assert g['details']['state'] == 'BOOTSTRAP_PENDING'
 
 
+@pytest.mark.parametrize('workflow', audit.WORKFLOWS)
 @pytest.mark.parametrize('conclusion', ['skipped', 'failure', None])
-def test_browser_configuration_only_success_is_not_smoke_evidence(conclusion):
+def test_workflow_success_without_completed_required_job_is_not_evidence(workflow, conclusion):
     api = FakeAPI()
-    api.browser_smoke = conclusion
-    g = gate(run(api), 'automation.browser.recency')
+    api.job_conclusions[workflow] = conclusion
+    g = gate(run(api), 'automation.' + workflow[:-4] + '.recency')
     assert g['status'] == 'FAIL'
     assert g['details']['state'] == 'BOOTSTRAP_PENDING'
+    assert g['details']['required_job'] == audit.REQUIRED_JOBS[workflow]
+
+
+@pytest.mark.parametrize('workflow', audit.WORKFLOWS)
+@pytest.mark.parametrize('condition', ['missing', 'in_progress'])
+def test_required_job_must_exist_and_be_completed(workflow, condition):
+    api = FakeAPI()
+    if condition == 'missing':
+        api.missing_jobs.add(workflow)
+    else:
+        api.job_statuses[workflow] = condition
+    assert gate(run(api), 'automation.' + workflow[:-4] + '.recency')['status'] == 'FAIL'
 
 
 def test_inactive_browser_workflow_fails():

@@ -15,6 +15,8 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = {'deploy.yml': (26, 36), 'security.yml': (30, 48), 'health.yml': (8, 14),
              'browser.yml': (30, 48)}
+REQUIRED_JOBS = {'deploy.yml': 'deploy', 'security.yml': 'scan',
+                 'health.yml': 'health', 'browser.yml': 'smoke'}
 MAX_BYTES = 2_000_000
 
 
@@ -127,23 +129,24 @@ def audit(repository, site_url, monitor_url='', *, api=None, get=read_http, now=
                         completed = timestamp(run['updated_at'])
                         if completed > now + timedelta(minutes=5):
                             raise ValueError('Future successful run')
-                        if filename == 'browser.yml':
-                            # A pre-launch configuration job may pass while smoke is skipped.
-                            run_id = run.get('id')
-                            if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
-                                raise ValueError('Invalid browser run identifier')
-                            jobs = api(base + f'/actions/runs/{run_id}/jobs',
-                                       {'filter': 'latest', 'per_page': 100}).get('jobs')
-                            if not isinstance(jobs, list):
-                                raise ValueError('Invalid browser job evidence')
-                            if not any(job.get('name') == 'smoke' and job.get('status') == 'completed'
-                                       and job.get('conclusion') == 'success' for job in jobs):
-                                continue
+                        # GitHub can report workflow success when its actual checks were skipped.
+                        run_id = run.get('id')
+                        if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
+                            raise ValueError('Invalid run identifier')
+                        jobs = api(base + f'/actions/runs/{run_id}/jobs',
+                                   {'filter': 'latest', 'per_page': 100}).get('jobs')
+                        if not isinstance(jobs, list):
+                            raise ValueError('Invalid job evidence')
+                        if not any(job.get('name') == REQUIRED_JOBS[filename]
+                                   and job.get('status') == 'completed'
+                                   and job.get('conclusion') == 'success' for job in jobs):
+                            continue
                         valid.append((completed, run))
                     if not valid:
                         add(gate_id + '.recency', 'FAIL', f'{filename} has a completed successful default-branch run',
                             {'state': 'BOOTSTRAP_PENDING', 'reason': 'No verified successful run',
-                             'target_hours': target, 'fail_hours': fail})
+                             'target_hours': target, 'fail_hours': fail,
+                             'required_job': REQUIRED_JOBS[filename]})
                         continue
                     completed, run = max(valid, key=lambda row: row[0])
                     age = (now - completed).total_seconds() / 3600
@@ -151,7 +154,8 @@ def audit(repository, site_url, monitor_url='', *, api=None, get=read_http, now=
                     add(gate_id + '.recency', status, f'{filename} last succeeded within its operating window',
                         {'run_id': run.get('id'), 'completed_at': completed.isoformat(),
                          'age_hours': round(age, 2), 'target_hours': target, 'fail_hours': fail,
-                         'event': run.get('event'), 'branch': branch})
+                         'event': run.get('event'), 'branch': branch,
+                         'required_job': REQUIRED_JOBS[filename]})
                     latest_payload = api(endpoint + '/runs', {'branch': branch, 'per_page': 1})
                     attempts = latest_payload.get('workflow_runs')
                     if not isinstance(attempts, list):

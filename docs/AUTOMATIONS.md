@@ -15,7 +15,7 @@ The daily job runs at **11:17 UTC**, after the 09:43 UTC security scan. The brow
 
 Each workflow must exist at its expected path and have state `active` in GitHub. Disabled-by-inactivity and manually disabled workflows fail. Only completed successful runs on the repository's actual default branch count; pull-request evidence does not count. The report also flags a failed latest attempt after a recent success, even if that previous success is still within its age budget.
 
-Browser run evidence additionally requires its `smoke` job to have completed successfully. A successful pre-launch configuration job with skipped browser checks does not count. A failed browser launch is a failure even when no screenshot could be captured; inspect the `browser-health-evidence` artifact's setup logs as well as any actual screenshots and traces.
+Every accepted run requires its actual maintenance job to have completed successfully: `deploy.yml` → `deploy`, `security.yml` → `scan`, `health.yml` → `health`, and `browser.yml` → `smoke`. A successful workflow conclusion with a skipped, absent, or unfinished maintenance job does not count. This prevents pre-launch schedule skips from becoming green health evidence. A failed browser launch is a failure even when no screenshot could be captured; inspect the `browser-health-evidence` artifact's setup logs as well as any actual screenshots and traces.
 
 No successful run produces `BOOTSTRAP_PENDING` with FAIL. A missing token, missing repository configuration, or unconfigured production site is similarly explicit. There is no synthetic green state for first-time setup.
 

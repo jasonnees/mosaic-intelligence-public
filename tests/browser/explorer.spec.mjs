@@ -19,11 +19,20 @@ const routes = [
 ];
 
 for (const [view, title] of routes) {
-  test(`${title} route renders without browser errors`, async ({page}) => {
+  test(`${title} route renders without browser errors`, async ({page}, testInfo) => {
     await openView(page, view, title);
     await expect(page.getByRole('link', {name: 'Mosaic Income overview', exact: true})).toBeVisible();
     if (['history', 'portfolio', 'compare'].includes(view)) {
       await expect(page.locator('#content .chart').first()).toBeVisible();
+    }
+    if (['overview', 'cpi', 'portfolio'].includes(view)) {
+      // Review evidence is distinct from the failure screenshots in fixtures.
+      const screenshotPath = testInfo.outputPath(`visual-review-${view}.png`);
+      await page.screenshot({path: screenshotPath, fullPage: true, animations: 'disabled'});
+      await testInfo.attach(`Visual review: ${title} (${testInfo.project.name})`, {
+        path: screenshotPath,
+        contentType: 'image/png',
+      });
     }
   });
 }
