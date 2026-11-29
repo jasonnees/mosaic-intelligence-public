@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Explore market conditions, understand economic history, and test portfolio allocations with Mosaic Income. Public data, transparent methods, and clear context.">
+  <meta name="theme-color" content="#172f4b">
+  <title>Mosaic Income · Market Risk Explorer</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/assets/plotly.min.js" defer></script>
+  <script type="module" src="/js/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead">
+    <a href="?view=overview" class="brand" aria-label="Mosaic Income overview"><img src="/assets/mosaic-income-wordmark.png" alt="Mosaic Income"></a>
+    <span class="product-name">MARKET RISK EXPLORER</span>
+    <button id="menu-toggle" class="icon-button" aria-expanded="false" aria-controls="sidebar">Menu</button>
+    <a class="contact" href="?view=method">About the data</a>
+  </header>
+  <div class="shell">
+    <aside id="sidebar" class="sidebar" aria-label="Explorer navigation">
+      <div class="nav-label">THE BIG PICTURE</div>
+      <nav id="navigation"></nav>
+      <div class="sidebar-note"><span class="small-kicker">CONTEXT, NOT PREDICTIONS</span><p>Understand the conditions.<br>Explore the possibilities.<br>Make your next conversation count.</p></div>
+      <div class="sidebar-bottom">Public data. Transparent methods.<br><a href="?view=method">How this explorer works</a></div>
+    </aside>
+    <main id="main" tabindex="-1">
+      <div class="utility"><span id="breadcrumb">Mosaic Income / Overview</span><div id="history-control"><label for="history">History</label><select id="history"><option value="1">1 year</option><option value="2">2 years</option><option value="5" selected>5 years</option><option value="10">10 years</option><option value="20">20 years</option><option value="0">All available</option></select></div></div>
+      <div id="snapshot-status" role="status"></div>
+      <div id="content" aria-live="polite"><div class="loading">Loading the explorer…</div></div>
+      <footer><span>© <span id="year"></span> Mosaic Income</span><p>Research and education. Historical results are not forecasts or individualized investment advice.</p><a href="?view=method">Sources & methodology</a></footer>
+    </main>
+  </div>
+  <noscript>This explorer requires JavaScript for charts and portfolio calculations.</noscript>
+</body>
+</html>

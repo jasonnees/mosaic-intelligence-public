@@ -1,0 +1,3 @@
+web/assets/plotly.min.js -whitespace linguist-vendored
+web/data/** linguist-generated
+tests/parity.json linguist-generated

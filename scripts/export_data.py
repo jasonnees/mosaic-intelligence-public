@@ -1,0 +1,129 @@
+"""Publish validated public data, never credentials, as static browser assets."""
+import argparse
+from dataclasses import asdict
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import os
+import shutil
+import tempfile
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'engine'))
+
+
+def records(frame, index=False):
+    if index:
+        frame = frame.rename_axis('date').reset_index()
+    return json.loads(frame.to_json(orient='records', date_format='iso', double_precision=15))
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(',', ':')))
+
+
+def export(output, offline=False):
+    import pandas as pd
+    from risk_catalog import INDICATORS, DOMAINS, WATCH_RULES, RULE_SOURCES
+    from risk_data import RiskDataService, FetchResult, assess_result, transform_frame, result_freshness_context
+    from indicator_guidance import GUIDES, direction, data_warning
+    from market_history_catalog import REGIMES, SERIES
+    import market_history_data as history
+    import portfolio_stress as portfolio
+    from macro_components import (fetch_cpi, fetch_gdp, calendar_change, cpi_effects,
+                                  MacroData, CPI_GROUPS, CPI_DETAIL, CPI_WEIGHTS, GDP_ROWS, GDP_STACK)
+    now = datetime.now(timezone.utc)
+    generated = now.isoformat()
+    service = RiskDataService()
+    indicators = []
+    for n, item in enumerate(INDICATORS):
+        result = (FetchResult(pd.DataFrame(columns=['date', item.series_id]), 'Unavailable', generated,
+                              'Live feeds have not been configured.', live_ok=False)
+                  if offline else service.fetch(item, lookback_days=0, now=now))
+        observation = assess_result(result, item, now)
+        movement = direction(result.frame, item, now=now, observation=observation)
+        timing = result_freshness_context(result, item, observation.observed_at, now)
+        row = {**asdict(item), 'unit': item.unit, 'source_url': item.source_url,
+               'max_age_days': item.max_age_days, 'observation': asdict(observation),
+               'direction': asdict(movement), 'guide': asdict(GUIDES[item.series_id]),
+               'warning': data_warning(observation, item), 'timing': timing,
+               'provenance': result.provenance, 'retrieved': result.fetched_at,
+               'live_ok': result.live_ok, 'error': result.error, 'warnings': list(result.warnings),
+               'rule': WATCH_RULES.get(item.series_id), 'rule_source': RULE_SOURCES.get(item.series_id)}
+        indicators.append(row)
+        write(output / 'series' / f'{item.series_id}.json',
+              {'series_id': item.series_id, 'generated': generated,
+               'points': records(transform_frame(result.frame, item))})
+        if not offline and (n + 1) % 10 == 0:
+            print(f'Prepared {n + 1}/{len(INDICATORS)} indicators', flush=True)
+    write(output / 'catalog.json', {'schema': 1, 'generated': generated,
+          'expires': (now + timedelta(hours=36)).isoformat(),
+          'mode': 'offline' if offline else 'scheduled', 'domains': DOMAINS, 'indicators': indicators})
+    data = history.load_history()
+    cases = []
+    for regime in REGIMES:
+        variants = {}
+        for pre in [False, True]:
+            variants['pre' if pre else 'full'] = {
+                'market': records(history.slice_market(data, regime, pre), index=True),
+                'evidence': records(history.evidence_rows(data, regime, pre)),
+                'indicators': {sid: {'definition': asdict(SERIES[sid]),
+                                    'points': records(history.indicator_window(data, sid, regime, pre), index=True)}
+                               for sid in regime.indicators}}
+        cases.append({**asdict(regime), 'variants': variants,
+                      'archives': records(history.archived_rows(data, regime))})
+    write(output / 'history.json', {'cases': cases, 'manifest': data.manifest})
+    returns, metadata = portfolio.load_history()
+    write(output / 'portfolio.json', {'returns': records(returns.reset_index()),
+                                      'manifest': metadata, 'scenarios': portfolio.SCENARIOS,
+                                      'assets': portfolio.ASSETS})
+    cpi = MacroData(errors=['Live CPI feed has not been configured.']) if offline else fetch_cpi()
+    gdp = MacroData(errors=['Live GDP feed has not been configured.']) if offline else fetch_gdp()
+    write(output / 'macro.json', {
+        'generated': generated, 'expires': (now + timedelta(hours=36)).isoformat(),
+        'cpi': {'source': cpi.source, 'errors': cpi.errors, 'retrieved': cpi.retrieved,
+                'groups': CPI_GROUPS, 'detail': CPI_DETAIL, 'weights': CPI_WEIGHTS,
+                'indexes': records(cpi.frame, index=True),
+                'periods': {str(m): {
+                    'rates': records(calendar_change(cpi.frame, m).rename(columns={**CPI_GROUPS, **CPI_DETAIL}), index=True) if not cpi.frame.empty else [],
+                    'effects': records(cpi_effects(cpi.frame, m), index=True) if not cpi.frame.empty else []}
+                    for m in [1, 12]}},
+        'gdp': {'source': gdp.source, 'errors': gdp.errors, 'retrieved': gdp.retrieved,
+                'rows': GDP_ROWS, 'stack': GDP_STACK, 'points': records(gdp.frame, index=True)}})
+    good = sum(row['live_ok'] is True for row in indicators)
+    manifest = {'schema': 1, 'generated': generated, 'live_feeds': good, 'total_feeds': len(indicators),
+                'files': {str(p.relative_to(output)): hashlib.sha256(p.read_bytes()).hexdigest()
+                          for p in sorted(output.rglob('*.json')) if p.name != 'manifest.json'}}
+    write(output / 'manifest.json', manifest)
+    print(f'Export complete: {good}/{len(indicators)} live feeds; historical snapshots verified.', flush=True)
+    return manifest
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--offline', action='store_true')
+    parser.add_argument('--env-file', type=Path)
+    parser.add_argument('--output', type=Path, default=ROOT / 'web/data')
+    parser.add_argument('--require-live', action='store_true')
+    args = parser.parse_args()
+    if args.env_file:
+        from dotenv import load_dotenv
+        load_dotenv(args.env_file, override=False)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    # Stage first: failures never replace the last complete published snapshot.
+    with tempfile.TemporaryDirectory(prefix='.mosaic-export-', dir=args.output.parent) as staging:
+        candidate=Path(staging)/'data'
+        result = export(candidate, args.offline)
+        if args.require_live and result['live_feeds'] < 65:
+            raise SystemExit('Publication stopped: fewer than 65 live feeds verified; keep the previous deployment.')
+        previous=Path(staging)/'previous'
+        if args.output.exists():
+            args.output.rename(previous)
+        try:
+            candidate.rename(args.output)
+        except BaseException:
+            if previous.exists():previous.rename(args.output)
+            raise

@@ -1,0 +1,79 @@
+name: Refresh data and deploy Mosaic Income
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '25 6,18 * * *'
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: mosaic-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.event_name != 'schedule' || vars.SITE_LIVE == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '11.25.0'
+      - name: Install locked dependencies
+        run: |
+          python -m pip install -r requirements-lock.txt
+          pnpm install --frozen-lockfile
+      - name: Validate calculations and alert behavior
+        run: |
+          python -m pytest -q
+          python scripts/build_parity_fixtures.py
+          node --test tests/*.test.mjs
+      - name: Fetch and validate public data
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          EIA_API_KEY: ${{ secrets.EIA_API_KEY }}
+          BEA_API_KEY: ${{ secrets.BEA_API_KEY }}
+        run: |
+          python scripts/export_data.py --require-live
+          python scripts/check_health.py --data-dir web/data --report test-results/release-health.json
+          python scripts/security_check.py --output test-results/release-security.json
+      - name: Publish static site to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm exec wrangler deploy
+      - name: Verify the published production site
+        if: vars.SITE_LIVE == 'true'
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          python scripts/check_health.py --remote-only --require-site --site-url "$SITE_URL" --report test-results/post-deploy-health.json
+          python scripts/security_check.py --url "$SITE_URL" --output test-results/post-deploy-security.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deployment-evidence
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Notify deployment incident or recovery
+        if: always()
+        env:
+          MONITOR_URL: ${{ vars.MONITOR_URL }}
+          MONITOR_WEBHOOK_TOKEN: ${{ secrets.MONITOR_WEBHOOK_TOKEN }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          if [ -z "$MONITOR_URL" ] || [ -z "$MONITOR_WEBHOOK_TOKEN" ]; then
+            echo 'EMAIL_NOT_CONFIGURED: targeted delivery to jason.nees@live.com is not active.'
+          elif [ "$JOB_STATUS" = success ]; then
+            python scripts/notify_monitor.py --channel deployment
+          else
+            python scripts/notify_monitor.py --channel deployment --issue 'The refresh, deployment, or post-deployment verification failed. Check the active version and GitHub Actions evidence before rollback.'
+          fi

@@ -1,0 +1,166 @@
+name: Browser health and error evidence
+
+on:
+  schedule:
+    - cron: '29 11 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mosaic-browser-health
+  cancel-in-progress: false
+
+jobs:
+  configuration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Record whether scheduled browser monitoring is activated
+        env:
+          EVENT: ${{ github.event_name }}
+          SITE_LIVE: ${{ vars.SITE_LIVE }}
+        run: |
+          if [ "$EVENT" = schedule ] && [ "$SITE_LIVE" != true ]; then
+            echo '::warning::BROWSER_MONITOR_NOT_ACTIVE: set SITE_LIVE=true and SITE_URL after deployment.'
+            echo 'Browser monitoring is not active. No browser check ran and no error screenshot was captured.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  smoke:
+    if: github.event_name != 'schedule' || vars.SITE_LIVE == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      LOCAL_PREVIEW: 'false'
+      SITE_URL: ${{ vars.SITE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        with:
+          persist-credentials: false
+      - name: Validate the configured production URL
+        id: configuration
+        run: |
+          set -o pipefail
+          mkdir -p test-results/browser-ci
+          python - <<'PY' 2>&1 | tee test-results/browser-ci/configuration.log
+          import os
+          from urllib.parse import urlsplit
+          value = os.environ.get('SITE_URL', '')
+          parsed = urlsplit(value)
+          if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+              raise SystemExit('BROWSER_MONITOR_NOT_CONFIGURED: SITE_URL must be an HTTPS site URL without credentials, query, or fragment.')
+          print('Production URL configuration accepted.')
+          PY
+      - uses: actions/setup-node@v4
+        id: node
+        with:
+          node-version: '24'
+      - name: Install the locked test dependencies
+        id: install
+        run: |
+          set -o pipefail
+          npm install --global pnpm@11.25.0 2>&1 | tee test-results/browser-ci/package-manager.log
+          pnpm install --frozen-lockfile --ignore-scripts 2>&1 | tee test-results/browser-ci/dependencies.log
+      - name: Install the matching Chromium build and OS dependencies
+        id: browsers
+        run: |
+          set -o pipefail
+          pnpm exec playwright install --with-deps chromium 2>&1 | tee test-results/browser-ci/browser-install.log
+      - name: Run desktop and mobile browser health checks
+        id: smoke
+        run: |
+          set -o pipefail
+          pnpm exec playwright test 2>&1 | tee test-results/browser-ci/test-run.log
+      - name: Preserve machine-readable execution status even before browser launch
+        if: always()
+        env:
+          CHECKOUT_RESULT: ${{ steps.checkout.outcome }}
+          CONFIGURATION_RESULT: ${{ steps.configuration.outcome }}
+          NODE_RESULT: ${{ steps.node.outcome }}
+          INSTALL_RESULT: ${{ steps.install.outcome }}
+          BROWSERS_RESULT: ${{ steps.browsers.outcome }}
+          SMOKE_RESULT: ${{ steps.smoke.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from datetime import datetime, timezone
+          from pathlib import Path
+          root = Path('test-results/browser-ci')
+          root.mkdir(parents=True, exist_ok=True)
+          keys = ['CHECKOUT_RESULT','CONFIGURATION_RESULT','NODE_RESULT','INSTALL_RESULT','BROWSERS_RESULT','SMOKE_RESULT']
+          results = {key.removesuffix('_RESULT').lower(): os.environ.get(key, 'unknown') for key in keys}
+          screenshots = sorted(str(path) for path in Path('test-results/browser').rglob('*.png'))
+          report = {'schema': 1, 'checked': datetime.now(timezone.utc).isoformat(), 'steps': results,
+                    'status': 'PASS' if all(value == 'success' for value in results.values()) else 'FAIL',
+                    'screenshots': screenshots, 'run_url': os.environ['RUN_URL'],
+                    'screenshot_note': 'Captured failure screenshots are attached.' if screenshots else 'No failure screenshot was captured. For launch/setup failures, inspect machine logs; a screenshot is not fabricated.'}
+          (root / 'execution.json').write_text(json.dumps(report, indent=2) + '\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
+              stream.write(f"## Browser health: {report['status']}\n\n" + report['screenshot_note'] + '\n\n')
+              stream.write('Download the browser-health-evidence artifact for the HTML report, traces, screenshots, console/network diagnostics, and setup logs.\n')
+          PY
+      - name: Upload browser and infrastructure error evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-health-evidence
+          path: |
+            test-results/browser/
+            test-results/browser-ci/
+            test-results/browser-report.json
+            test-results/browser-junit.xml
+            playwright-report/
+          if-no-files-found: error
+          retention-days: 7
+
+  alert:
+    needs: smoke
+    if: always() && needs.smoke.result != 'skipped' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Track the browser incident and evidence link
+        uses: actions/github-script@v7
+        env:
+          BROWSER_RESULT: ${{ needs.smoke.result }}
+        with:
+          script: |
+            const marker = '<!-- mosaic-income-browser-monitor -->';
+            const title = '[Mosaic Income] Browser checks need attention';
+            const {owner, repo} = context.repo;
+            const issues = await github.paginate(github.rest.issues.listForRepo, {owner, repo, state: 'open', creator: 'github-actions[bot]', per_page: 100});
+            const incident = issues.find(i => !i.pull_request && i.title === title && (i.body || '').includes(marker));
+            const url = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            if (process.env.BROWSER_RESULT !== 'success') {
+              const body = `${marker}\nBrowser checks failed or could not complete.\n\n[Open the run and download browser-health-evidence](${url}). The artifact contains actual failure screenshots and traces when a browser page was available; setup/network failures have machine logs. No screenshot is fabricated.\n\nReview desktop/mobile route rendering, console and network errors, and invalid-input behavior before closing this incident.`;
+              if (incident) await github.rest.issues.update({owner, repo, issue_number: incident.number, body});
+              else await github.rest.issues.create({owner, repo, title, body});
+            } else if (incident) {
+              await github.rest.issues.createComment({owner, repo, issue_number: incident.number, body: `Desktop and mobile smoke checks passed in [this run](${url}). Closing this monitoring incident.`});
+              await github.rest.issues.update({owner, repo, issue_number: incident.number, state: 'closed', state_reason: 'completed'});
+            }
+      - name: Notify the verified browser-alert recipient
+        if: always()
+        env:
+          MONITOR_URL: ${{ vars.MONITOR_URL }}
+          MONITOR_WEBHOOK_TOKEN: ${{ secrets.MONITOR_WEBHOOK_TOKEN }}
+          BROWSER_RESULT: ${{ needs.smoke.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$MONITOR_URL" ] || [ -z "$MONITOR_WEBHOOK_TOKEN" ]; then
+            echo 'EMAIL_NOT_CONFIGURED: browser evidence and issue tracking remain available.'
+          elif [ "$BROWSER_RESULT" = success ]; then
+            python scripts/notify_monitor.py --channel browser
+          else
+            python scripts/notify_monitor.py --channel browser --issue "Browser checks failed or could not complete. Error screenshots, traces, and machine logs when available: $RUN_URL"
+          fi

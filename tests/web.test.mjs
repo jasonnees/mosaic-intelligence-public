@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {simulate,effectiveObservation,toCSV,clip} from '../web/js/model.js';
+const data=JSON.parse(readFileSync(new URL('../web/data/portfolio.json',import.meta.url))).returns;
+const cases=JSON.parse(readFileSync(new URL('./parity.json',import.meta.url)));
+test('browser matches Python across all stress periods, allocations and inflation bases',()=>{
+  for(const c of cases){
+    const r=simulate(data,c.weights,c.start,c.end,c.balance,c.real);
+    for(const [key,v] of Object.entries(c.expected)){
+      if(v===null||['peak','trough','recovery','worstYearDate'].includes(key))assert.equal(r[key],v,`${c.label} ${c.start} real=${c.real} ${key}`);
+      else assert.ok(Math.abs(r[key]-v)<=Math.max(1e-8,Math.abs(v)*1e-10),`${c.label} ${c.start} real=${c.real} ${key}: ${r[key]} != ${v}`);
+    }
+    c.path.forEach((p,n)=>assert.ok(Math.abs(r.path[n].value-p.value)<=Math.max(1e-7,Math.abs(p.value)*1e-10)));
+  }
+});
+test('invalid allocations and missing history fail closed',()=>{
+  for(const w of [{stocks:60,treasuries:30,cash:0},{stocks:NaN,treasuries:0,cash:0},{stocks:110,treasuries:-10,cash:0}])assert.throws(()=>simulate(data,w,2007,2009));
+  assert.throws(()=>simulate(data,{stocks:60,treasuries:30,cash:10},2007,2009,-5));
+  assert.throws(()=>simulate(data.filter(r=>r.year!==2008),{stocks:60,treasuries:30,cash:10},2007,2009));
+});
+test('expired snapshots and publication deadlines suppress watch signals',()=>{
+  const item={observation:{status:'fresh',watch:'Watch',observed_at:'2026-11-28',value:32},max_age_days:10,timing:{}};
+  assert.equal(effectiveObservation(item,{expires:'2026-11-30'},new Date('2026-11-29')).watch,'Watch');
+  assert.equal(effectiveObservation(item,{expires:'2026-11-28'},new Date('2026-11-29')).watch,'Unavailable');
+  assert.equal(effectiveObservation({...item,timing:{deadline:'2026-11-28'}},{expires:'2026-11-30'},new Date('2026-11-29')).status,'stale');
+  assert.equal(effectiveObservation(item,{expires:'2027-01-01'},new Date('2026-12-20')).status,'stale');
+  assert.equal(effectiveObservation(item,{expires:'not-a-date'},new Date('2026-11-29')).watch,'Unavailable');
+  assert.equal(effectiveObservation(item,{expires:'2026-12-31'},new Date('2026-11-20')).value,null);
+});
+test('CSV protects formula strings and retains zero and missing values',()=>{
+  const csv=toCSV([{name:'=IMPORTDATA("x")',value:0,missing:null}]);
+  assert.match(csv,/IMPORTDATA/);assert.match(csv,/"'=IMPORTDATA/);assert.match(csv,/,0,$/);
+});
+test('history filtering respects the selected calendar window',()=>{
+  const points=[{date:'2020-11-28'},{date:'2021-11-29'},{date:'2026-11-29'}];
+  assert.equal(clip(points,5,new Date('2026-11-29')).length,2);assert.equal(clip(points,0).length,3);
+});

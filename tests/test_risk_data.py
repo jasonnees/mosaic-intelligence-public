@@ -140,12 +140,16 @@ def test_api_failure_without_archive_remains_missing():
     assert result.provenance == 'Unavailable'
 
 
-def test_config_defaults_without_aws(monkeypatch):
-    import config
-    monkeypatch.setattr(config,'DATA_SOURCE_MODE','api')
-    from s3_reader import HybridDataManager
-    manager = HybridDataManager()
-    assert manager.s3_reader is None
+def test_static_data_service_has_no_aws_dependency():
+    assert RiskDataService().archive is None
+
+
+def test_leap_day_transform_restores_chronological_order():
+    from risk_data import transform_frame
+    values=frame('SP500',['2023-02-28','2024-02-28','2024-02-29','2024-03-01'],[100,110,111,112])
+    transformed=transform_frame(values,BY_ID['SP500'])
+    assert transformed.date.is_monotonic_increasing
+    assert transformed.date.iloc[-1]==pd.Timestamp('2024-03-01')
 
 
 def test_case_shiller_current_release_is_not_mistaken_for_a_stale_feed():

@@ -1,7 +1,6 @@
 from pathlib import Path
 import pandas as pd
 import pytest
-from streamlit.testing.v1 import AppTest
 from portfolio_stress import ASSETS, DATA, SCENARIOS, load_history, simulate
 
 
@@ -59,29 +58,6 @@ def test_missing_data_rejected_and_zero_weight_not_required(tmp_path):
         load_history(tmp_path)
 
 
-def test_lab_controls_scenarios_and_invalid_allocation():
-    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / 'app.py'), default_timeout=30)
-    app.query_params['view'] = 'Portfolio implications'  # Legacy URLs still resolve.
-    app.run()
-    assert not app.exception
-    assert app.sidebar.radio[0].value == 'Portfolio Stress Lab'
-    assert not app.sidebar.selectbox  # Scenario years are the only time filter.
-    default = app.metric[0].value
-    for name in SCENARIOS:
-        next(b for b in app.button if b.label == name).click().run()
-        assert not app.exception
-        assert any(h.value == '### ' + name for h in app.markdown)
-        assert len(app.get('plotly_chart')) == 2
-    app.number_input(key='portfolio:stocks').set_value(100.)
-    app.number_input(key='portfolio:treasuries').set_value(0.)
-    app.number_input(key='portfolio:cash').set_value(0.).run()
-    assert not app.exception and app.metric[0].value != default
-    app.toggle[0].set_value(True).run()
-    assert not app.exception
-    assert any('Inflation-adjusted dollars' in c.value for c in app.caption)
-    app.number_input(key='portfolio:cash').set_value(10.).run()
-    assert not app.exception and not app.metric
-    assert any('exactly 100%' in w.value for w in app.warning)
 
 
 @pytest.mark.parametrize('start,end', [(1980, 1982), (2020, 2020)])
@@ -99,22 +75,3 @@ def test_positive_year_ends_have_explicit_end_and_no_fabricated_drawdown_date(st
     if start == 1980:
         assert changed['drawdown'] < 0
         assert changed['trough'] == 1981
-
-
-@pytest.mark.parametrize('label,end', [('Volcker tightening · 1980–1982', 1982), ('Pandemic · 2020', 2020)])
-def test_lab_displays_no_decline_status_and_dated_annual_results(label, end):
-    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / 'app.py'), default_timeout=30)
-    app.query_params['view'] = 'Portfolio Stress Lab'
-    app.run()
-    next(b for b in app.button if b.label == label).click().run()
-    assert not app.exception
-    assert app.metric[1].value == '0.0%'
-    assert app.metric[2].value == 'Not applicable'
-    assert any('Drawdown date: not applicable' in c.value for c in app.caption)
-    assert any(f'Value at December 31, **{end}**:' in m.value for m in app.markdown)
-    annual = app.dataframe[0].value
-    assert annual['Year end'].iloc[-1] == end
-    assert annual['Drawdown from prior year-end high (%)'].eq(0).all()
-    comparison = app.dataframe[1].value.set_index('Stress')
-    assert comparison.loc[label, 'Ending year'] == end
-    assert comparison.loc[label, 'Drawdown year'] == 'Not applicable'
