@@ -3,5 +3,19 @@
   "name": "mosaic-income",
   "compatibility_date": "2026-11-29",
   "workers_dev": true,
-  "assets": {"directory": "./web", "not_found_handling": "single-page-application"}
+  "assets": {
+    "directory": "./web",
+    "not_found_handling": "single-page-application"
+  },
+  "account_id": "a2fed43724b056c93a89f204a8ea7122",
+  "routes": [
+    {
+      "pattern": "mosaicincome.com",
+      "custom_domain": true
+    },
+    {
+      "pattern": "www.mosaicincome.com",
+      "custom_domain": true
+    }
+  ]
 }

@@ -2,9 +2,21 @@
 
 This runbook describes the remaining deployment steps. It is not evidence that those steps have happened. The initial target is a permanent `workers.dev` URL, followed by MosaicIncome.com after domain checks. GoDaddy remains the domain registrar.
 
+## Verified deployment checkpoint — 2026-11-29
+
+- Cloudflare's official Codex setup is installed: 24 skills in the local Codex skills directory and an authenticated MCP connection at `https://mcp.cloudflare.com/mcp`. Restart Codex to expose the new MCP tools. The existing project uses pinned Wrangler; the optional beta `cf` CLI was not installed.
+- The free-plan account is authenticated and the domain is active on `albert.ns.cloudflare.com` and `cruz.ns.cloudflare.com`.
+- The static site is deployed at https://mosaic-income.mosaic-income-explorer.workers.dev. After an initial TLS handshake failure, HTTPS succeeded. Hosted health checks recorded 26 PASS, 1 WARN, 0 FAIL; the warning covers the documented missing October 2025 CPI comparison base. All eight hosted/static security gates passed. These checks do not replace the final production-domain browser suite.
+- Custom-domain attachment is **blocked** by the two imported apex A records and the `www` CNAME. Their values are preserved in `test-results/pre-cutover-web-dns.json`. The domain routes in `wrangler.jsonc` declare the intended configuration but are not yet attached. Action-time approval was requested for the dashboard's permanent-deletion confirmation. See [the saved error screenshot](screenshots/2026-11-29-cloudflare-domain-conflict.png).
+- `mosaic-income-monitor` is deployed at https://mosaic-income-monitor.mosaic-income-explorer.workers.dev with the half-hourly cron and a real KV namespace. Its authenticated webhook accepted a commissioning incident and recovery, suppressed the duplicate, and rejected an unauthenticated request with HTTP 401. Inbox receipt has not been independently verified. The scheduled `/status` check still reported `NOT_CONFIGURED` at this checkpoint; a successful scheduled run remains an acceptance requirement.
+- Email Sending is enabled for the domain and `jason.nees@live.com` is verified. Cloudflare added sending records on `cf-bounce`; the preexisting apex MX, SPF and DMARC records remain present. No mailbox was purchased or recreated.
+- The migration remains on the draft PR. Unattended deployment still requires a scoped `CLOUDFLARE_API_TOKEN`; local Wrangler OAuth is not a CI credential. Production schedules must remain disabled until launch acceptance is complete.
+
+The following sections are the reusable launch procedure; do not recreate resources already recorded above.
+
 ## Account access and prerequisites
 
-- Complete Cloudflare login and select the intended **free-plan** account. The observed local Wrangler session was unauthenticated.
+- Confirm Cloudflare login and select the intended **free-plan** account. The local Wrangler session is authenticated at the checkpoint above.
 - GitHub CLI access has been verified for `jasonnees` with repository/workflow scopes. The earlier failed check was caused by restricted networking. Keep the migration on a review branch and draft pull request in `jasonnees/mosaic-intelligence-public`; preserve the current deployment until Cloudflare access and launch acceptance are complete.
 - Have access to GoDaddy domain/DNS settings. Preserve existing records before changing delegation.
 - Use the repository's locked dependencies and review the current test/security evidence. No account secrets belong in Git, browser assets, command arguments, or screenshots.
@@ -47,10 +59,10 @@ Provider references: [GoDaddy nameserver changes](https://www.godaddy.com/help/c
 
 ## Commission the independent monitor and email
 
-`ops/wrangler.jsonc` defines `mosaic-income-monitor`; it is a separate small Worker with no website deployment or DNS privileges. Its `STATE` namespace ID is an explicit placeholder until created.
+`ops/wrangler.jsonc` defines `mosaic-income-monitor`; it is a separate small Worker with no website deployment or DNS privileges. Its `STATE` namespace is already provisioned in the selected account.
 
 1. In Cloudflare Email Service, verify destination **jason.nees@live.com**. Configure and verify the `mosaicincome.com` sending domain and `alerts@mosaicincome.com` sender as required by the service. This sender does not require purchasing a mailbox. Preserve existing email records; follow the service's actual DNS instructions.
-2. Create a KV namespace and replace `SET_AFTER_CREATING_MONITOR_STATE_NAMESPACE` with its returned ID under binding `STATE`:
+2. For a new account only, create a KV namespace and set its returned ID under binding `STATE`. Reuse the existing namespace in this account:
 
    ```sh
    pnpm exec wrangler kv namespace create STATE --config ops/wrangler.jsonc

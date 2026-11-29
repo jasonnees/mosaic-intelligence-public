@@ -22,7 +22,7 @@ def main():
     if parsed.scheme!='https' or parsed.username or parsed.password:
         raise SystemExit('Monitor URL must use HTTPS without embedded credentials.')
     try:
-        request=Request(url+'/notify',headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},
+        request=Request(url+'/notify',headers={'Authorization':'Bearer '+token,'Content-Type':'application/json','User-Agent':'MosaicIncome-Alerts/1.0'},
             data=json.dumps({'channel':args.channel,'issues':args.issue}).encode(),method='POST')
         with build_opener(NoRedirect).open(request,timeout=30) as response:
             if response.status!=200:raise ValueError('Delivery failed')
