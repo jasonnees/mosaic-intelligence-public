@@ -39,3 +39,9 @@ The initial native browser connection later timed out, so subsequent visual veri
 The prepared daily checks are deterministic automation. The two scoped maintenance-agent runbooks describe how an AI session should investigate and propose repairs; they do not establish persistent autonomous AI execution.
 
 Review notification was sent by Gmail to the specified operational email address on November 29, 2026. This one-time notification is separate from the still-uncommissioned production monitor. No SMS was sent.
+
+## CPI tile follow-up
+
+The summary tiles now select the latest finite observed reading separately for each series and show its actual month and comparison period. With the current snapshot, September 2026 annual readings are shown because the October comparison is missing. Charts and CSV downloads retain missing October values; no data are imputed. Regression tests also cover legitimate zero values, fully unavailable histories, and future/invalid observations.
+
+[Updated desktop tiles](screenshots/2026-11-29-cpi-available-desktop.png) · [Updated mobile tiles](screenshots/2026-11-29-cpi-available-mobile.png). CI run [46302857728](https://github.com/jasonnees/mosaic-intelligence-public/actions/runs/46302857728) passed 37 applicable browser checks, with one intentional desktop exclusion, alongside the regression and security jobs. The Node suite now has 12 passing tests.
