@@ -1,6 +1,6 @@
 # Migration review — November 29, 2026
 
-The native Mosaic Income replacement is available in [draft PR #18](https://github.com/jasonnees/mosaic-intelligence-public/pull/18). The current Streamlit default branch has not been changed. The replacement is now live on both production hostnames through Cloudflare. GitHub schedules remain disabled pending deployment-token setup and alert commissioning; see the current [launch checkpoint](LAUNCH.md).
+The native Mosaic Income replacement is live on both production hostnames. [PR #18](https://github.com/jasonnees/mosaic-intelligence-public/pull/18) is merged into `main`; the previous Streamlit source is archived. The deployment credential is installed and the production deployment, security, health, and browser workflows have passed. Jason confirmed receipt of both commissioning emails. Scheduled recovery passed after the monitor repair; all 16 final automation-audit gates passed and recurring GitHub jobs are enabled. See the [launch checkpoint](LAUNCH.md) for the completed commissioning record.
 
 ## Evidence
 
@@ -29,16 +29,15 @@ Original failed browser run: [46300616642](https://github.com/jasonnees/mosaic-i
 
 The initial native browser connection later timed out, so subsequent visual verification uses GitHub's independently executed Chromium suite. No screenshot was fabricated for the browser-control infrastructure timeout. One pandas future-deprecation warning remains in a tested archive fallback; pinned current dependencies pass.
 
-## Remaining launch dependencies
+## Commissioning complete
 
-1. Approve and create the prepared scoped Cloudflare deployment token; store it only as the repository's `CLOUDFLARE_API_TOKEN` secret.
-2. Confirm both commissioning emails arrived at `jason.nees@live.com` and verify the independent monitor's next scheduled heartbeat.
-3. Merge PR #18, run deployment/security/health/browser/audit workflows on `main`, inspect their evidence, then enable `SITE_LIVE=true`.
-4. The earlier requested SMS review notification remains unsent; no mobile destination or sending method has been provided.
+The monitor's unsupported redirect mode was repaired in PR #27. Its deployed diagnostic and subsequent automatic checks pass, a recovery email was submitted, and the normal half-hour cadence is restored. All 16 final automation-audit gates pass. `SITE_LIVE=true` enables recurring data refresh, health, security, browser, and automation checks. The repair passed 155 Python tests and 15 Node tests, plus GitHub security and desktop/mobile preview jobs.
+
+The earlier requested SMS review notification remains unsent; no mobile destination or sending method has been provided. Operational email delivery is confirmed.
 
 The prepared daily checks are deterministic automation. The two scoped maintenance-agent runbooks describe how an AI session should investigate and propose repairs; they do not establish persistent autonomous AI execution.
 
-Review notification was sent by Gmail to the specified operational email address on November 29, 2026. This one-time notification is separate from the still-uncommissioned production monitor. No SMS was sent.
+Review notification was sent by Gmail to the specified operational email address on November 29, 2026. This one-time notification is separate from the production monitor, whose incident and recovery email delivery Jason confirmed during launch commissioning. No SMS was sent.
 
 ## CPI tile follow-up
 
