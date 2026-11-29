@@ -1,0 +1,253 @@
+"""Independent failure fixtures for health gates; no live network required."""
+from datetime import datetime, timedelta, timezone
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+SPEC = importlib.util.spec_from_file_location('check_health', Path(__file__).resolve().parents[1] / 'scripts/check_health.py')
+health = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(health)
+NOW = datetime(2026, 11, 29, 12, tzinfo=timezone.utc)
+
+
+def catalog():
+    return {'generated': NOW.isoformat(), 'expires': (NOW + timedelta(hours=36)).isoformat(),
+            'indicators': [{'series_id': f'S{i}', 'live_ok': True, 'retrieved': NOW.isoformat(),
+                            'max_age_days': 100, 'timing': {},
+                            'observation': {'value': 4.5, 'observed_at': '2026-11-01',
+                                            'status': 'fresh', 'watch': 'No fixed threshold'}}
+                           for i in range(77)]}
+
+
+def macro():
+    return {'generated': NOW.isoformat(), 'expires': (NOW + timedelta(hours=36)).isoformat(),
+            'cpi': {'retrieved': NOW.isoformat(), 'groups': {'CPI1': 'One'}, 'detail': {'CPI2': 'Two'},
+                    'indexes': [{'date': '2026-11-01', 'CPI1': 100, 'CPI2': 101}],
+                    'errors': [], 'weights': {'2025': {}},
+                    'periods': {m: {'effects': [{'date': '2026-11-01'}]} for m in ['1', '12']}},
+            'gdp': {'retrieved': NOW.isoformat(), 'stack': {'2': 'Consumption'}, 'errors': [],
+                    'points': [{'date': '2026-10-01', '1': 2.5, '2': 1.5}]}}
+
+
+def gate(report, suffix):
+    return next(g for g in report.gates if g['id'].endswith(suffix))
+
+
+def test_healthy_catalog_has_only_passes():
+    r = health.Report(NOW)
+    health.check_catalog(r, 'test', catalog())
+    assert r.payload()['status'] == 'PASS'
+    assert not r.payload()['alert_required']
+
+
+@pytest.mark.parametrize('delta,status', [(25, 'PASS'), (27, 'WARN'), (37, 'FAIL')])
+def test_snapshot_age_thresholds(delta, status):
+    c = catalog()
+    c['generated'] = (NOW - timedelta(hours=delta)).isoformat()
+    c['expires'] = (NOW - timedelta(hours=delta) + timedelta(hours=36)).isoformat()
+    r = health.Report(NOW)
+    health.check_snapshot(r, 'test', c)
+    assert gate(r, '.snapshot')['status'] == status
+
+
+@pytest.mark.parametrize('field,value', [('generated', 'not-a-date'), ('generated', '2027-01-01'), ('expires', '2030-01-01')])
+def test_invalid_or_future_snapshot_fails(field, value):
+    c = catalog()
+    c[field] = value
+    r = health.Report(NOW)
+    health.check_snapshot(r, 'test', c)
+    assert gate(r, '.snapshot')['status'] == 'FAIL'
+
+
+def test_publication_deadline_overrides_observation_age():
+    c = catalog()
+    i = c['indicators'][0]
+    i['observation']['observed_at'] = '2026-06-01'
+    i['timing']['deadline'] = '2026-12-01'
+    r = health.Report(NOW)
+    health.check_catalog(r, 'test', c)
+    assert gate(r, '.staleness')['status'] == 'PASS'
+    i['timing']['deadline'] = '2026-11-28'
+    r = health.Report(NOW)
+    health.check_catalog(r, 'test', c)
+    assert gate(r, '.staleness')['status'] == 'WARN'
+
+
+def test_known_gap_is_separate_and_does_not_trigger_alert():
+    c = catalog()
+    c['indicators'][0]['observation'].update(status='insufficient history', value=None,
+                                           known_limitation='documented_prior_year_gap')
+    r = health.Report(NOW)
+    health.check_catalog(r, 'test', c)
+    assert gate(r, '.known_gaps')['status'] == 'WARN'
+    assert gate(r, '.availability')['status'] == 'PASS'
+    assert not r.payload()['alert_required']
+
+
+def test_partial_and_widespread_feed_failure_have_different_severity():
+    c = catalog()
+    c['indicators'][0]['live_ok'] = False
+    r = health.Report(NOW)
+    health.check_catalog(r, 'test', c)
+    assert gate(r, '.feeds')['status'] == 'WARN'
+    for i in c['indicators'][:13]:
+        i['live_ok'] = False
+    r = health.Report(NOW)
+    health.check_catalog(r, 'test', c)
+    assert gate(r, '.feeds')['status'] == 'FAIL'
+
+
+def test_missing_future_and_invalid_watch_are_detected():
+    c = catalog()
+    c['indicators'][0]['observation']['observed_at'] = '2026-12-01'
+    c['indicators'][1]['observation'].update(status='missing', value=None, observed_at=None)
+    c['indicators'][2]['observation'].update(status='stale', watch='Not triggered')
+    r = health.Report(NOW)
+    health.check_catalog(r, 'test', c)
+    assert gate(r, '.validity')['status'] == 'FAIL'
+    assert gate(r, '.availability')['status'] == 'WARN'
+
+
+def test_retrieval_timestamp_expires_separately():
+    c = catalog()
+    c['indicators'][0]['retrieved'] = (NOW-timedelta(hours=37)).isoformat()
+    r = health.Report(NOW)
+    health.check_catalog(r, 'test', c)
+    assert gate(r, '.retrieval')['status'] == 'FAIL'
+
+
+def test_missing_macro_component_not_replaced_by_zero():
+    m = macro()
+    m['cpi']['indexes'][0]['CPI2'] = None
+    r = health.Report(NOW)
+    health.check_macro(r, 'test', m)
+    assert gate(r, '.cpi.components')['status'] == 'WARN'
+    assert gate(r, '.cpi.components')['details']['missing'] == ['CPI2']
+
+
+def test_missing_macro_and_expired_weights_are_visible():
+    m = macro()
+    m['gdp']['points'] = []
+    m['cpi']['weights'] = {'2024': {}}
+    r = health.Report(NOW)
+    health.check_macro(r, 'test', m)
+    assert gate(r, '.gdp.coverage')['status'] == 'FAIL'
+    assert gate(r, '.cpi.weights')['status'] == 'WARN'
+
+
+def bundle():
+    c = catalog()
+    files = {'catalog.json': json.dumps(c).encode(), 'macro.json': json.dumps(macro()).encode(),
+             'history.json': b'{}', 'portfolio.json': b'{}'}
+    files.update({f'series/S{i}.json': json.dumps({'series_id': f'S{i}', 'generated': c['generated'],
+                  'points': [{'date': '2026-11-01', f'S{i}': 4.5}]}).encode() for i in range(77)})
+    manifest = {'generated': c['generated'], 'live_feeds': 77, 'total_feeds': 77,
+                'files': {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()}}
+    files['manifest.json'] = json.dumps(manifest).encode()
+    return files
+
+
+def test_every_manifest_file_is_checked():
+    files = bundle()
+    files['series/S76.json'] = b'changed'
+    r = health.Report(NOW)
+    health.inspect_bundle(r, 'test', files.__getitem__)
+    assert gate(r, '.manifest.integrity')['details']['failed_files'] == ['series/S76.json']
+
+
+def test_manifest_path_traversal_is_rejected_without_reading():
+    files = bundle()
+    m = json.loads(files['manifest.json'])
+    m['files']['../secret.json'] = '0'*64
+    files['manifest.json'] = json.dumps(m).encode()
+    calls = []
+    def read(name):
+        calls.append(name)
+        return files[name]
+    r = health.Report(NOW)
+    health.inspect_bundle(r, 'test', read)
+    assert gate(r, '.manifest.coverage')['status'] == 'FAIL'
+    assert '../secret.json' not in calls
+
+
+def test_unconfigured_site_cannot_report_pass():
+    r = health.Report(NOW)
+    health.check_remote(r, '')
+    assert r.payload()['status'] == 'WARN'
+    assert gate(r, '.config')['details']['monitored'] is False
+    r = health.Report(NOW)
+    health.check_remote(r, '', required=True)
+    assert r.payload()['status'] == 'FAIL'
+
+
+def test_offline_site_is_failure_without_network_exception_leak():
+    r = health.Report(NOW)
+    def fail(url):
+        raise RuntimeError('private diagnostic')
+    health.check_remote(r, 'https://mosaicincome.com', get=fail)
+    assert gate(r, '.uptime')['status'] == 'FAIL'
+    assert 'private diagnostic' not in json.dumps(r.payload())
+
+
+def test_successful_html_fallback_does_not_count_as_data_health():
+    r = health.Report(NOW)
+    page = b'Mosaic Income /js/app.js /styles.css id="content"'
+    health.check_remote(r, 'https://mosaicincome.com', get=lambda url: page)
+    assert gate(r, '.uptime')['status'] == 'PASS'
+    assert gate(r, '.assets')['status'] == 'FAIL'
+    assert gate(r, '.catalog.json.read')['status'] == 'FAIL'
+
+
+def test_remote_reads_published_data_not_checkout():
+    files = bundle()
+    c = json.loads(files['catalog.json'])
+    c['expires'] = '2026-11-28T00:00:00Z'
+    files['catalog.json'] = json.dumps(c).encode()
+    assets = {'': b'Mosaic Income /js/app.js /styles.css id="content"',
+              'js/app.js': b'effectiveObservation', 'js/model.js': b'function simulate',
+              'styles.css': b'.masthead', 'assets/plotly.min.js': b'plotly',
+              'assets/mosaic-income-wordmark.png': b'\x89PNG\r\n\x1a\n'}
+    def get(url):
+        path = url.removeprefix('https://mosaicincome.com/')
+        return files[path[5:]] if path.startswith('data/') else assets[path]
+    r = health.Report(NOW)
+    health.check_remote(r, 'https://mosaicincome.com', get=get)
+    assert gate(r, '.data.snapshot')['status'] == 'FAIL'
+    assert gate(r, '.manifest.integrity')['status'] == 'FAIL'
+
+
+def test_complete_local_bundle_passes(tmp_path):
+    for name, content in bundle().items():
+        p = tmp_path / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(content)
+    r = health.Report(NOW)
+    health.check_local(r, tmp_path)
+    assert r.payload()['status'] == 'PASS'
+
+
+def test_malformed_nested_schema_becomes_gate_failure():
+    files = bundle()
+    m = json.loads(files['macro.json'])
+    m['cpi']['periods'] = None
+    files['macro.json'] = json.dumps(m).encode()
+    r = health.Report(NOW)
+    health.inspect_bundle(r, 'test', files.__getitem__)
+    assert gate(r, '.macro.schema')['status'] == 'FAIL'
+
+
+def test_series_latest_value_must_match_catalog_even_if_hash_matches():
+    files = bundle()
+    series = json.loads(files['series/S0.json'])
+    series['points'][0]['S0'] = 50
+    files['series/S0.json'] = json.dumps(series).encode()
+    manifest = json.loads(files['manifest.json'])
+    manifest['files']['series/S0.json'] = hashlib.sha256(files['series/S0.json']).hexdigest()
+    files['manifest.json'] = json.dumps(manifest).encode()
+    r = health.Report(NOW)
+    health.inspect_bundle(r, 'test', files.__getitem__)
+    assert gate(r, '.manifest.integrity')['status'] == 'PASS'
+    assert gate(r, '.series.consistency')['details']['failed_series'] == ['S0']

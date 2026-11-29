@@ -5,10 +5,8 @@ from pathlib import Path
 from unittest.mock import patch
 import pandas as pd
 import pytest
-from streamlit.testing.v1 import AppTest
 from market_history_catalog import REGIMES,BY_REGIME,SERIES
 from market_history_data import HistoryData,load_history,indicator_history,slice_market,evidence_rows,archived_rows
-from market_history_page import market_chart,export_evidence
 
 
 def test_bundled_history_integrity_coverage_and_regimes():
@@ -32,9 +30,6 @@ def test_bundled_history_integrity_coverage_and_regimes():
         rows=evidence_rows(data,regime)
         assert len(rows)==len(regime.indicators)
         assert rows['Before reference end'].dropna().map(pd.Timestamp).lt(pd.Timestamp(regime.start)).all()
-        fig=market_chart(market,regime)
-        assert len(fig.data)==2
-        assert len(fig.layout.shapes)==2
 
 
 def test_named_crises_match_prior_research_and_not_price_only_benchmarks():
@@ -67,17 +62,11 @@ def test_pre_stress_mode_scopes_market_macro_table_and_export():
     permit=rows.loc[rows.Series=='PERMIT'].iloc[0]
     assert permit['Before reference date']=='2007-09-01'
     assert permit['Before reference end']=='2007-09-30'
-    archives=archived_rows(data,regime)
-    payload=export_evidence(data,regime,market,rows,archives,True)
-    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-        meta=json.loads(archive.read('sources-and-scope.json'))
-        assert meta['pre_stress_only']
-        for file in ['market.csv','indicators.csv']:
-            frame=pd.read_csv(archive.open(file),parse_dates=['date'])
-            assert frame.date.max()<pd.Timestamp(regime.start)
-        raw=pd.read_csv(archive.open('period-readings.csv'))
-        assert raw['Stress maximum'].isna().all()
-    assert not market_chart(market,regime,True).layout.shapes
+    from market_history_data import indicator_window
+    for sid in regime.indicators:
+        frame=indicator_window(data,sid,regime,True)
+        if not frame.empty:
+            assert frame.index.max()<pd.Timestamp(regime.start)
 
 
 def test_archives_remain_separate_and_missing_is_not_zero():
@@ -103,31 +92,3 @@ def test_corrupted_snapshot_is_rejected(tmp_path):
     (tmp_path/'macro.csv.gz').write_bytes(b'corrupt')
     with pytest.raises(ValueError,match='integrity'):
         load_history(tmp_path)
-
-
-def test_every_regime_button_renders_and_pre_stress_switches():
-    from tests.test_app import empty_fetch
-    with patch('risk_data.RiskDataService.fetch',empty_fetch):
-        app=AppTest.from_file(str(Path(__file__).resolve().parents[1]/'app.py'),default_timeout=30).run()
-        app.sidebar.radio[0].set_value('Market history').run()
-        assert not app.exception
-        for regime in REGIMES:
-            app.button(key='regime:'+regime.id).click().run()
-            assert not app.exception,regime.id
-            assert app.session_state['history_regime']==regime.id
-            assert len(app.get('plotly_chart'))>=3
-            assert any(regime.title in heading.value for heading in app.markdown)
-        app.toggle(key='history_pre_only').set_value(True).run()
-        assert not app.exception
-        assert not app.metric
-        assert app.dataframe[0].value['Stress maximum'].isna().all()
-
-
-def test_missing_snapshot_shows_error_without_fake_charts():
-    from tests.test_app import empty_fetch
-    with patch('risk_data.RiskDataService.fetch',empty_fetch),patch('market_history_page.snapshot',side_effect=ValueError('bad data')):
-        app=AppTest.from_file(str(Path(__file__).resolve().parents[1]/'app.py'),default_timeout=30).run()
-        app.sidebar.radio[0].set_value('Market history').run()
-        assert not app.exception
-        assert app.error
-        assert not app.get('plotly_chart')

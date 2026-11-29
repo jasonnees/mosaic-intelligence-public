@@ -1,0 +1,377 @@
+"""Deterministic data and deployment checks. No credentials or source APIs needed."""
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import math
+from pathlib import Path, PurePosixPath
+import re
+import sys
+import time
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+EXPECTED_FEEDS = 77
+MIN_LIVE_FEEDS = 65
+MAX_SNAPSHOT_HOURS = 36
+MAX_FETCH_BYTES = 25 * 1024 * 1024
+
+
+def timestamp(value):
+    if not isinstance(value, str):
+        raise ValueError('Timestamp missing')
+    parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+class Report:
+    def __init__(self, now=None):
+        self.now = now or datetime.now(timezone.utc)
+        self.gates = []
+
+    def add(self, gate_id, status, claim, details=None, alert=None):
+        assert status in {'PASS', 'WARN', 'FAIL'}
+        self.gates.append({'id': gate_id, 'status': status, 'claim': claim,
+                           'details': details or {},
+                           'alert': status != 'PASS' if alert is None else alert})
+
+    def payload(self):
+        statuses = [gate['status'] for gate in self.gates]
+        status = 'FAIL' if 'FAIL' in statuses else 'WARN' if 'WARN' in statuses else 'PASS'
+        return {'schema': 1, 'checked_at': self.now.isoformat(), 'status': status,
+                'alert_required': any(g['alert'] and g['status'] != 'PASS' for g in self.gates),
+                'counts': {s: statuses.count(s) for s in ['PASS', 'WARN', 'FAIL']},
+                'gates': self.gates}
+
+
+def check_snapshot(report, scope, payload):
+    try:
+        generated, expires = timestamp(payload['generated']), timestamp(payload['expires'])
+        age = (report.now - generated).total_seconds() / 3600
+        invalid = generated > report.now + timedelta(minutes=5) or expires <= generated
+        invalid = invalid or expires > generated + timedelta(hours=MAX_SNAPSHOT_HOURS, minutes=1)
+        expired = report.now > expires or age > MAX_SNAPSHOT_HOURS
+        status = 'FAIL' if invalid or expired else 'WARN' if age > 26 else 'PASS'
+        report.add(scope + '.snapshot', status, 'Snapshot is valid and no older than 36 hours',
+                   {'generated': generated.isoformat(), 'expires': expires.isoformat(),
+                    'age_hours': round(age, 2), 'invalid_timing': invalid, 'expired': expired})
+    except (KeyError, ValueError, TypeError):
+        report.add(scope + '.snapshot', 'FAIL', 'Snapshot has valid generation and expiry timestamps')
+
+
+def check_catalog(report, scope, catalog):
+    check_snapshot(report, scope, catalog)
+    indicators = catalog.get('indicators')
+    if not isinstance(indicators, list) or any(not isinstance(i, dict) for i in indicators):
+        report.add(scope + '.catalog', 'FAIL', 'Catalog contains indicator objects')
+        return []
+    ids = [i.get('series_id') for i in indicators]
+    valid_ids = all(isinstance(s, str) and re.fullmatch(r'[A-Za-z0-9._-]+', s) for s in ids)
+    complete = valid_ids and len(ids) == EXPECTED_FEEDS and len(set(ids)) == EXPECTED_FEEDS
+    report.add(scope + '.catalog', 'PASS' if complete else 'FAIL', 'Catalog contains 77 unique series',
+               {'actual': len(ids), 'expected': EXPECTED_FEEDS})
+    live = sum(i.get('live_ok') is True for i in indicators)
+    unavailable = [i.get('series_id') for i in indicators if i.get('live_ok') is not True]
+    report.add(scope + '.feeds', 'FAIL' if live < MIN_LIVE_FEEDS else 'WARN' if live < EXPECTED_FEEDS else 'PASS',
+               'At least 65 of 77 feeds succeeded; partial failure remains visible',
+               {'live': live, 'minimum': MIN_LIVE_FEEDS, 'unavailable': unavailable})
+    stale, missing, invalid, known, bad_retrieval, inconsistent = [], [], [], [], [], []
+    for item in indicators:
+        sid = item.get('series_id', 'unknown')
+        observation = item.get('observation', {})
+        if not isinstance(observation, dict):
+            invalid.append(sid)
+            continue
+        status = observation.get('status')
+        if observation.get('known_limitation'):
+            known.append({'series': sid, 'reason': observation['known_limitation']})
+        try:
+            retrieved = timestamp(item.get('retrieved'))
+            if retrieved > report.now + timedelta(minutes=5) or report.now - retrieved > timedelta(hours=36):
+                bad_retrieval.append(sid)
+        except (ValueError, TypeError):
+            bad_retrieval.append(sid)
+        observed = observation.get('observed_at')
+        try:
+            if not observed:
+                raise ValueError('Missing observation date')
+            reference = timestamp(observed)
+            if reference.date() > report.now.date() or status == 'invalid':
+                invalid.append(sid)
+                continue
+            timing = item.get('timing') or {}
+            if timing.get('deadline'):
+                overdue = report.now.date() > timestamp(timing['deadline']).date()
+            else:
+                budget = item.get('max_age_days')
+                if not number(budget) or budget <= 0:
+                    raise ValueError('Invalid freshness budget')
+                overdue = (report.now.date() - reference.date()).days > budget
+            if overdue or status == 'stale':
+                stale.append({'series': sid, 'observed_at': observed,
+                              'deadline': timing.get('deadline'), 'age_budget_days': item.get('max_age_days')})
+            elif status not in {'fresh', 'insufficient history'}:
+                missing.append(sid)
+            elif status == 'insufficient history' and not observation.get('known_limitation'):
+                missing.append(sid)
+            if status == 'fresh' and not number(observation.get('value')):
+                inconsistent.append(sid)
+            if (overdue or status != 'fresh' or item.get('live_ok') is not True) and observation.get('watch') in {'Watch', 'Not triggered'}:
+                inconsistent.append(sid)
+        except (ValueError, TypeError, OverflowError):
+            missing.append(sid)
+    report.add(scope + '.staleness', 'FAIL' if len(stale) > 15 else 'WARN' if stale else 'PASS',
+               'Reference observations satisfy their individual publication or age budgets',
+               {'stale_count': len(stale), 'series': stale})
+    report.add(scope + '.availability', 'FAIL' if len(missing) > 15 else 'WARN' if missing else 'PASS',
+               'Usable observations exist independently of known comparison gaps',
+               {'unavailable_count': len(missing), 'series': sorted(set(missing))})
+    report.add(scope + '.known_gaps', 'WARN' if known else 'PASS',
+               'Documented comparison gaps remain explicit and separate from feed failures',
+               {'known_gaps': known}, alert=False)
+    report.add(scope + '.retrieval', 'FAIL' if bad_retrieval else 'PASS',
+               'Each feed has a valid retrieval timestamp within 36 hours', {'series': bad_retrieval})
+    report.add(scope + '.validity', 'FAIL' if invalid or inconsistent else 'PASS',
+               'Future observations and invalid watch assessments are absent',
+               {'future_or_invalid': invalid, 'inconsistent': sorted(set(inconsistent))})
+    return ids if valid_ids else []
+
+
+def check_macro(report, scope, macro):
+    check_snapshot(report, scope, macro)
+    for key, budget, rows_key in [('cpi', 100, 'indexes'), ('gdp', 210, 'points')]:
+        data = macro.get(key, {})
+        rows = data.get(rows_key, []) if isinstance(data, dict) else []
+        if not rows or not isinstance(rows, list) or any(not isinstance(r, dict) for r in rows):
+            report.add(f'{scope}.{key}.coverage', 'FAIL', f'{key.upper()} observations are populated')
+            continue
+        try:
+            latest = max(rows, key=lambda r: timestamp(r['date']))
+            reference = timestamp(latest['date'])
+            age = (report.now.date() - reference.date()).days
+            report.add(f'{scope}.{key}.freshness', 'FAIL' if age < 0 else 'WARN' if age > budget else 'PASS',
+                       f'{key.upper()} reference period is no older than {budget} days',
+                       {'latest_period': latest['date'], 'age_days': age, 'budget_days': budget})
+            retrieved = timestamp(data.get('retrieved'))
+            valid_retrieval = -300 <= (report.now - retrieved).total_seconds() <= MAX_SNAPSHOT_HOURS * 3600
+            report.add(f'{scope}.{key}.retrieval', 'PASS' if valid_retrieval else 'FAIL',
+                       f'{key.upper()} retrieval is valid and no older than 36 hours')
+        except (KeyError, ValueError, TypeError):
+            report.add(f'{scope}.{key}.freshness', 'FAIL', f'{key.upper()} reference and retrieval timestamps are valid')
+            continue
+        required = list({**data.get('groups', {}), **data.get('detail', {})}) if key == 'cpi' else ['1', *data.get('stack', {})]
+        if not required:
+            report.add(f'{scope}.{key}.components', 'FAIL', 'Required macro component definitions are populated')
+            continue
+        missing = [column for column in required if not number(latest.get(column))]
+        report.add(f'{scope}.{key}.components', 'WARN' if missing else 'PASS',
+                   f'{key.upper()} latest common reference period includes required components',
+                   {'period': latest['date'], 'missing': missing, 'expected_columns': required})
+        errors = data.get('errors', [])
+        report.add(f'{scope}.{key}.sources', 'WARN' if errors else 'PASS',
+                   f'{key.upper()} source fetch completed without errors', {'error_count': len(errors)})
+        if key == 'cpi':
+            weights = data.get('weights', {})
+            weight_year = reference.year - 1
+            available = str(weight_year) in weights or weight_year in weights
+            report.add(f'{scope}.cpi.weights', 'PASS' if available else 'WARN',
+                       'A dated CPI basket covers the latest source period',
+                       {'required_december_year': weight_year, 'available_years': sorted(map(str, weights))})
+            for months in ['1', '12']:
+                effects = data.get('periods', {}).get(months, {}).get('effects', [])
+                effect_date = max((str(r.get('date', '')) for r in effects), default='')
+                lag = (reference.date() - timestamp(effect_date).date()).days if effect_date else None
+                report.add(f'{scope}.cpi.effects{months}', 'PASS' if lag is not None and 0 <= lag <= 62 else 'WARN',
+                           f'{months}-month CPI effects exist within two months of the latest source period',
+                           {'latest_effect_period': effect_date or None, 'lag_days': lag})
+
+
+def safe_path(path):
+    return (isinstance(path, str) and path and '\\' not in path and
+            not PurePosixPath(path).is_absolute() and '..' not in PurePosixPath(path).parts and
+            bool(re.fullmatch(r'[A-Za-z0-9._/-]+', path)))
+
+
+def inspect_bundle(report, scope, read, parallel=False):
+    payloads = {}
+    for name in ['manifest.json', 'catalog.json', 'macro.json']:
+        try:
+            raw = read(name)
+            parsed = json.loads(raw)
+            if not isinstance(parsed, dict):
+                raise ValueError('Expected object')
+            payloads[name] = parsed
+        except Exception:
+            report.add(f'{scope}.{name}.read', 'FAIL', f'{name} is accessible valid JSON')
+    catalog = payloads.get('catalog.json')
+    ids = []
+    if catalog:
+        try:
+            ids = check_catalog(report, scope + '.data', catalog)
+        except (ValueError, TypeError, AttributeError, KeyError, OverflowError):
+            report.add(scope + '.catalog.schema', 'FAIL', 'Catalog metadata has a valid nested schema')
+    if 'macro.json' in payloads:
+        try:
+            check_macro(report, scope + '.macro', payloads['macro.json'])
+        except (ValueError, TypeError, AttributeError, KeyError, OverflowError):
+            report.add(scope + '.macro.schema', 'FAIL', 'Macro metadata has a valid nested schema')
+    manifest = payloads.get('manifest.json', {})
+    files = manifest.get('files', {})
+    expected = {'catalog.json', 'macro.json', 'history.json', 'portfolio.json', *[f'series/{sid}.json' for sid in ids]}
+    valid = isinstance(files, dict) and len(files) <= 200 and all(safe_path(p) and isinstance(h, str) and re.fullmatch(r'[0-9a-f]{64}', h) for p, h in files.items())
+    valid = valid and expected <= set(files)
+    report.add(scope + '.manifest.coverage', 'PASS' if valid else 'FAIL',
+               'Manifest lists every required data file with a SHA-256 digest',
+               {'expected_files': len(expected), 'listed_files': len(files) if isinstance(files, dict) else 0})
+    if not valid:
+        return
+
+    def verify(entry):
+        name, digest = entry
+        try:
+            return name if hashlib.sha256(read(name)).hexdigest() != digest else None
+        except Exception:
+            return name
+
+    if parallel:
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            failures = list(filter(None, pool.map(verify, files.items())))
+    else:
+        failures = list(filter(None, map(verify, files.items())))
+    report.add(scope + '.manifest.integrity', 'FAIL' if failures else 'PASS',
+               'Every published data file matches its manifest digest',
+               {'checked_files': len(files), 'failed_files': failures})
+    if catalog and ids:
+        malformed = []
+        for item in catalog['indicators']:
+            sid = item['series_id']
+            try:
+                series = json.loads(read(f'series/{sid}.json'))
+                points = series['points']
+                assert series['series_id'] == sid and series['generated'] == catalog['generated']
+                assert isinstance(points, list)
+                dates = [timestamp(p['date']) for p in points]
+                assert dates == sorted(set(dates))
+                assert all(sid in p and (p[sid] is None or number(p[sid])) for p in points)
+                if item.get('live_ok') is True:
+                    assert points
+                value = item.get('observation', {}).get('value')
+                if value is not None:
+                    assert points and number(points[-1][sid])
+                    assert math.isclose(points[-1][sid], value, rel_tol=1e-8, abs_tol=1e-8)
+            except (ValueError, TypeError, AttributeError, KeyError, AssertionError, IndexError, OverflowError):
+                malformed.append(sid)
+        report.add(scope + '.series.consistency', 'FAIL' if malformed else 'PASS',
+                   'Every indicator history matches its catalog, release, and latest value',
+                   {'failed_series': malformed})
+    if catalog:
+        matched = manifest.get('generated') == catalog.get('generated')
+        matched = matched and manifest.get('live_feeds') == sum(i.get('live_ok') is True for i in catalog.get('indicators', []))
+        matched = matched and manifest.get('total_feeds') == len(catalog.get('indicators', []))
+        if 'macro.json' in payloads:
+            matched = matched and payloads['macro.json'].get('generated') == catalog.get('generated')
+        report.add(scope + '.release.consistency', 'PASS' if matched else 'FAIL',
+                   'Manifest, catalog, and macro data belong to the same release')
+
+
+def check_local(report, data_dir):
+    root = Path(data_dir).resolve()
+
+    def read(name):
+        if not safe_path(name):
+            raise ValueError('Unsafe path')
+        path = (root / name).resolve()
+        if not path.is_relative_to(root):
+            raise ValueError('Path escapes data directory')
+        return path.read_bytes()
+    inspect_bundle(report, 'local', read)
+
+
+def fetch(url):
+    request = Request(url, headers={'User-Agent': 'MosaicIncome-Health/1.0', 'Cache-Control': 'no-cache'})
+    with urlopen(request, timeout=15) as response:
+        if response.status != 200:
+            raise ValueError('Unexpected status')
+        if urlparse(response.url).scheme != 'https':
+            raise ValueError('Insecure redirect')
+        content = response.read(MAX_FETCH_BYTES + 1)
+        if len(content) > MAX_FETCH_BYTES:
+            raise ValueError('Oversized response')
+        return content
+
+
+def check_remote(report, site_url, get=fetch, required=False):
+    if not site_url:
+        report.add('remote.config', 'FAIL' if required else 'WARN',
+                   'Published-site monitoring is configured',
+                   {'monitored': False, 'reason': 'SITE_URL is unset'}, alert=required)
+        return
+    parsed = urlparse(site_url)
+    if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        report.add('remote.config', 'FAIL', 'SITE_URL is an HTTPS URL without credentials, query, or fragment')
+        return
+    base = site_url.rstrip('/')
+    report.add('remote.config', 'PASS', 'Published-site monitoring is configured', {'site_url': base, 'monitored': True})
+    started = time.monotonic()
+    try:
+        page = get(base + '/').decode('utf-8')
+        valid = all(marker in page for marker in ['Mosaic Income', '/js/app.js', '/styles.css', 'id="content"'])
+        latency = round(time.monotonic() - started, 3)
+        report.add('remote.uptime', 'FAIL' if not valid else 'WARN' if latency > 10 else 'PASS',
+                   'Homepage responds with the Mosaic Income application shell', {'seconds': latency})
+    except Exception:
+        report.add('remote.uptime', 'FAIL', 'Homepage is reachable over verified HTTPS')
+        return
+    assets = {'js/app.js': b'effectiveObservation', 'js/model.js': b'function simulate',
+              'styles.css': b'.masthead', 'assets/plotly.min.js': b'plotly',
+              'assets/mosaic-income-wordmark.png': b'\x89PNG\r\n\x1a\n'}
+    failed = []
+    for name, marker in assets.items():
+        try:
+            if marker not in get(base + '/' + name):
+                failed.append(name)
+        except Exception:
+            failed.append(name)
+    report.add('remote.assets', 'FAIL' if failed else 'PASS',
+               'Core scripts, styles, charts, and logo return their expected content', {'failed': failed})
+    cached = {}
+
+    def read(name):
+        if name not in cached:
+            cached[name] = get(base + '/data/' + name)
+        return cached[name]
+    inspect_bundle(report, 'remote', read, parallel=True)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--data-dir', type=Path, default=ROOT / 'web/data')
+    parser.add_argument('--site-url', default='')
+    parser.add_argument('--require-site', action='store_true')
+    parser.add_argument('--remote-only', action='store_true')
+    parser.add_argument('--report', type=Path, default=ROOT / 'test-results/health.json')
+    args = parser.parse_args(argv)
+    report = Report()
+    if not args.remote_only:
+        check_local(report, args.data_dir)
+    check_remote(report, args.site_url, required=args.require_site)
+    payload = report.payload()
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    args.report.write_text(json.dumps(payload, indent=2) + '\n')
+    print(json.dumps({'status': payload['status'], 'counts': payload['counts'],
+                      'alert_required': payload['alert_required'], 'report': str(args.report)}))
+    return 1 if payload['status'] == 'FAIL' else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

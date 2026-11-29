@@ -1,0 +1,139 @@
+name: Security maintenance
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '43 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    if: github.event_name != 'schedule' || vars.SITE_LIVE == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      gate: ${{ steps.gate.outcome }}
+      javascript: ${{ steps.javascript.outcome }}
+      python: ${{ steps.python.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned audit tooling
+        run: |
+          npm install --global pnpm@11.25.0
+          python -m pip install pip-audit==2.9.0
+      - name: Validate frozen JavaScript resolution without lifecycle scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Scan publishable assets and security policy
+        id: gate
+        continue-on-error: true
+        env:
+          # Pull requests receive no credentials and cannot probe arbitrary URLs.
+          SITE_URL: ${{ github.event_name != 'pull_request' && vars.SITE_URL || '' }}
+        run: python scripts/security_check.py --output test-results/security.json
+      - name: Audit JavaScript dependency advisories
+        id: javascript
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p test-results
+          pnpm audit --audit-level moderate --json > test-results/javascript-audit.json
+      - name: Audit Python runtime dependency advisories
+        id: python
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p test-results
+          if [ -f requirements-lock.txt ]; then
+            python -m pip_audit -r requirements-lock.txt --format json --output test-results/python-audit.json
+          else
+            echo '::warning::No requirements-lock.txt: auditing freshly resolved requirements, not a reproducible deployment.'
+            python -m pip_audit -r requirements.txt --format json --output test-results/python-audit.json
+          fi
+      - name: Preserve scan evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-evidence
+          path: test-results/
+          retention-days: 7
+      - name: Require completed passing scans
+        if: always()
+        env:
+          POLICY: ${{ steps.gate.outcome }}
+          JS: ${{ steps.javascript.outcome }}
+          PYTHON: ${{ steps.python.outcome }}
+        run: |
+          test "$POLICY" = success
+          test "$JS" = success
+          test "$PYTHON" = success
+
+  alert:
+    # Only trusted default-branch scheduled/manual runs may write an alert issue.
+    if: always() && needs.scan.result != 'skipped' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Update one security incident and close it after recovery
+        uses: actions/github-script@v7
+        env:
+          SCAN_RESULT: ${{ needs.scan.result }}
+          POLICY_RESULT: ${{ needs.scan.outputs.gate }}
+          JS_RESULT: ${{ needs.scan.outputs.javascript }}
+          PYTHON_RESULT: ${{ needs.scan.outputs.python }}
+        with:
+          script: |
+            const marker = '<!-- mosaic-income-security-monitor -->';
+            const title = '[Mosaic Income] Security checks need attention';
+            const {owner, repo} = context.repo;
+            const issues = await github.paginate(github.rest.issues.listForRepo, {owner, repo, state: 'open', creator: 'github-actions[bot]', per_page: 100});
+            const incident = issues.find(i => !i.pull_request && i.title === title && (i.body || '').includes(marker));
+            const url = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            if (process.env.SCAN_RESULT !== 'success') {
+              const body = `${marker}\nA security check failed or could not complete. This is not automatically evidence of compromise.\n\nPolicy: ${process.env.POLICY_RESULT || 'not completed'}\nJavaScript advisory scan: ${process.env.JS_RESULT || 'not completed'}\nPython advisory scan: ${process.env.PYTHON_RESULT || 'not completed'}\n\n[Inspect the run and its evidence](${url}).\n\nReview dependency advisories and the security runbook. Do not suppress a check solely to make deployment pass.`;
+              if (incident) {
+                await github.rest.issues.update({owner, repo, issue_number: incident.number, body});
+              } else {
+                await github.rest.issues.create({owner, repo, title, body});
+              }
+            } else if (incident) {
+              await github.rest.issues.createComment({owner, repo, issue_number: incident.number, body: `All required security scans completed successfully in [this run](${url}). Closing this monitoring incident; this is not an attestation that the site is free of vulnerabilities.`});
+              await github.rest.issues.update({owner, repo, issue_number: incident.number, state: 'closed', state_reason: 'completed'});
+            }
+      - name: Notify the verified security-alert recipient
+        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        env:
+          MONITOR_URL: ${{ vars.MONITOR_URL }}
+          MONITOR_WEBHOOK_TOKEN: ${{ secrets.MONITOR_WEBHOOK_TOKEN }}
+          SCAN_RESULT: ${{ needs.scan.result }}
+        run: |
+          if [ -z "$MONITOR_URL" ] || [ -z "$MONITOR_WEBHOOK_TOKEN" ]; then
+            echo 'EMAIL_NOT_CONFIGURED: security issue tracking remains active; direct email has not been activated.'
+          elif [ "$SCAN_RESULT" = success ]; then
+            python scripts/notify_monitor.py --channel security
+          else
+            python scripts/notify_monitor.py --channel security --issue 'Security checks failed. Review the GitHub Actions security run.'
+          fi

@@ -3,9 +3,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from streamlit.testing.v1 import AppTest
 from macro_components import (CPI_GROUPS,CPI_DETAIL,GDP_ROWS,GDP_STACK,MacroData,
-    cpi_effects,calendar_change,parse_gdp,contribution_chart)
+    cpi_effects,calendar_change,parse_gdp)
 
 
 def cpi_fixture():
@@ -62,40 +61,10 @@ def test_bea_import_sign_and_missing_values_preserved():
     assert frame.iloc[-1][19] == -1.1
     assert pd.isna(frame.iloc[-1][13])
     assert frame.iloc[-1][list(GDP_STACK)].sum() == pytest.approx(2.99)
-    fig = contribution_chart(frame.rename(columns={**GDP_STACK,1:'Real GDP'}),list(GDP_STACK.values()),'Real GDP','GDP','pp')
-    assert fig.layout.barmode == 'relative'
-    assert list(fig.data[3].y) == [-.9,-.9]
-    assert fig.data[-1].line.color == '#ffffff'
     with pytest.raises(ValueError):
         parse_gdp({'BEAAPI':{'Results':{'Error':{'APIErrorDescription':'invalid key'}}}})
 
 
-def test_component_pages_populated_and_missing():
-    from tests.test_app import empty_fetch
-    now = pd.Timestamp.now().to_period('M').to_timestamp()
-    cpi = cpi_fixture()
-    cpi = cpi.loc[cpi.index <= now]
-    gdp_dates = pd.date_range('2024-01-01',periods=10,freq='QS')
-    gdp = pd.DataFrame({n:[.25]*10 for n in GDP_ROWS},index=gdp_dates)
-    gdp[1]=1.25
-    path = str(Path(__file__).resolve().parents[1]/'app.py')
-    with patch('risk_data.RiskDataService.fetch',empty_fetch), patch('macro_pages.load_cpi',return_value=MacroData(cpi)), patch('macro_pages.load_gdp',return_value=MacroData(gdp)):
-        app = AppTest.from_file(path,default_timeout=30).run()
-        for view in ['CPI & components','GDP & components']:
-            app.sidebar.radio[0].set_value(view).run()
-            assert not app.exception
-            assert app.get('plotly_chart')
-            assert app.dataframe
-        app.sidebar.radio[0].set_value('CPI & components').run()
-        next(r for r in app.radio if r.label=='Inflation comparison').set_value('1-month').run()
-        assert not app.exception
-    with patch('risk_data.RiskDataService.fetch',empty_fetch),patch('macro_pages.load_cpi',return_value=MacroData(errors=['CPI unavailable'])),patch('macro_pages.load_gdp',return_value=MacroData(errors=['BEA unavailable'])):
-        app = AppTest.from_file(path,default_timeout=30).run()
-        for view in ['CPI & components','GDP & components']:
-            app.sidebar.radio[0].set_value(view).run()
-            assert not app.exception
-            assert not app.get('plotly_chart')
-            assert app.warning
 
 
 def test_gdp_works_with_only_fred_key_and_sanitizes_source_errors():
@@ -114,65 +83,6 @@ def test_gdp_works_with_only_fred_key_and_sanitizes_source_errors():
     assert 'secret' not in str(result.errors)
 
 
-def test_cpi_sidebar_controls_chart_table_and_full_history():
-    import io
-    import json
-    import streamlit as st
-    from tests.test_app import empty_fetch
-    dates = pd.date_range('1913-01-01',pd.Timestamp.now().to_period('M').to_timestamp(),freq='MS')
-    frame = pd.DataFrame({series:100*1.002**np.arange(len(dates)) for series in {**CPI_GROUPS,**CPI_DETAIL}},index=dates)
-    frame.index.name = 'date'
-    frame.loc['2025-10-01',:] = np.nan
-    frame.loc[frame.index<'1957-01-01','CPILFENS'] = np.nan
-    frame.loc[frame.index<'1960-01-01','CPIENGNS'] = np.nan
-    path = str(Path(__file__).resolve().parents[1]/'app.py')
-    with patch('risk_data.RiskDataService.fetch',empty_fetch),patch('macro_pages.load_cpi',return_value=MacroData(frame)),patch('streamlit.download_button',wraps=st.download_button) as downloads:
-        app = AppTest.from_file(path,default_timeout=30).run()
-        # One persistent sidebar setting controls every live-data section.
-        assert app.sidebar.selectbox[0].value == 730
-        app.sidebar.radio[0].set_value('CPI & components').run()
-        assert not app.exception
-        assert app.sidebar.selectbox[0].value == 730
-        app.sidebar.selectbox[0].set_value(0).run()
-        assert not [s for s in app.selectbox if s.label == 'Component history range']
-        spec = json.loads(app.get('plotly_chart')[-1].proto.spec)
-        headline = next(t for t in spec['data'] if t['name']=='Headline CPI')
-        assert pd.Timestamp(headline['x'][0]) == pd.Timestamp('1914-01-01')
-        assert spec['layout']['xaxis']['rangeslider']['visible']
-        # An internal missing month must survive rendering; connectgaps=False
-        # cannot help if the empty calendar row was removed before plotting.
-        missing_position = next(i for i,date in enumerate(headline['x']) if pd.Timestamp(date)==pd.Timestamp('2025-10-01'))
-        values = headline['y']
-        if isinstance(values,dict):
-            import base64
-            values = np.frombuffer(base64.b64decode(values['bdata']),dtype=values['dtype'])
-        assert pd.isna(values[missing_position])
-        assert headline.get('connectgaps') is False
-        full_tables = [d.value for d in app.dataframe if 'Headline CPI' in d.value.columns and len(d.value)>1000]
-        assert len(full_tables)==1
-        assert full_tables[0].index[-1]=='Jan 1914'
-        # A later-starting component retains its own source boundary in the table.
-        assert pd.isna(full_tables[0].loc['Jan 1914','Energy'])
-        for label,days in [('5 years',1825),('10 years',3650),('20 years',7300)]:
-            app.sidebar.selectbox[0].set_value(days).run()
-            assert not app.exception
-            spec = json.loads(app.get('plotly_chart')[-1].proto.spec)
-            headline = next(t for t in spec['data'] if t['name']=='Headline CPI')
-            earliest = pd.Timestamp(headline['x'][0])
-            from history_window import history_start
-            cutoff = history_start(days)
-            assert cutoff <= earliest < cutoff+pd.Timedelta(days=32)
-            table = next(d.value for d in app.dataframe if 'Headline CPI' in d.value.columns)
-            table_start = pd.to_datetime(table.index[-1],format='%b %Y')
-            assert earliest == table_start
-            csv = next(call.args[1] for call in reversed(downloads.call_args_list) if call.args[0]=='Download CPI inflation history')
-            exported = pd.read_csv(io.StringIO(csv),parse_dates=['Month'])
-            assert exported.Month.min() == earliest
-            assert len(exported) == len(table)
-            assert any(f'History loaded: {earliest:%b %Y}' in caption.value for caption in app.caption)
-        app.sidebar.selectbox[0].set_value(0).run()
-        spec = json.loads(app.get('plotly_chart')[-1].proto.spec)
-        assert pd.Timestamp(next(t for t in spec['data'] if t['name']=='Headline CPI')['x'][0]) == pd.Timestamp('1914-01-01')
 
 
 def test_cpi_fetch_preserves_long_and_differing_source_histories():

@@ -1,0 +1,12 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "mosaic-income-monitor",
+  "account_id": "a2fed43724b056c93a89f204a8ea7122",
+  "main": "monitor.js",
+  "compatibility_date": "2026-11-29",
+  "workers_dev": true,
+  "triggers": {"crons": ["17,47 * * * *"]},
+  "vars": {"SITE_URL": "https://mosaicincome.com"},
+  "kv_namespaces": [{"binding": "STATE", "id": "d27ad2850c404f5281e5f6c773603c8d"}],
+  "send_email": [{"name": "EMAIL", "destination_address": "jason.nees@live.com", "allowed_sender_addresses": ["alerts@mosaicincome.com"]}]
+}

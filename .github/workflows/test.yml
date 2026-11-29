@@ -1,0 +1,103 @@
+name: Validate pull request
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python -m pip install -r requirements-lock.txt
+      - run: python -m pytest -q
+      - run: python scripts/build_parity_fixtures.py
+      - run: node --test tests/*.test.mjs
+
+  browser:
+    name: Desktop and mobile preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      CI: 'true'
+      LOCAL_PREVIEW: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        with:
+          persist-credentials: false
+      - name: Prepare browser evidence directory
+        run: mkdir -p test-results/browser-ci
+      - uses: actions/setup-node@v4
+        id: node
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version: '3.11'
+      - name: Install frozen browser-test dependencies
+        id: install
+        run: |
+          set -o pipefail
+          npm install --global pnpm@11.25.0 2>&1 | tee test-results/browser-ci/package-manager.log
+          pnpm install --frozen-lockfile --ignore-scripts 2>&1 | tee test-results/browser-ci/dependencies.log
+      - name: Install the matching Chromium build
+        id: browsers
+        run: |
+          set -o pipefail
+          pnpm exec playwright install --with-deps chromium 2>&1 | tee test-results/browser-ci/browser-install.log
+      - name: Exercise the isolated local preview
+        id: smoke
+        run: |
+          set -o pipefail
+          pnpm exec playwright test 2>&1 | tee test-results/browser-ci/test-run.log
+      - name: Preserve execution status, including non-UI failures
+        if: always()
+        env:
+          CHECKOUT_RESULT: ${{ steps.checkout.outcome }}
+          NODE_RESULT: ${{ steps.node.outcome }}
+          PYTHON_RESULT: ${{ steps.python.outcome }}
+          INSTALL_RESULT: ${{ steps.install.outcome }}
+          BROWSERS_RESULT: ${{ steps.browsers.outcome }}
+          SMOKE_RESULT: ${{ steps.smoke.outcome }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from datetime import datetime, timezone
+          from pathlib import Path
+          root = Path('test-results/browser-ci')
+          root.mkdir(parents=True, exist_ok=True)
+          keys = ['CHECKOUT_RESULT','NODE_RESULT','PYTHON_RESULT','INSTALL_RESULT','BROWSERS_RESULT','SMOKE_RESULT']
+          steps = {key.removesuffix('_RESULT').lower(): os.environ.get(key, 'unknown') for key in keys}
+          screenshots = sorted(str(path) for path in Path('test-results/browser').rglob('*.png'))
+          result = {'schema': 1, 'checked': datetime.now(timezone.utc).isoformat(),
+                    'scope': 'isolated PR preview; not production verification',
+                    'status': 'PASS' if all(value == 'success' for value in steps.values()) else 'FAIL',
+                    'steps': steps, 'screenshots': screenshots,
+                    'screenshot_note': 'Actual failure screenshots captured.' if screenshots else 'No error screenshot captured; setup/launch failures have machine logs.'}
+          (root / 'execution.json').write_text(json.dumps(result, indent=2) + '\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
+              stream.write(f"## PR browser preview: {result['status']}\n\n{result['screenshot_note']}\n\nThis job tests the PR checkout on loopback. It does not verify the deployed site or activate production monitoring.\n")
+          PY
+      - name: Upload actual browser failure evidence and machine logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-browser-evidence
+          path: |
+            test-results/browser/
+            test-results/browser-ci/
+            test-results/browser-report.json
+            test-results/browser-junit.xml
+            playwright-report/
+          if-no-files-found: error
+          retention-days: 7
