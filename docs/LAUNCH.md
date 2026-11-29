@@ -1,8 +1,17 @@
 # Launch on Jason's Cloudflare account
 
-This runbook describes the remaining deployment steps. It is not evidence that those steps have happened. The initial target is a permanent `workers.dev` URL, followed by MosaicIncome.com after domain checks. GoDaddy remains the domain registrar.
+The production domain is connected to the Cloudflare static website. GoDaddy remains the domain registrar. The dated checkpoint records observed results; the procedure below describes commissioning and rollback.
 
-## Verified deployment checkpoint — 2026-11-29
+## Production domain checkpoint — 2026-11-29
+
+- Both https://mosaicincome.com and https://www.mosaicincome.com are attached to `mosaic-income` and serve the application over HTTPS. The three conflicting web DNS records had already been removed when this session inspected the zone. Existing mail/service records remained present.
+- Current deployed version: `52b405b0-7a65-4a6c-a23d-6eac4ff1e666`. The launch fix adds `Cache-Control: no-transform`. Production browser tests exposed an edge-injected Cloudflare analytics beacon blocked by the existing CSP. RUM and Speed Brain settings both reported off. The header prevents response transformation without broadening script permissions, following the [Cloudflare Web Analytics FAQ](https://developers.cloudflare.com/web-analytics/faq/#my-website-is-proxied-through-cloudflare-but-web-analytics-automatic-setup-is-not-working).
+- Local regression: 155 Python tests and 12 Node tests pass. Hosted data checks recorded 26 PASS, 1 WARN, 0 FAIL; the retained warning is the documented missing October 2025 CPI comparison. All eight security gates pass. The final full production browser suite passed 37 checks with one intentional desktop exclusion. Reports are local at `test-results/production-browser-final.json`; production overview screenshots are preserved in `docs/screenshots/`. The large ending-value card initially overflowed on mobile; metric typography now scales to its card width, and both viewport checks pass.
+- The account API token form is prepared for `Mosaic Income GitHub deployment`: Workers Scripts Write in this account, and Workers Routes Write plus Zone Read only for `mosaicincome.com`. Creation/storage awaits action-time confirmation required by the browser security policy. The token has not been created.
+- `SITE_LIVE=false` remains set. PR #18 remains draft and unmerged. After the token is stored, merge the reviewed migration and commission deployment, security, health, browser, and automation-audit workflows on `main` before enabling schedules.
+- The monitor cron is verified as `17,47 * * * *`. At 20:21 UTC its heartbeat was still `NOT_CONFIGURED`; a successful scheduled invocation and inbox confirmation of both commissioning emails remain outstanding.
+
+## Earlier infrastructure checkpoint — 2026-11-29
 
 - Cloudflare's official Codex setup is installed: 24 skills in the local Codex skills directory and an authenticated MCP connection at `https://mcp.cloudflare.com/mcp`. Restart Codex to expose the new MCP tools. The existing project uses pinned Wrangler; the optional beta `cf` CLI was not installed.
 - The free-plan account is authenticated and the domain is active on `albert.ns.cloudflare.com` and `cruz.ns.cloudflare.com`.

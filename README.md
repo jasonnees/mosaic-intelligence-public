@@ -6,7 +6,7 @@ The app includes 77 indicators across six risk domains, CPI/GDP components, twel
 
 ## Current state
 
-The source, data exporter, deployment configuration, checks, and monitoring workflows are prepared locally. Their presence does **not** mean the website is live, the domain is connected, recurring jobs are running, or email delivery has been activated. Account authentication and commissioning remain necessary. See [launch steps](docs/LAUNCH.md) and the final review evidence for the latest observed validation results.
+The website is live at https://mosaicincome.com and https://www.mosaicincome.com on Cloudflare. Production data and security checks pass, with one documented CPI comparison-gap warning. GitHub production automation remains disabled while the deployment credential and alert commissioning are completed. See [launch steps](docs/LAUNCH.md) for the current checkpoint and remaining acceptance requirements.
 
 ## Run and validate
 

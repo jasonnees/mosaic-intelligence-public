@@ -1,6 +1,6 @@
 # Migration review — November 29, 2026
 
-The native Mosaic Income replacement is available in [draft PR #18](https://github.com/jasonnees/mosaic-intelligence-public/pull/18). The current Streamlit production branch has not been changed. Cloudflare deployment, domain cutover, and recurring production alerts are not active.
+The native Mosaic Income replacement is available in [draft PR #18](https://github.com/jasonnees/mosaic-intelligence-public/pull/18). The current Streamlit default branch has not been changed. The replacement is now live on both production hostnames through Cloudflare. GitHub schedules remain disabled pending deployment-token setup and alert commissioning; see the current [launch checkpoint](LAUNCH.md).
 
 ## Evidence
 
@@ -31,10 +31,10 @@ The initial native browser connection later timed out, so subsequent visual veri
 
 ## Remaining launch dependencies
 
-1. Authenticate Jason's Cloudflare account. Online `wrangler whoami` reports unauthenticated; the GitHub repository has FRED/EIA secrets but no Cloudflare deployment credentials.
-2. Complete free-plan deployment and GoDaddy DNS/custom-domain cutover, then run hosted checks. See [launch and rollback](LAUNCH.md).
-3. Verify the alert destination and sender, create monitor state, test delivery/recovery, and activate `SITE_LIVE=true` only after commissioning.
-4. Supply a mobile destination and usable SMS/iMessage sending method for the requested review-ready text. No SMS has been sent. The configured operational email destination remains the address specified by Jason.
+1. Approve and create the prepared scoped Cloudflare deployment token; store it only as the repository's `CLOUDFLARE_API_TOKEN` secret.
+2. Confirm both commissioning emails arrived at `jason.nees@live.com` and verify the independent monitor's next scheduled heartbeat.
+3. Merge PR #18, run deployment/security/health/browser/audit workflows on `main`, inspect their evidence, then enable `SITE_LIVE=true`.
+4. The earlier requested SMS review notification remains unsent; no mobile destination or sending method has been provided.
 
 The prepared daily checks are deterministic automation. The two scoped maintenance-agent runbooks describe how an AI session should investigate and propose repairs; they do not establish persistent autonomous AI execution.
 
@@ -45,3 +45,11 @@ Review notification was sent by Gmail to the specified operational email address
 The summary tiles now select the latest finite observed reading separately for each series and show its actual month and comparison period. With the current snapshot, September 2026 annual readings are shown because the October comparison is missing. Charts and CSV downloads retain missing October values; no data are imputed. Regression tests also cover legitimate zero values, fully unavailable histories, and future/invalid observations.
 
 [Updated desktop tiles](screenshots/2026-11-29-cpi-available-desktop.png) · [Updated mobile tiles](screenshots/2026-11-29-cpi-available-mobile.png). CI run [46302857728](https://github.com/jasonnees/mosaic-intelligence-public/actions/runs/46302857728) passed 37 applicable browser checks, with one intentional desktop exclusion, alongside the regression and security jobs. The Node suite now has 12 passing tests.
+
+## Production-domain acceptance — November 29, 2026
+
+Both production hostnames serve the Cloudflare site over HTTPS. The full production Chromium suite passed 37 checks with one intentional desktop exclusion. The hosted health audit reports 26 PASS, 1 documented CPI-gap WARN, 0 FAIL; all eight security gates pass. Local regressions pass: 155 Python tests and 12 Node tests.
+
+Two production issues were fixed: an edge-injected analytics beacon conflicted with the existing CSP, resolved with `Cache-Control: no-transform`; a large ending-value amount overflowed its mobile card, resolved with card-relative metric typography. The CSP remains intact. Data and asset cache lifetimes remain 300 and 86,400 seconds, with narrower rules explicitly replacing the general cache header.
+
+[Production desktop](screenshots/2026-11-29-production-overview-desktop.png) · [Production mobile](screenshots/2026-11-29-production-overview-mobile.png) · [Beacon-conflict failure screen](screenshots/2026-11-29-cloudflare-beacon-csp.png) · [Mobile overflow before fix](screenshots/2026-11-29-mobile-ending-value-overflow.png). The beacon error was recorded in browser diagnostics; the screenshot records the rendered page at that failure, not a visible error message.
