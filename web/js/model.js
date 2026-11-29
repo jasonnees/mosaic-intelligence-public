@@ -66,3 +66,14 @@ export function toCSV(rows) {
   };
   return [keys.map(cell).join(','),...rows.map(r=>keys.map(k=>cell(r[k])).join(','))].join('\r\n');
 }
+
+// Select an observed value for a summary tile without filling gaps in the series.
+export function latestAvailableReading(points, key, now=new Date()) {
+  let latest=null;
+  for(const point of points) {
+    const time=Date.parse(point.date);
+    if(!Number.isFinite(time)||time>now.getTime()||!Number.isFinite(point[key]))continue;
+    if(!latest||time>Date.parse(latest.date))latest={date:point.date,value:point[key]};
+  }
+  return latest;
+}

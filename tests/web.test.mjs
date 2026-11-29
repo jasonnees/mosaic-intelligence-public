@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {simulate,effectiveObservation,toCSV,clip} from '../web/js/model.js';
+import {simulate,effectiveObservation,toCSV,clip,latestAvailableReading} from '../web/js/model.js';
 const data=JSON.parse(readFileSync(new URL('../web/data/portfolio.json',import.meta.url))).returns;
 const cases=JSON.parse(readFileSync(new URL('./parity.json',import.meta.url)));
 test('browser matches Python across all stress periods, allocations and inflation bases',()=>{
@@ -35,4 +35,15 @@ test('CSV protects formula strings and retains zero and missing values',()=>{
 test('history filtering respects the selected calendar window',()=>{
   const points=[{date:'2020-11-28'},{date:'2021-11-29'},{date:'2026-11-29'}];
   assert.equal(clip(points,5,new Date('2026-11-29')).length,2);assert.equal(clip(points,0).length,3);
+});
+
+test('summary readings retain actual observation dates without filling missing months',()=>{
+  const now=new Date('2026-11-29');
+  const rows=[{date:'2026-09-01',headline:3.74,core:0},{date:'2026-10-01',headline:null,core:null}];
+  assert.deepEqual(latestAvailableReading(rows,'headline',now),{date:'2026-09-01',value:3.74});
+  assert.deepEqual(latestAvailableReading(rows,'core',now),{date:'2026-09-01',value:0});
+  assert.equal(rows[1].headline,null);
+  assert.equal(latestAvailableReading(rows,'missing',now),null);
+  assert.deepEqual(latestAvailableReading([...rows,{date:'2027-01-01',headline:8},{date:'bad',headline:9},{date:'2026-11-01',headline:Infinity}],'headline',now),{date:'2026-09-01',value:3.74});
+  assert.deepEqual(latestAvailableReading([...rows,{date:'2026-10-01',headline:4.1}].reverse(),'headline',now),{date:'2026-10-01',value:4.1});
 });

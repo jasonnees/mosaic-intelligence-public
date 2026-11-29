@@ -1,4 +1,4 @@
-import {simulate, PRESETS, effectiveObservation, clip, toCSV} from './model.js';
+import {simulate, PRESETS, effectiveObservation, clip, toCSV, latestAvailableReading} from './model.js';
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -6,6 +6,7 @@ const fmt=(v,d=2)=>v==null||!Number.isFinite(Number(v))?'—':Number(v).toLocale
 const pct=v=>v==null?'—':`${fmt(v*100,1)}%`;
 const money=v=>`$${fmt(v,0)}`;
 const date=v=>v?new Date(v).toLocaleDateString('en-US',{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}):'Unavailable';
+const month=v=>new Date(v).toLocaleDateString('en-US',{year:'numeric',month:'short',timeZone:'UTC'});
 const quarter=v=>`${new Date(v).getUTCFullYear()} Q${Math.floor(new Date(v).getUTCMonth()/3)+1}`;
 const palette=['#315e8e','#5995b0','#8164a3','#d79b45','#3a8c7b','#bd6379','#7797bc','#a58c63','#64856e'];
 const cache=new Map();let catalog,task=0,plots=[],downloads=new Map(),rendering=false,rerender=false;
@@ -84,9 +85,14 @@ async function macroView(){
     const period=d.periods[state.months],rates=clip(period.rates,state.years),effects=clip(period.effects,state.years);
     if(!rates.length)return html+empty('CPI observations are unavailable in this window. Historical and portfolio tools remain available.');
     const last=rates.at(-1);if(Date.parse(last.date)>Date.now())return html+notice('Future-dated CPI observations detected; current readings are withheld.');html+=macroAge(last.date,100);
-    if(last['Headline CPI']==null)html+=notice(`The ${state.months}-month change for ${date(last.date)} cannot be calculated because a required comparison observation is unavailable. Missing source values are not estimated. Charts retain earlier observations where the comparison is complete.`);
+    if(last['Headline CPI']==null)html+=notice(`The ${state.months}-month change for ${date(last.date)} cannot be calculated because a required comparison observation is unavailable. The tiles show the latest available readings, dated individually. The charts and downloads keep the missing month blank.`);
     if(state.months===12&&last.date.startsWith('2026-10'))html+=`<p class="caption">The October 2025 CPI comparison is missing. <a href="https://www.bls.gov/cpi/notices/2026/12m-changes-202610.htm" target="_blank" rel="noopener noreferrer">Read the BLS notice on October 2026 annual changes</a>.</p>`;
-    html+=`<div class="metrics">${['Headline CPI','Core CPI','Shelter','Energy'].map(k=>metric(k,last[k]==null?'Unavailable':`${fmt(last[k])}%`,date(last.date))).join('')}</div>`;
+    html+=`<div class="metrics">${['Headline CPI','Core CPI','Shelter','Energy'].map(k=>{
+      const reading=latestAvailableReading(rates,k);
+      if(!reading)return metric(k,'Unavailable',`No usable ${state.months}-month comparison in this window`);
+      const historical=(Date.now()-Date.parse(reading.date))/86400000>100;
+      return metric(k,`${fmt(reading.value)}%`,`${historical?'Historical reading':'Latest available'} · ${month(reading.date)} · ${state.months}-month change`);
+    }).join('')}</div>`;
     const effectNames=[...Object.values(d.groups),'Unallocated difference'];
     html+=`<section class="panel"><h2>Contributions to the price change</h2><p class="caption">Percentage-point estimates · ${state.months}-month · Not seasonally adjusted</p>`;
     if(effects.length){html+=keysHtml(effectNames,effectNames.map((k,n)=>k==='Unallocated difference'?'#a6adb7':palette[n%palette.length]));html+=plot([...effectNames.map((k,n)=>({type:'bar',x:effects.map(r=>r.date),y:effects.map(r=>r[k]),name:k,marker:{color:k==='Unallocated difference'?'#a6adb7':palette[n%palette.length]}})),line(effects,'Headline CPI','Headline CPI','#172f4b',{line:{color:'#172f4b',width:3}})],{barmode:'relative',yaxis:{title:{text:'Percentage points / headline %'}}});html+=`<p class="caption">Navy line: headline CPI. Estimated components use dated December weights; the unallocated difference is shown explicitly. Effects coverage: ${date(effects[0].date)} – ${date(effects.at(-1).date)}.</p>`;}else html+=empty('No complete effect estimates in this window. Dated weights and all required comparison observations are necessary.');

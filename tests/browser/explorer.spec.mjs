@@ -75,3 +75,27 @@ test('mobile navigation opens, changes route, and closes', async ({page, isMobil
   await expect(page.locator('main h1')).toBeVisible();
   await expect(menu).toHaveAttribute('aria-expanded', 'false');
 });
+
+test('CPI tiles show dated prior readings when the latest annual comparison is missing',async({page})=>{
+  const current=new Date();
+  const previous=new Date(Date.UTC(current.getUTCFullYear(),current.getUTCMonth()-2,1));
+  const latest=new Date(Date.UTC(current.getUTCFullYear(),current.getUTCMonth()-1,1));
+  const keys=['Headline CPI','Core CPI','Shelter','Energy'];
+  await page.route('**/data/macro.json',async route=>{
+    const response=await route.fetch();const data=await response.json();
+    data.cpi.periods['12'].rates=[
+      {date:previous.toISOString(),...Object.fromEntries(keys.map((k,n)=>[k,[3.7,2.6,3.2,0][n]]))},
+      {date:latest.toISOString(),...Object.fromEntries(keys.map(k=>[k,null]))}
+    ];
+    await route.fulfill({response,json:data});
+  });
+  await openView(page,'cpi','CPI & components');
+  const tiles=page.locator('#content .metrics .metric');
+  await expect(tiles).toHaveCount(4);
+  const label=previous.toLocaleDateString('en-US',{year:'numeric',month:'short',timeZone:'UTC'});
+  for(let n=0;n<4;n++){
+    await expect(tiles.nth(n).locator('.metric-value')).toHaveText(['3.70%','2.60%','3.20%','0.00%'][n]);
+    await expect(tiles.nth(n).locator('.metric-note')).toHaveText(`Latest available · ${label} · 12-month change`);
+  }
+  await expect(page.locator('.notice').filter({hasText:'tiles show the latest available readings'})).toBeVisible();
+});
