@@ -33,8 +33,9 @@ def export(output, offline=False):
     from market_history_catalog import REGIMES, SERIES
     import market_history_data as history
     import portfolio_stress as portfolio
-    from macro_components import (fetch_cpi, fetch_gdp, calendar_change, cpi_effects,
+    from macro_components import (fetch_cpi, fetch_gdp, cpi_periods,
                                   MacroData, CPI_GROUPS, CPI_DETAIL, CPI_WEIGHTS, GDP_ROWS, GDP_STACK)
+    from cpi_approximation import approximate_october_2025, current_cpi_estimate, SOURCE, METHOD
     now = datetime.now(timezone.utc)
     generated = now.isoformat()
     service = RiskDataService()
@@ -52,7 +53,8 @@ def export(output, offline=False):
                'warning': data_warning(observation, item), 'timing': timing,
                'provenance': result.provenance, 'retrieved': result.fetched_at,
                'live_ok': result.live_ok, 'error': result.error, 'warnings': list(result.warnings),
-               'rule': WATCH_RULES.get(item.series_id), 'rule_source': RULE_SOURCES.get(item.series_id)}
+               'rule': WATCH_RULES.get(item.series_id), 'rule_source': RULE_SOURCES.get(item.series_id),
+               'estimate': current_cpi_estimate(result.frame, item, observation) if result.live_ok is True else None}
         indicators.append(row)
         write(output / 'series' / f'{item.series_id}.json',
               {'series_id': item.series_id, 'generated': generated,
@@ -82,15 +84,17 @@ def export(output, offline=False):
                                       'assets': portfolio.ASSETS})
     cpi = MacroData(errors=['Live CPI feed has not been configured.']) if offline else fetch_cpi()
     gdp = MacroData(errors=['Live GDP feed has not been configured.']) if offline else fetch_gdp()
+    approximated, provenance = approximate_october_2025(cpi.frame)
+    def period_records(periods):
+        return {m: {key: records(frame, index=True) for key, frame in values.items()} for m, values in periods.items()}
     write(output / 'macro.json', {
         'generated': generated, 'expires': (now + timedelta(hours=36)).isoformat(),
         'cpi': {'source': cpi.source, 'errors': cpi.errors, 'retrieved': cpi.retrieved,
                 'groups': CPI_GROUPS, 'detail': CPI_DETAIL, 'weights': CPI_WEIGHTS,
                 'indexes': records(cpi.frame, index=True),
-                'periods': {str(m): {
-                    'rates': records(calendar_change(cpi.frame, m).rename(columns={**CPI_GROUPS, **CPI_DETAIL}), index=True) if not cpi.frame.empty else [],
-                    'effects': records(cpi_effects(cpi.frame, m), index=True) if not cpi.frame.empty else []}
-                    for m in [1, 12]}},
+                'periods': period_records(cpi_periods(cpi.frame)),
+                'approximation': {'source': SOURCE, 'method': METHOD, 'indexes': provenance,
+                    'periods': period_records(cpi_periods(approximated, cpi.frame)) if provenance else {}}},
         'gdp': {'source': gdp.source, 'errors': gdp.errors, 'retrieved': gdp.retrieved,
                 'rows': GDP_ROWS, 'stack': GDP_STACK, 'points': records(gdp.frame, index=True)}})
     good = sum(row['live_ok'] is True for row in indicators)

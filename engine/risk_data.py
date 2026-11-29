@@ -105,7 +105,7 @@ def assess(frame, indicator, now=None, release=None):
                 and prior not in set(raw['date'])):
             limitation = 'bls_cpi_october_2025_missing_base'
             detail += ('; BLS did not collect October 2025 CPI data during the federal shutdown. '
-                       'Year-over-year inflation remains unavailable. BLS notice: '
+                       'Official year-over-year inflation remains unavailable. BLS notice: '
                        'https://www.bls.gov/cpi/notices/2026/12m-changes-202610.htm')
         return Observation(None, date.date().isoformat(), age, 'insufficient history', 'Unavailable', detail, limitation)
     rule = WATCH_RULES.get(indicator.series_id)

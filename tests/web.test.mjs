@@ -1,9 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {simulate,effectiveObservation,toCSV,clip,latestAvailableReading} from '../web/js/model.js';
+import {simulate,effectiveObservation,effectiveEstimate,toCSV,clip,latestAvailableReading} from '../web/js/model.js';
 const data=JSON.parse(readFileSync(new URL('../web/data/portfolio.json',import.meta.url))).returns;
 const cases=JSON.parse(readFileSync(new URL('./parity.json',import.meta.url)));
+test('unofficial CPI estimate is withheld for stale, failed, expired or future data',()=>{
+  const now=new Date('2026-11-29T12:00:00Z'),snapshot={generated:'2026-11-29',expires:'2026-11-30'};
+  const item={live_ok:true,max_age_days:100,observation:{status:'insufficient history',known_limitation:'bls_cpi_october_2025_missing_base',observed_at:'2026-10-01',value:null,watch:'Unavailable'},estimate:{value:3.2,observed_at:'2026-10-01'}};
+  assert.equal(effectiveEstimate(item,snapshot,now).value,3.2);
+  assert.equal(item.observation.value,null);assert.equal(item.observation.watch,'Unavailable');
+  for(const changed of [{...item,live_ok:false},{...item,max_age_days:10},{...item,timing:{deadline:'2026-11-28'}},{...item,estimate:{value:3.2,observed_at:'2027-01-01'}}])assert.equal(effectiveEstimate(changed,snapshot,now),null);
+  assert.equal(effectiveEstimate(item,{...snapshot,expires:'2026-11-28'},now),null);
+  assert.equal(effectiveEstimate(item,{...snapshot,generated:'2026-12-01'},now),null);
+});
 test('browser matches Python across all stress periods, allocations and inflation bases',()=>{
   for(const c of cases){
     const r=simulate(data,c.weights,c.start,c.end,c.balance,c.real);
