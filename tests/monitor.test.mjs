@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import worker,{evaluate,notify} from '../ops/monitor.js';
+import worker,{checkSite,evaluate,notify} from '../ops/monitor.js';
 function env(){const map=new Map(),mail=[];return {SITE_URL:'https://mosaicincome.com',WEBHOOK_TOKEN:'a'.repeat(40),STATE:{get:async k=>map.get(k),put:async(k,v)=>map.set(k,JSON.parse(v))},EMAIL:{send:async m=>mail.push(m)},mail};}
 test('fixed recipient, incident dedup, daily reminder, and recovery',async()=>{
   const e=env(),now=Date.now();await notify(e,'data-health',['stale'],now);await notify(e,'data-health',['stale'],now+1000);assert.equal(e.mail.length,1);
@@ -13,6 +13,43 @@ test('webhook rejects caller-specified recipients and unrecognized channel',asyn
 });
 test('failed email does not mark incident as delivered',async()=>{const e=env();e.EMAIL.send=async()=>{throw new Error('delivery failure');};await assert.rejects(notify(e,'data-health',['outage']));assert.equal(await e.STATE.get('incident:data-health'),undefined);});
 test('missing datasets cannot produce a passing health state',()=>{assert.ok(evaluate(null,null).length>0);});
+
+function healthyFetch(url,options){
+  assert.equal(options.redirect,'manual');
+  const now=new Date().toISOString(),expires=new Date(Date.now()+86400000).toISOString();
+  const path=new URL(url).pathname;
+  if(path==='/data/catalog.json')return Response.json({generated:now,expires,indicators:Array.from({length:77},()=>({live_ok:true,observation:{status:'fresh',observed_at:now},max_age_days:1}))});
+  if(path==='/data/macro.json')return Response.json({expires,cpi:{indexes:[{date:now}]},gdp:{points:[{date:now}]}});
+  if(options.method==='HEAD')return new Response(null,{headers:{'Content-Type':'application/javascript'}});
+  return new Response('Mosaic Income',{headers:{'Content-Security-Policy':"default-src 'self'; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff'}});
+}
+test('healthy public resources pass using Workers-compatible redirect handling',async()=>{
+  const result=await checkSite(env(),healthyFetch);
+  assert.equal(result.status,'PASS');assert.deepEqual(result.diagnostics,[]);
+});
+test('redirects and HTTP errors fail with actionable diagnostics without following',async()=>{
+  for(const status of [302,403,500]){
+    const result=await checkSite(env(),async(url,options)=>{
+      assert.equal(options.redirect,'manual');
+      return new Response(null,{status,headers:{Location:'https://untrusted.example/'}});
+    });
+    assert.equal(result.status,'FAIL');assert.equal(result.diagnostics.length,5);
+    assert.ok(result.diagnostics.every(d=>d.error===`HTTP ${status}`));
+  }
+});
+test('manual diagnostics require authorization and cannot advance scheduled heartbeat or send mail',async()=>{
+  const e=env(),original=globalThis.fetch;
+  try{
+    globalThis.fetch=healthyFetch;
+    const denied=await worker.fetch(new Request('https://monitor.example/check',{method:'POST'}),e);
+    assert.equal(denied.status,401);
+    const result=await worker.fetch(new Request('https://monitor.example/check',{method:'POST',headers:{Authorization:'Bearer '+e.WEBHOOK_TOKEN}}),e);
+    assert.equal((await result.json()).status,'PASS');
+    assert.equal(await e.STATE.get('incident:data-health'),undefined);assert.equal(e.mail.length,0);
+    await worker.scheduled({},e);
+    assert.deepEqual((await e.STATE.get('incident:data-health')).issues,[]);
+  }finally{globalThis.fetch=original;}
+});
 
 test('automation and browser incidents recover independently and cannot override recipient',async()=>{
   const e=env();
