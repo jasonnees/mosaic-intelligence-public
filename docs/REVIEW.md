@@ -1,0 +1,39 @@
+# Migration review — November 29, 2026
+
+The native Mosaic Income replacement is available in [draft PR #18](https://github.com/jasonnees/mosaic-intelligence-public/pull/18). The current Streamlit production branch has not been changed. Cloudflare deployment, domain cutover, and recurring production alerts are not active.
+
+## Evidence
+
+- 155 Python tests passed locally, including 50 mocked automation audit tests.
+- 11 Node tests passed, including 220 parity cases against the retained Python portfolio engine.
+- All 77 live feeds were retrieved successfully for this snapshot. Known missing CPI comparison observations remain unavailable.
+- Local health audit: 23 PASS, 2 WARN, 0 FAIL. Warnings cover documented CPI gaps and unconfigured production verification.
+- Static security audit: seven PASS; hosted HTTPS verification remains WARN until deployed. Python and JavaScript advisory scans passed; this is not a claim that no vulnerabilities exist.
+- GitHub independently passed regression and security jobs. The first browser run passed 33 checks, failed two historical-selector checks, and skipped the desktop-only exclusion for the mobile menu test. The corrected browser run [46301701002](https://github.com/jasonnees/mosaic-intelligence-public/actions/runs/46301701002) passes; all 35 applicable checks pass, with the desktop exclusion for the mobile-only menu test skipped.
+- Browser CI uses the actual checked-in Content Security Policy and captures desktop/mobile error screenshots, traces, and machine logs. Successful Overview, CPI, and Portfolio views also have labeled review screenshots.
+
+## Saved review screens
+
+[Desktop overview](screenshots/2026-11-29-overview-desktop-review.png) · [Mobile overview](screenshots/2026-11-29-overview-mobile-review.png) · [CPI](screenshots/2026-11-29-cpi-desktop-review.png) · [Mobile portfolio](screenshots/2026-11-29-portfolio-mobile-review.png)
+
+## Saved errors and fixes
+
+| Evidence | Finding | Change / verification |
+| --- | --- | --- |
+| [CPI source-gap screen](screenshots/2026-11-29-cpi-gap-before.png) | Annual CPI values were unavailable without a prominent explanation of the missing comparison month. | Added a plain explanation and a direct BLS notice link for the October 2026 comparison. Missing values remain missing. |
+| [CPI residual legend](screenshots/2026-11-29-cpi-residual-legend-before.png) | The residual legend swatch was green while its bars were gray. | Matched the legend swatch to the actual trace color. |
+| [Desktop historical selector failure](screenshots/2026-11-29-history-label-desktop-failure.png) | Browser test could not resolve the exact historical-period label; it timed out before changing the period. The screenshot records the screen at that failure, not a rendered error banner. | Added an explicit accessible name to the selector. Both desktop and mobile interactions passed in the corrected CI run. |
+| [Mobile historical selector failure](screenshots/2026-11-29-history-label-mobile-failure.png) | Same selector-label failure on the mobile viewport. | Same fix; actual failed-run evidence remains in the PR artifact and these preserved screenshots. |
+
+Original failed browser run: [46300616642](https://github.com/jasonnees/mosaic-intelligence-public/actions/runs/46300616642). Its complete downloaded artifacts are saved locally under `test-results/ci-46300616642/`; selected PNGs are preserved in Git so they do not depend on the seven-day CI artifact retention.
+
+The initial native browser connection later timed out, so subsequent visual verification uses GitHub's independently executed Chromium suite. No screenshot was fabricated for the browser-control infrastructure timeout. One pandas future-deprecation warning remains in a tested archive fallback; pinned current dependencies pass.
+
+## Remaining launch dependencies
+
+1. Authenticate Jason's Cloudflare account. Online `wrangler whoami` reports unauthenticated; the GitHub repository has FRED/EIA secrets but no Cloudflare deployment credentials.
+2. Complete free-plan deployment and GoDaddy DNS/custom-domain cutover, then run hosted checks. See [launch and rollback](LAUNCH.md).
+3. Verify the alert destination and sender, create monitor state, test delivery/recovery, and activate `SITE_LIVE=true` only after commissioning.
+4. Supply a mobile destination and usable SMS/iMessage sending method for the requested review-ready text. No SMS has been sent. The configured operational email destination remains the address specified by Jason.
+
+The prepared daily checks are deterministic automation. The two scoped maintenance-agent runbooks describe how an AI session should investigate and propose repairs; they do not establish persistent autonomous AI execution.
