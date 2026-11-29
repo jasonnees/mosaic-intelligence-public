@@ -56,7 +56,7 @@ jobs:
         run: |
           python scripts/check_health.py --remote-only --require-site --site-url "$SITE_URL" --report test-results/post-deploy-health.json
           python scripts/security_check.py --url "$SITE_URL" --output test-results/post-deploy-security.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: deployment-evidence
