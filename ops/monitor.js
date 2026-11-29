@@ -26,19 +26,24 @@ export function evaluate(catalog,macro,now=Date.now()) {
   return issues;
 }
 async function get(url,fetcher=fetch,head=false) {
-  const r=await fetcher(url,{method:head?'HEAD':'GET',signal:AbortSignal.timeout(15000),redirect:'error',headers:{'User-Agent':'MosaicIncome-Health/1.0','Cache-Control':'no-cache'}});
-  if(!r.ok)throw new Error('HTTP check failed');
+  // Workers supports manual/follow, not error. Reject 3xx below without following.
+  const r=await fetcher(url,{method:head?'HEAD':'GET',signal:AbortSignal.timeout(15000),redirect:'manual',headers:{'User-Agent':'MosaicIncome-Health/1.0','Cache-Control':'no-cache'}});
+  if(!r.ok)throw new Error(`HTTP ${r.status}`);
   const text=head?'':await r.text();if(text.length>MAX_RESPONSE)throw new Error('Response exceeds expected size');
   return {r,text};
 }
 export async function checkSite(env,fetcher=fetch) {
   const site=new URL(env.SITE_URL);
   if(site.protocol!=='https:'||site.username||site.password)throw new Error('SITE_URL must be HTTPS');
-  const issues=[];let catalog,macro;
+  const issues=[],diagnostics=[];let catalog,macro;
   const checks=await Promise.allSettled(['','/data/catalog.json','/data/macro.json','/js/app.js','/assets/plotly.min.js'].map((path,n)=>get(new URL(path,site),fetcher,n>=3)));
   const labels=['Homepage','Indicator catalog','Macro components','Application JavaScript','Plotting library'];
   checks.forEach((result,n)=>{
-    if(result.status!=='fulfilled'){issues.push(`${labels[n]} availability check failed.`);return;}
+    if(result.status!=='fulfilled'){
+      issues.push(`${labels[n]} availability check failed.`);
+      diagnostics.push({check:labels[n],error:String(result.reason?.message||'Unknown request error').slice(0,500)});
+      return;
+    }
     const {r,text}=result.value;
     if(n===0){
       if(!text.includes('Mosaic Income'))issues.push('Homepage branding/content check failed.');
@@ -50,7 +55,7 @@ export async function checkSite(env,fetcher=fetch) {
     if(n>=3&&!/javascript/.test(r.headers.get('Content-Type')||''))issues.push(`${labels[n]} content type is incorrect.`);
   });
   const all=[...issues,...evaluate(catalog,macro)];
-  return {checked:new Date().toISOString(),site:site.origin,issues:all,status:all.length?'FAIL':'PASS'};
+  return {checked:new Date().toISOString(),site:site.origin,issues:all,diagnostics,status:all.length?'FAIL':'PASS'};
 }
 export async function notify(env,channel,issues,now=Date.now()) {
   if(!['data-health','security','deployment','automation','browser'].includes(channel))throw new Error('Unsupported alert channel');
@@ -76,7 +81,7 @@ async function authorized(request,env){
 export default {
   async scheduled(_controller,env){
     let issues;
-    try{const result=await checkSite(env);issues=result.issues;}catch{issues=['Monitor configuration or network check failed.'];}
+    try{const result=await checkSite(env);issues=result.issues;console.log(JSON.stringify({event:'scheduled-health',...result}));}catch{issues=['Monitor configuration or network check failed.'];}
     // Throw on delivery/KV failure so Cloudflare records an unsuccessful invocation.
     await notify(env,'data-health',issues);
   },
@@ -87,8 +92,10 @@ export default {
       return Response.json({checked:state?.checked??null,status:!state?'NOT_CONFIGURED':Date.now()-state.checked>7200000?'MONITOR_OVERDUE':state.issues.length?'ATTENTION':'PASS'},
         {headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
     }
-    if(path!=='/notify'||request.method!=='POST')return new Response('Not found',{status:404});
+    if(!['/notify','/check'].includes(path)||request.method!=='POST')return new Response('Not found',{status:404});
     if(!await authorized(request,env))return new Response('Unauthorized',{status:401});
+    // Diagnostic checks never send mail or advance the scheduled heartbeat.
+    if(path==='/check')return Response.json(await checkSite(env),{headers:{'Cache-Control':'no-store'}});
     if(Number(request.headers.get('Content-Length'))>12000)return new Response('Too large',{status:413});
     const body=await request.text();if(body.length>12000)return new Response('Too large',{status:413});
     let payload;try{payload=JSON.parse(body);}catch{return new Response('Invalid JSON',{status:400});}
