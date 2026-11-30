@@ -10,7 +10,7 @@
     "test:browser": "playwright test"
   },
   "devDependencies": {
-    "plotly.js-dist-min": "4.1.1",
+    "plotly.js-dist-min": "4.3.0",
     "wrangler": "4.169.0",
     "@playwright/test": "1.65.1"
   },
