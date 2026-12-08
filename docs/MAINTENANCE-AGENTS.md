@@ -42,7 +42,7 @@ Both roles work from this repository, the actual deployed URLs, and recorded wor
 | --- | --- | --- |
 | Refresh and deployment | `.github/workflows/deploy.yml` | 06:25 and 18:25 UTC daily; configured `main` pushes/manual runs |
 | Independent data/uptime alerting | `ops/monitor.js`, `ops/wrangler.jsonc` | Minute 17 and 47 each hour |
-| Full data/file delivery checks | `.github/workflows/health.yml`, `scripts/check_health.py` | Every six hours at minute 17 |
+| Full data/file delivery checks | `.github/workflows/health.yml`, `scripts/check_health.py` | Hourly at minute 17 and after default-branch production deployment completion |
 | Security policy and dependency audits | `.github/workflows/security.yml`, `scripts/security_check.py` | 09:43 UTC daily, plus configured change events |
 | Successful-run and monitor verification | `.github/workflows/automation-audit.yml`, `scripts/check_automations.py` | 11:17 UTC daily after `SITE_LIVE=true` |
 | Desktop/mobile browser health | `.github/workflows/browser.yml`, `tests/browser/` | 11:29 UTC daily |
