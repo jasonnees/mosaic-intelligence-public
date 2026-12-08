@@ -64,7 +64,7 @@ The exporter stages a complete snapshot before replacing `web/data`. It rejects 
 | --- | --- |
 | Data refresh and deployment | 06:25 and 18:25 UTC daily |
 | Independent Cloudflare monitor | At minutes 17 and 47 every hour |
-| Full published-data health audit | Every six hours at minute 17 |
+| Full published-data health audit | Hourly at minute 17 and after production deployment completion |
 | Security policy and dependency scans | 09:43 UTC daily, plus configured change events |
 | Verification that maintenance actually succeeded | 11:17 UTC daily, gated by `SITE_LIVE=true` |
 | Desktop/mobile browser health and error evidence | 11:29 UTC daily |
