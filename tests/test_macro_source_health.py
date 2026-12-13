@@ -91,3 +91,9 @@ class ECBPublicationHealth(unittest.TestCase):
         result = self.assess('2026-12-13T12:00:00+00:00', '2026-12-11', '2026-12-13T12:00:00+00:00',
                              retrieval_status='unavailable')
         self.assertEqual(result['gates'][0]['details']['problems']['currency:USD'], 'retrieval not successful')
+
+    def test_naive_retrieval_cannot_establish_publication_coverage(self):
+        for retrieved in (None, 123, '', '2026-12-13T12:00:00'):
+            result = self.assess('2026-12-13T12:00:00+00:00', '2026-12-11', retrieved)
+            self.assertEqual(result['status'], 'WARN')
+            self.assertIn('currency:USD', result['gates'][0]['details']['problems'])

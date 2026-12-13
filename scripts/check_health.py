@@ -349,6 +349,12 @@ def check_macro_sources(report, read):
                     if not 0 <= age <= budget:
                         problems[source] = 'future' if age < 0 else 'overdue'
                     else:
+                        if source.startswith('currency:'):
+                            if not isinstance(row.get('retrieved'), str):
+                                raise ValueError('Retrieval timestamp missing')
+                            raw_retrieved = datetime.fromisoformat(row['retrieved'].replace('Z', '+00:00'))
+                            if raw_retrieved.tzinfo is None:
+                                raise ValueError('Timezone missing')
                         retrieved = timestamp(row.get('retrieved'))
                         retrieval_age = (report.now - retrieved).total_seconds() / 3600
                         if retrieval_age < -5 / 60 or retrieval_age > MAX_SNAPSHOT_HOURS:
