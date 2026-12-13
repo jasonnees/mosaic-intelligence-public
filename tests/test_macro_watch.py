@@ -10,6 +10,44 @@ import pytest
 import macro_watch
 
 
+
+def test_currency_fetch_derives_same_day_usd_cross_rates(monkeypatch):
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    def fake_series(code, _now):
+        value = {"USD": 2.0, "BRL": 10.0}.get(code, 4.0)
+        return [{"date": "2026-12-11", "value": value}, {"date": "2026-12-12", "value": value * 1.1}]
+    monkeypatch.setattr(macro_watch, "_currency_series", fake_series)
+    signals, sources, histories = macro_watch._fetch_currencies(now)
+    brl = next(row for row in signals if row["id"] == "BRL")
+    usd = next(row for row in signals if row["id"] == "USD")
+    assert brl["quote"] == "BRL per USD"
+    assert histories["BRL"][-1]["value"] == pytest.approx(5.0)
+    assert histories["USD"][-1]["value"] == pytest.approx(1 / 2.2)
+    assert brl["change_30d_pct"] is None
+    assert len(sources) == 12
+
+
+def test_shipping_routes_include_eight_distinct_chokepoint_ids():
+    assert set(macro_watch.CHOKEPOINTS) == {
+        "chokepoint1", "chokepoint2", "chokepoint3", "chokepoint4",
+        "chokepoint5", "chokepoint6", "chokepoint7", "chokepoint11",
+    }
+
+
+def test_suez_cape_joint_move_is_a_possible_pattern_not_proof():
+    signals = [
+        {"id": "chokepoint1", "data_status": "current", "seasonal_baseline": 100,
+         "seven_day_average": 70, "below_baseline_pct": 30},
+        {"id": "chokepoint7", "data_status": "current", "seasonal_baseline": 100,
+         "seven_day_average": 130, "below_baseline_pct": -30},
+    ]
+    pattern = macro_watch._shipping_route_patterns(signals)[0]
+    assert pattern["status"] == "possible rerouting pattern"
+    assert "does not prove the cause" in pattern["rule"]
+    signals[1]["data_status"] = "late"
+    assert macro_watch._shipping_route_patterns(signals)[0]["status"] == "not evaluated"
+
+
 def test_ecb_csv_parsing_and_currency_threshold():
     response = Mock()
     response.text = (
