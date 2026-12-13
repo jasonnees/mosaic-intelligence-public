@@ -10,6 +10,7 @@ const routes = [
   ['housing', 'Housing conditions'],
   ['cpi', 'CPI & components'],
   ['gdp', 'GDP & components'],
+  ['macro', 'Global Macro Watch'],
   ['history', 'Market history'],
   ['portfolio', 'Portfolio Stress Lab'],
   ['compare', 'Allocation comparison'],
@@ -74,6 +75,42 @@ test('mobile navigation opens, changes route, and closes', async ({page, isMobil
   await expect(page).toHaveTitle('Data catalog · Mosaic Income');
   await expect(page.locator('main h1')).toBeVisible();
   await expect(menu).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('Global Macro Watch renders feed freshness and all three responsive charts', async ({page}) => {
+  const today = new Date().toISOString().slice(0, 10);
+  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  await page.route('**/data/catalog.json', async route => {
+    const response = await route.fetch();
+    const catalog = await response.json();
+    catalog.expires = new Date(Date.now() + 86_400_000).toISOString();
+    await route.fulfill({response, json: catalog});
+  });
+  await page.route('**/data/macro-watch.json', route => route.fulfill({json: {
+    schema: 1,
+    generated: new Date().toISOString(),
+    sources: [
+      {id: 'currency:USD', name: 'ECB daily euro reference rates', status: 'current', latest_observation: yesterday, freshness_budget_days: 5, retrieved: new Date().toISOString(), cadence: 'Working days', note: 'Reference rate'},
+      {id: 'portwatch:chokepoint1', name: 'IMF PortWatch daily chokepoint activity', status: 'current', latest_observation: yesterday, freshness_budget_days: 14, retrieved: new Date().toISOString(), cadence: 'Daily', note: 'AIS transit calls'},
+      {id: 'climate:global', name: 'Copernicus Climate Pulse global air-temperature anomaly', status: 'current', latest_observation: yesterday, freshness_budget_days: 7, retrieved: new Date().toISOString(), cadence: 'Daily', note: 'Global anomaly'},
+    ],
+    watches: {
+      currencies: [{id: 'USD', source_id: 'currency:USD', name: 'US dollar', quote: 'USD per EUR', latest: 1.08, observed_at: yesterday, status: 'watch', change_30d_pct: 4.2, change_90d_pct: 5.1, rule: 'Currency change screen'}],
+      shipping: [{id: 'chokepoint1', source_id: 'portwatch:chokepoint1', name: 'Suez Canal', seven_day_average: 18, below_baseline_pct: 27, observed_at: yesterday, status: 'watch', rule: 'Seasonal transit screen'}],
+      climate: [{id: 'global_surface_air_temperature', source_id: 'climate:global', name: 'Global surface-air temperature anomaly', seven_day_mean_anomaly_c: 0.8, observed_at: yesterday, status: 'no signal', rule: 'Same-season anomaly screen'}],
+    },
+    series: {
+      currencies: {USD: [{date: yesterday, value: 1.08}, {date: today, value: 1.09}]},
+      shipping: {chokepoint1: [{date: yesterday, value: 18}, {date: today, value: 19}]},
+      climate: {global_surface_air_temperature: [{date: yesterday, value: 0.8}, {date: today, value: 0.9}]},
+    },
+    method_note: 'Exploratory test fixture.',
+  }}));
+  await openView(page, 'macro', 'Global Macro Watch');
+  await expect(page.getByRole('heading', {name: 'Current watch signals', exact: true})).toBeVisible();
+  await expect(page.locator('#content .chart')).toHaveCount(3);
+  await expect(page.locator('#content').getByText('Suez Canal', {exact: true}).first()).toBeVisible();
+  await expect(page.locator('#content .chart svg.main-svg')).toHaveCount(3);
 });
 
 test('CPI tiles show dated prior readings when the latest annual comparison is missing',async({page})=>{

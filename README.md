@@ -2,7 +2,7 @@
 
 A replacement for the Streamlit Explorer, built as a static website for Jason's own Cloudflare account. The browser runs the interface, charts, and portfolio calculations. Python prepares public-data snapshots in scheduled jobs; there is no always-running Python web server.
 
-The app includes 77 indicators across six risk domains, CPI/GDP components, twelve market-history cases, seven portfolio stress periods, nine stock/Treasury allocation comparisons, and CSV downloads. It uses the original Mosaic Income wordmark and navy/blue palette. Portfolio inputs remain in the browser.
+The app includes 77 indicators across six risk domains, a first Global Macro Watch for ECB currency reference rates, IMF PortWatch shipping activity, and Copernicus global temperature anomalies, CPI/GDP components, twelve market-history cases, seven portfolio stress periods, nine stock/Treasury allocation comparisons, and CSV downloads. It uses the original Mosaic Income wordmark and navy/blue palette. Portfolio inputs remain in the browser.
 
 ## Current state
 
@@ -41,6 +41,8 @@ python scripts/export_data.py --env-file .env --require-live
 python scripts/check_health.py --report test-results/health.json
 python scripts/security_check.py --output test-results/security.json
 ```
+
+The Global Macro Watch also retrieves ECB reference rates, IMF PortWatch chokepoint transit counts, and Copernicus Climate Pulse daily global temperature anomalies without API keys. It publishes each source's retrieval time, latest observation, freshness budget, and failure status beside exploratory watch signals. Delayed or unavailable sources are not treated as current; these signals are descriptive screens, not crisis probabilities or local insurance-loss estimates.
 
 The exporter stages a complete snapshot before replacing `web/data`. It rejects a required-live release below 65 verified feeds. Missing data remains unavailable; known source gaps are recorded separately. Local health/security reports show that production is unverified until a live URL is supplied. Do not deploy merely because the shell command returned zero: inspect WARN results too.
 
