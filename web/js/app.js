@@ -13,10 +13,11 @@ const palette=['#315e8e','#5995b0','#8164a3','#d79b45','#3a8c7b','#bd6379','#779
 const cache=new Map();let catalog,task=0,plots=[],downloads=new Map(),rendering=false,rerender=false;
 const params=new URLSearchParams(location.search);
 const aliases={'Overview':'overview','CPI & components':'cpi','GDP & components':'gdp','Market history':'history','Portfolio Stress Lab':'portfolio','Portfolio implications':'portfolio','Data catalog':'catalog','Equity risk':'equity','Recession & growth risk':'growth','Inflation risk':'inflation','Interest-rate risk':'rates','Credit stress':'credit','Housing conditions':'housing'};
-const state={view:aliases[params.get('view')]||params.get('view')||'overview',years:Number(params.get('years')??5),filter:'All',search:'',series:params.get('series'),details:false,
+const initialView=aliases[params.get('view')]||params.get('view')||'overview';
+const state={view:initialView,years:Number(params.get('years')??(initialView==='cpi'?20:5)),yearsCustomized:params.has('years'),filter:'All',search:'',series:params.get('series'),details:false,
   regime:params.get('regime')||'gfc',pre:false,months:12,macroRecent:true,cpiApproximate:true,cpiSeries:['Headline CPI','Core CPI','Shelter','Energy'],
   weights:{stocks:60,treasuries:30,cash:10},balance:100000,real:false,scenario:4,start:1928,end:2025,highlight:'60/40',log:true};
-const names={overview:'Overview',equity:'Equity risk',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
+const names={overview:'Overview',equity:'Equity risk',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
 const overview=new Set(['SP500','VIXCLS','UNRATE','IC4WSA','A191RL1Q225SBEA','CPIAUCSL','GASREGW','DGS10','T10Y2Y','STLFSI4','NFCI','MORTGAGE30US','HOUST']);
 async function load(name){if(cache.has(name))return cache.get(name);const r=await fetch(`/data/${name}.json`,{cache:'no-cache'});if(!r.ok)throw new Error('The data file could not be loaded. Please try again.');const v=await r.json();cache.set(name,v);return v;}
 function metric(label,value,note=''){return `<div class="metric"><div class="metric-label">${esc(label)}</div><div class="metric-value">${esc(value)}</div><div class="metric-note">${esc(note)}</div></div>`;}
@@ -45,11 +46,25 @@ function observationRows(items){return items.map(i=>{const o=obs(i),e=estimate(i
 function nav(){
   const link=(v,icon,cls='')=>`<a href="?view=${v}" class="${state.view===v?'active ':''}${cls}"${state.view===v?' aria-current="page"':''}>${icon?`<span class="nav-icon" aria-hidden="true">${icon}</span>`:''}${esc(names[v])}</a>`;
   $('#navigation').innerHTML=link('overview','◫')+['equity','growth','inflation','rates','credit','housing'].map(v=>link(v,'','nav-domain')).join('')+
-    '<div class="nav-divider"></div>'+link('macro','◎')+link('cpi','◷')+link('gdp','▥')+link('history','◴')+link('portfolio','◇')+link('compare','▤')+'<div class="nav-divider"></div>'+link('catalog','☷')+link('health','◉');
+    '<div class="nav-divider"></div>'+link('macro','◎')+link('cpi','◷')+link('gdp','▥')+link('jst','▦')+link('history','◴')+link('portfolio','◇')+link('compare','▤')+'<div class="nav-divider"></div>'+link('catalog','☷')+link('health','◉');
   $('#breadcrumb').textContent=`Mosaic Income / ${names[state.view]||'Overview'}`;
   $('#history-control').hidden=['history','portfolio','compare','method','health'].includes(state.view);
   $('#history').value=String(state.years);
   document.title=`${names[state.view]||'Overview'} · Mosaic Income`;
+}
+
+function indicatorAlertPanel(items){
+  const alerts=items.flatMap(i=>{
+    const o=obs(i),problem=issue(i),watch=o.status==='fresh'&&o.watch==='Watch',gap=Boolean(o.known_limitation);
+    if(!problem&&!watch&&!gap)return [];
+    return [{i,o,kind:problem?'Data needs attention':watch?'Active watch':'Known source gap',
+      priority:problem?0:watch?1:2,detail:problem?(o.detail||'This observation is unavailable or outside its freshness budget.'):watch?(i.rule?.[2]||'The published watch condition is active.'):o.detail}];
+  }).sort((a,b)=>a.priority-b.priority||a.i.name.localeCompare(b.i.name));
+  if(!alerts.length)return '<section class="panel data-alerts" aria-label="Data alerts"><h2>Data warnings</h2><p>No current feed warnings, active watch conditions, or documented comparison gaps in this selection. An untriggered watch is not a guarantee of safety.</p></section>';
+  const shown=alerts.slice(0,12);
+  return '<section class="panel data-alerts" aria-label="Data alerts"><h2>Data warnings and active watch conditions</h2><p class="caption">'+alerts.length+' item(s) need attention or have an active watch. Data-quality problems appear before triggered watch rules and known gaps.</p><ul>'+
+    shown.map(({i,o,kind,detail})=>'<li><strong>'+esc(kind)+' · '+esc(i.name)+'</strong> <span class="series-id">'+esc(i.series_id)+' · '+esc(o.observed_at||'Observation unavailable')+'</span><p>'+esc(detail||'Review the source and comparison history.')+'</p><a href="?view='+encodeURIComponent(i.domain)+'&series='+encodeURIComponent(i.series_id)+'">Review this series</a></li>').join('')+
+    '</ul>'+(alerts.length>shown.length?'<p class="caption">'+(alerts.length-shown.length)+' more items appear in <a href="?view=health">Data health</a>.</p>':'')+'<a href="?view=health">Open Data health</a></section>';
 }
 
 async function riskView(){
@@ -62,6 +77,7 @@ async function riskView(){
   let html=intro(isCatalog?'THE DATA BEHIND THE PICTURE':domain?'EXPLORE THE CONDITIONS':'MAKE SENSE OF THE BIG PICTURE',
     isCatalog?'Every indicator. In context.':domain?domain[0]:'A clearer view of market risk.',
     isCatalog?'Explore all 77 indicators, their sources, and the limits of what they can tell you.':domain?domain[1]:'Connect the economic signals to the questions that matter for your household. Explore current conditions, revisit past shocks, and put your portfolio in perspective.',isCatalog?'77 public-data indicators':'Six connected perspectives');
+  html+=indicatorAlertPanel(domain||isCatalog?all:catalog.indicators);
   if(domain)html+=notice(domain[2],true);
   html+=`<div class="metrics">${metric('Fresh readings',`${all.filter(i=>obs(i).status==='fresh').length} / ${all.length}`,'Within the source freshness budget')}${metric('Watch conditions',all.filter(i=>obs(i).watch==='Watch').length,'Explicit thresholds, not forecasts')}${metric('Data needs attention',all.filter(issue).length,'Unavailable or overdue observations')}${metric('Known comparison gaps',all.filter(i=>obs(i).known_limitation).length,'Documented source limitations')}</div>`;
   if(!domain&&!isCatalog)html+=`<div class="domain-cards">${Object.entries(catalog.domains).map(([id,d])=>{const count=catalog.indicators.filter(i=>i.domain===id);return `<a class="domain-card" href="?view=${id}"><h3>${esc(d[0])}</h3><p>${esc({equity:'Prices, volatility, and the cost of a downturn.',growth:'Jobs, production, and household income.',inflation:'Prices and the purchasing power of your plan.',rates:'Borrowing costs, savings yields, and duration.',credit:'Lending conditions and financial pressure.',housing:'Affordability, supply, and the cost of a home.'}[id])}</p><span>${count.length} indicators · ${count.filter(i=>obs(i).status==='fresh').length} fresh</span></a>`;}).join('')}</div>`;
@@ -79,6 +95,25 @@ async function indicatorDetail(i){
   return `<section class="panel" id="indicator-detail"><div class="panel-heading"><div><div class="eyebrow">INDICATOR DETAIL</div><h2>${esc(i.name)}</h2><p class="caption">${esc(i.series_id)} · ${esc(i.frequency)} · ${esc(i.provenance)}</p></div>${download('Download history',points,`${i.series_id}-history.csv`)}</div>${e?notice('An unofficial estimate is available using the BLS-described geometric mean for the missing October 2025 index. Watch and direction remain unavailable.',true):''}${!fresh?notice(o.detail):o.watch==='Watch'?notice(o.detail):''}<div class="grid-two"><div>${points.some(p=>p[i.series_id]!=null)?plot([line(points,i.series_id,i.name)],{yaxis:{title:{text:i.unit}},shapes:threshold}):empty('No usable observations in this history window. Missing data is never replaced with a signal.')}<p class="caption">${points.length?`Displayed coverage: ${date(points[0].date)} – ${date(points.at(-1).date)}. `:''}${i.rule?`Dotted line: watch reference at ${esc(i.rule[1])} ${esc(i.unit)}.`:'No fixed warning threshold is assigned.'}</p></div><div><div class="reading">${fmt(o.value??e?.value)}</div>${e?'<p class="caption">Unofficial estimate · seasonally adjusted · BLS-described method</p>':''}<div class="reading-unit">${esc(i.unit)} · ${date(o.observed_at)}</div><span class="badge ${esc(o.status)}">${esc(o.status)}</span><div class="guidance"><strong>${esc(movement(i))}</strong><p>${esc(fresh?i.direction.explanation:'Direction is withheld while current data quality is unverified.')}</p>${fresh&&i.direction.change!=null?`<span class="caption">${fmt(i.direction.change)} ${esc(i.unit.includes('%')?'percentage points':i.unit)} · ${esc(i.direction.prior_date)} to ${esc(i.direction.current_date)}</span>`:''}</div><dl class="detail-meta"><div><dt>Observation age</dt><dd>${o.age_days==null?'Unknown':`${o.age_days} days`}</dd></div><div><dt>Source class</dt><dd>${esc(i.reliability)}</dd></div><div><dt>Retrieved</dt><dd>${date(i.retrieved)}</dd></div><div><dt>Publication / age budget</dt><dd>${i.timing.deadline?esc(i.timing.deadline):`${i.max_age_days} days`}</dd></div></dl><a href="${esc(i.source_url)}" target="_blank" rel="noopener noreferrer">View source & definition</a>${e?`<p class="caption">Estimated October 2025 index: √(${fmt(e.base.previous_value,3)} × ${fmt(e.base.next_value,3)}) = ${fmt(e.base.value,3)}. This history chart and its download retain observed data only. <a href="${esc(e.source)}" target="_blank" rel="noopener noreferrer">BLS approximation method</a></p>`:''}</div></div><details open><summary>What this means</summary><div class="grid-equal source-notes"><div><strong>If rising</strong><p>${esc(i.guide.rising)}.</p><strong>If falling</strong><p>${esc(i.guide.falling)}.</p></div><div><strong>Use with care</strong><p>${esc(i.guide.caution)}</p>${i.rule?`<p>Watch condition: unrounded value ${i.rule[0]==='gt'?'greater than':'less than'} ${esc(i.rule[1])} ${esc(i.unit)}.</p><a href="${esc(i.rule_source[1])}" target="_blank" rel="noopener noreferrer">${esc(i.rule_source[0])}</a><p>${esc(i.rule_source[2])}</p>`:''}</div></div>${i.error?notice(i.error):''}${i.warnings.map(v=>notice(v)).join('')}</details></section>`;
 }
 
+function cpiCoverageNotice(data){
+  const rows=(data.indexes||[]).filter(row=>row?.date).sort((a,b)=>Date.parse(a.date)-Date.parse(b.date));
+  if(!rows.length)return '';
+  const cutoff=new Date();cutoff.setUTCFullYear(cutoff.getUTCFullYear()-20);
+  const windowRows=rows.filter(row=>Date.parse(row.date)>=cutoff.getTime());
+  const series={...(data.groups||{}),...(data.detail||{})};
+  const gaps=Object.entries(series).flatMap(([id,label])=>{
+    const observed=windowRows.filter(row=>Number.isFinite(row[id]));
+    if(!observed.length)return [label+': no readings in the selected 20-year window'];
+    const first=new Date(observed[0].date),last=new Date(observed.at(-1).date);
+    const missing=windowRows.filter(row=>Date.parse(row.date)>=first.getTime()&&Date.parse(row.date)<=last.getTime()&&!Number.isFinite(row[id])).length;
+    return missing?[label+': '+missing+' missing month(s) between '+month(first)+' and '+month(last)]:[];
+  });
+  const text=gaps.length
+    ?'The 20-year CPI history is retained. Source gaps remain blank; one missing or skipped component does not shorten the other series. Component gaps: '+gaps.join('; ')+'.'
+    :'The CPI page opens to a 20-year window. Available component histories are shown independently; missing source observations remain blank.';
+  return '<div class="notice'+(gaps.length?'':' info')+'" data-cpi-coverage>'+esc(text)+'</div>';
+}
+
 async function macroView(){
   const data=await load('macro'),cpi=state.view==='cpi',d=cpi?data.cpi:data.gdp;
   let html=intro('LOOK INSIDE THE HEADLINE',cpi?'What’s moving household prices?':'What’s driving economic growth?',cpi?'Separate the headline from the components. Explore price changes and their estimated contribution to the household basket.':'See how consumption, investment, trade, and government contribute to real GDP growth.');
@@ -86,6 +121,7 @@ async function macroView(){
   html+=d.errors.map(v=>notice(v)).join('');
   html+=`<p class="caption">${esc(d.source)} · Retrieved ${date(d.retrieved)} · Revised history, not real-time vintages.</p>`;
   if(cpi){
+    html+=cpiCoverageNotice(d);
     html+=`<div class="toolbar filters">${[12,1].map(m=>`<button data-months="${m}" class="${state.months===m?'active':''}">${m===12?'12-month':'1-month'} change</button>`).join('')}</div>`;
     const approximations=d.approximation,usingApproximation=state.cpiApproximate&&Boolean(approximations?.periods?.[state.months]);
     if(approximations?.indexes?.length)html+=`<label class="check"><input type="checkbox" id="cpi-approximate" ${state.cpiApproximate?'checked':''}> Include unofficial estimates for the October 2025 gap</label><p class="caption">Missing October indexes use √(September × November) from the same series. Affected rates and contributions are unofficial estimates. Diamonds identify affected rates; hatched bars use approximated inputs. Tooltips and CSV columns identify estimates. Volatile components have greater estimation uncertainty. <a href="${esc(approximations.source)}" target="_blank" rel="noopener noreferrer">BLS approximation method</a></p>`;
@@ -183,11 +219,32 @@ function methodView(){return intro('KNOW WHAT YOU ARE LOOKING AT','Clear methods
 function healthView(){
   const verified=catalog.indicators.filter(i=>i.live_ok===true),fresh=catalog.indicators.filter(i=>obs(i).status==='fresh'),gaps=catalog.indicators.filter(i=>obs(i).known_limitation),attention=catalog.indicators.filter(issue);
   return intro('DATA WELLNESS','Know when the picture is complete.','Check the age, availability, and limitations of the evidence behind the Explorer. These checks describe the published snapshot; they do not certify the hosting platform or email monitor.')+
-    (expiry(catalog)?notice('This snapshot has expired. Current watch and direction assessments are withheld until a successful update is published.'):notice(`Published ${date(catalog.generated)}. Current-data verification expires ${new Date(catalog.expires).toLocaleString()}.`,true))+
+    (expiry(catalog)?notice('This snapshot has expired. Current watch and direction assessments are withheld until a successful update is published.'): '')+
+    indicatorAlertPanel(catalog.indicators)+
+    (!expiry(catalog)?notice(`Published ${date(catalog.generated)}. Current-data verification expires ${new Date(catalog.expires).toLocaleString()}.`,true):'')+
     `<div class="metrics">${metric('Feeds verified',`${verified.length} / 77`,'At the most recent retrieval')}${metric('Fresh observations',fresh.length,'Within per-series freshness budgets')}${metric('Needs attention',attention.length,'Feed or observation quality issues')}${metric('Documented gaps',gaps.length,'Missing comparisons remain unavailable')}</div>`+
     `<section class="panel"><h2>Items needing attention</h2>${attention.length?table(attention.map(i=>({Indicator:i.name,Series:i.series_id,Status:obs(i).status,Observation:obs(i).observed_at,Deadline:i.timing.deadline||`${i.max_age_days} days`,Reason:i.error||obs(i).detail}))):empty('No feed or observation quality issues in this snapshot.')}<div class="download-row">${download('Download data health',observationRows(catalog.indicators),'mosaic-data-health.csv')}</div></section>`+
     `<section class="panel"><h2>Known source limitations</h2>${gaps.length?table(gaps.map(i=>({Indicator:i.name,Observation:obs(i).observed_at,Explanation:obs(i).detail}))):empty('No documented comparison gaps in this snapshot.')}<p class="caption">Known gaps are tracked separately from unexpected failures. Refreshing cannot reconstruct observations the source never collected. Labeled CPI approximations are available using the BLS-described method; the official source gap remains recorded here.</p></section>`+
     `<section class="panel source-notes"><h2>How freshness is assessed</h2><p>Daily, weekly, monthly, and quarterly observations have different age budgets. Selected series use publication schedules and a grace period. A successful retrieval can still contain a stale observation or an unavailable comparison.</p><p>The entire snapshot expires after 36 hours. A passing data check does not forecast market outcomes, establish cybersecurity, or prove that alert delivery is active.</p></section>`;
+}
+
+function jstView(){
+  const categories=[
+    ['Real economy','Nominal GDP (local currency); real GDP per capita (PPP); real GDP per capita (index, 2005=100); real consumption per capita (index, 2006=100); investment-to-GDP ratio; population; unemployment rate; wages (index, 1990=100).'],
+    ['International','Current account, imports, and exports (nominal, local currency); USD exchange rate (local currency/USD).'],
+    ['Government','Government revenue and expenditure (nominal, local currency); public debt-to-GDP ratio.'],
+    ['Money, prices, and interest rates','Narrow and broad money (nominal, local currency); short-term and long-term interest rates (nominal, percent per year); consumer prices (index, 1990=100).'],
+    ['Credit data','Total loans to the non-financial private sector; mortgage loans to the non-financial private sector; total loans to households; total loans to business (nominal, local currency).'],
+    ['House prices','House prices (index, 1990=100).'],
+    ['Crisis dates','Systemic financial crisis (0–1 indicator).'],
+    ['Rates of return','Equity total return, capital gain, and dividend yield; housing total return, capital gain, and rental yield; government bond total return; government bill rate; and returns on risky assets, safe assets, and overall wealth. Nominal, local-currency data.'],
+    ['Peg data','Peg and strict-peg indicators (0–1); peg type (base, peg, or float); peg base.'],
+    ['Bank balance-sheet ratios','Capital ratio; loan-to-deposit ratio; noncore funding ratio.'],
+  ];
+  return intro('LONG-RUN GLOBAL DATA','Jordà–Schularick–Taylor Macrohistory Database','Explore the official database’s country coverage, variables, documentation, and citations. Mosaic links to the source; the dataset itself is not republished here.','Release 6 · annual · 18 economies')+
+    '<section class="panel source-notes"><h2>Open the official database</h2><p>The latest release described by the authors covers 18 advanced economies annually since 1870 and includes 48 real and nominal variables. Country and series coverage varies; consult the official documentation before comparing levels or treating the panel as complete.</p><p><a href="https://www.macrohistory.net/database/" target="_blank" rel="noopener noreferrer">Open the JST Macrohistory Database, downloads, and documentation</a> · <a href="https://www.macrohistory.net/database/licence-terms/" target="_blank" rel="noopener noreferrer">Read the license terms</a></p><div class="notice">The database is offered under CC BY-NC-SA 4.0 for noncommercial use. Its authors expressly prohibit commercial data providers from integrating any part of it into their services or reselling it. This page links to the authors’ source and does not host their dataset. Obtain separate permission before adding database values or derived series to a commercial product.</div></section>'+
+    '<section class="panel"><h2>Variables overview</h2><div class="grid-equal">'+categories.map(([title,description])=>'<article class="panel"><h3>'+esc(title)+'</h3><p>'+esc(description)+'</p></article>').join('')+'</div><p class="caption">Variable names and definitions follow the authors’ overview. Series units, sample periods, and construction methods are documented at the official source.</p></section>'+
+    '<section class="panel source-notes"><h2>Citations</h2><p>Database: Òscar Jordà, Moritz Schularick, and Alan M. Taylor (2017), “Macrofinancial History and the New Business Cycle Facts,” <em>NBER Macroeconomics Annual 2016</em>, volume 31.</p><p>For rates of return: Òscar Jordà, Katharina Knoll, Dmitry Kuvshinov, Moritz Schularick, and Alan M. Taylor (2019), “The Rate of Return on Everything, 1870–2015,” <em>Quarterly Journal of Economics</em>, 134(3), 1225–1298.</p><p>For bank balance-sheet ratios: Òscar Jordà, Björn Richter, Moritz Schularick, and Alan M. Taylor (2021), “Bank capital redux: solvency, liquidity, and crisis,” <em>The Review of Economic Studies</em>, 88(1), 260–286.</p><p>Database page and documentation consulted December 13, 2026. The authors note that statistics may be revised; check the current release before reuse or analysis. <a href="https://www.macrohistory.net/database/">Citations and source materials</a></p></section>';
 }
 
 async function macroWatchView(){
@@ -210,6 +267,14 @@ async function macroWatchView(){
   let html=intro('GLOBAL CONDITIONS','Global Macro Watch','Track currency pressure, shipping disruption, climate anomalies, U.S. debt, cross-border flows and trade. Each reading shows its source date and freshness; context series are not alerts.','6 watch areas');
   if(catalog.mode==='offline')html+=notice('This offline preview contains no live global macro observations. Source watches will appear after a scheduled refresh.',false);
   if(snapshotExpired)html+=notice('The published data snapshot is overdue. Watch conditions are withheld until a successful refresh.',false);
+  const sourceAlerts=sources.filter(s=>s.status!=='current').sort((a,b)=>({unavailable:0,invalid:1,late:2,expected_release_missing:3,snapshot_behind:4}[a.status]??5)-({unavailable:0,invalid:1,late:2,expected_release_missing:3,snapshot_behind:4}[b.status]??5));
+  const watchAlerts=signals.filter(s=>s.status==='watch');
+  if(sourceAlerts.length||watchAlerts.length){
+    html+='<section class="panel data-alerts" aria-label="Global data alerts"><h2>Data warnings first</h2><ul>'+
+      sourceAlerts.map(s=>'<li><strong>'+esc(statText(s))+' · '+esc(s.name)+'</strong><p>Latest observation: '+esc(s.latest_observation||'Unavailable')+' · age '+(s.age_days==null?'unknown':s.age_days+' days')+' · freshness budget '+esc(String(s.freshness_budget_days))+' days. '+esc(s.note||'Check the source and publication status.')+'</p></li>').join('')+
+      watchAlerts.map(s=>'<li><strong>Active watch · '+esc(s.name)+'</strong><p>'+esc(s.rule)+' · observation '+esc(s.observed_at||'Unavailable')+'.</p></li>').join('')+
+      '</ul></section>';
+  }else html+='<section class="panel data-alerts" aria-label="Global data alerts"><h2>Data warnings</h2><p>No source-freshness warnings or active macro watch signals.</p></section>';
   const health=Object.values(data.domain_health||{}),readyDomains=health.filter(d=>d.quorum_met).length;
   html+=`<div class="metrics">${metric('Sources current',`${current} / ${sources.length}`,'Against each source’s freshness budget')}${metric('Domains ready',`${readyDomains} / ${health.length}`,'Each panel has its own release quorum')}${metric('Active watches',attention,'Exploratory thresholds; not crisis probabilities')}${metric('Currency / shipping / climate',`${(data.watches?.currencies||[]).length} / ${(data.watches?.shipping||[]).length} / ${(data.watches?.climate||[]).length}`,'ECB / IMF PortWatch / Copernicus')}</div>`;
   if(health.length)html+=`<section class="panel"><h2>Domain health</h2><p class="caption">A source failure changes its own domain’s status. It does not invalidate healthy data in other domains.</p>${table(Object.entries(data.domain_health).map(([id,d])=>({Domain:id.replaceAll('_',' '),Status:d.status,Current:`${d.current_sources} / ${d.source_count}`,'Release quorum':`${d.minimum_current} required`,'Quorum met':d.quorum_met?'Yes':'No',Rule:d.meaning})))}</section>`;
@@ -245,15 +310,15 @@ async function render(){
   rendering=true;
   const current=++task;plots=[];downloads=new Map();nav();
   try{
-    let html=state.view==='method'?methodView():state.view==='health'?healthView():state.view==='macro'?await macroWatchView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():['cpi','gdp'].includes(state.view)?await macroView():await riskView();
+    let html=state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='health'?healthView():state.view==='macro'?await macroWatchView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():['cpi','gdp'].includes(state.view)?await macroView():await riskView();
     if(current!==task)return;
     $('#content').innerHTML=html;
-    $('#snapshot-status').innerHTML=['history','portfolio','compare','method','health'].includes(state.view)?'':expiry(catalog)?notice('The current-data snapshot is overdue. Previously retrieved readings remain visible; watch conditions and direction are withheld. Historical tools still work.'):catalog.mode==='offline'?notice('Current feeds are not connected yet. Historical cases and portfolio tools use verified bundled data.'): `<div class="snapshot">Data retrieved ${esc(date(catalog.generated))} · ${catalog.indicators.filter(i=>i.live_ok).length} of ${catalog.indicators.length} feeds verified at retrieval <button id="reload" style="margin-left:10px;font-size:.75rem;min-height:30px;padding:3px 9px">Check for update</button></div>`;
+    $('#snapshot-status').innerHTML=['history','portfolio','compare','method','health'].includes(state.view)?'':expiry(catalog)?notice('The current-data snapshot is overdue. Previously retrieved readings remain visible; watch conditions and direction are withheld. Historical tools still work.'):catalog.mode==='offline'?notice('Current feeds are not connected yet. Historical cases and portfolio tools use verified bundled data.'): `<div class="snapshot">Data snapshot retrieved ${esc(date(catalog.generated))} <button id="reload" style="margin-left:10px;font-size:.75rem;min-height:30px;padding:3px 9px">Check for update</button></div>`;
     for(const p of plots){if(current!==task)break;await Plotly.newPlot(p.id,p.traces,{autosize:true,height:350,showlegend:false,paper_bgcolor:'#ffffff',plot_bgcolor:'#ffffff',font:{family:'-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif',size:12,color:'#5c7085'},margin:{t:18,r:18,b:45,l:65},hovermode:'x unified',...p.layout,xaxis:{gridcolor:'#edf1f5',zerolinecolor:'#d6dfe8',automargin:true,...p.layout.xaxis},yaxis:{gridcolor:'#e9eff4',zerolinecolor:'#cbd9e5',automargin:true,...p.layout.yaxis}},{responsive:true,displaylogo:false,modeBarButtonsToRemove:['lasso2d','select2d'],toImageButtonOptions:{format:'png',filename:'mosaic-income-chart',scale:2}});}
   }catch(e){if(current===task)$('#content').innerHTML=notice(e.message)+`<button id="retry">Try again</button>`;console.error(e);}
   finally{rendering=false;if(rerender){rerender=false;render();}}
 }
-function navigate(view,extra={}){state.view=view;state.filter='All';state.search='';state.series=null;Object.assign(state,extra);const u=new URL(location.href);u.search='';u.searchParams.set('view',view);if(state.regime&&view==='history')u.searchParams.set('regime',state.regime);history.pushState({},'',u);$('#sidebar').classList.remove('open');$('#menu-toggle').setAttribute('aria-expanded','false');window.scrollTo(0,0);render();}
+function navigate(view,extra={}){if(!state.yearsCustomized)state.years=view==='cpi'?20:5;state.view=view;state.filter='All';state.search='';state.series=null;Object.assign(state,extra);const u=new URL(location.href);u.search='';u.searchParams.set('view',view);if(state.regime&&view==='history')u.searchParams.set('regime',state.regime);history.pushState({},'',u);$('#sidebar').classList.remove('open');$('#menu-toggle').setAttribute('aria-expanded','false');window.scrollTo(0,0);render();}
 document.addEventListener('click',e=>{
   const a=e.target.closest('a[href^="?view="]');if(a&&!e.metaKey&&!e.ctrlKey){e.preventDefault();navigate(new URL(a.href).searchParams.get('view'));return;}
   const downloadButton=e.target.closest('[data-download]');if(downloadButton){const d=downloads.get(downloadButton.dataset.download);if(d){const url=URL.createObjectURL(new Blob([toCSV(d.rows)],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=d.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}return;}
@@ -265,7 +330,7 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('change',e=>{
   const t=e.target;
-  if(t.id==='history'){state.years=Number(t.value);const u=new URL(location.href);u.searchParams.set('years',state.years);history.replaceState({},'',u);}
+  if(t.id==='history'){state.yearsCustomized=true;state.years=Number(t.value);const u=new URL(location.href);u.searchParams.set('years',state.years);history.replaceState({},'',u);}
   else if(t.id==='search')state.search=t.value;
   else if(t.id==='details')state.details=t.checked;
   else if(t.id==='regime'){state.regime=t.value;const u=new URL(location.href);u.searchParams.set('regime',t.value);history.replaceState({},'',u);}
@@ -282,7 +347,7 @@ document.addEventListener('change',e=>{
 });
 $('#menu-toggle').addEventListener('click',()=>{const open=$('#sidebar').classList.toggle('open');$('#menu-toggle').setAttribute('aria-expanded',open);});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#sidebar').classList.remove('open');$('#menu-toggle').setAttribute('aria-expanded','false');}});
-window.addEventListener('popstate',()=>{const p=new URLSearchParams(location.search);state.view=aliases[p.get('view')]||p.get('view')||'overview';state.regime=p.get('regime')||state.regime;state.series=p.get('series');state.years=Number(p.get('years')??5);render();});
+window.addEventListener('popstate',()=>{const p=new URLSearchParams(location.search);state.view=aliases[p.get('view')]||p.get('view')||'overview';state.regime=p.get('regime')||state.regime;state.series=p.get('series');state.yearsCustomized=p.has('years');state.years=Number(p.get('years')??(state.view==='cpi'?20:5));render();});
 $('#year').textContent=new Date().getFullYear();
 try{catalog=await load('catalog');if(!names[state.view])state.view='overview';await render();}catch(e){$('#content').innerHTML=notice('The explorer could not load its data. Please reload or try again later.');console.error(e);}
 let lastFreshnessStamp=catalog?`${new Date().toISOString().slice(0,10)}:${expiry(catalog)}`:'';
