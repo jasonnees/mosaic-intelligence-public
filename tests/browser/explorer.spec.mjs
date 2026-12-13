@@ -122,6 +122,39 @@ test('Global Macro Watch renders feed freshness and all three responsive charts'
   }
 });
 
+for (const [label, status, ageDays, expected] of [
+  ['partial comparison history', 'not evaluated', 1, 'not evaluated'],
+  ['unknown evaluation status', 'unknown', 1, 'not evaluated'],
+  ['missing evaluation status', undefined, 1, 'not evaluated'],
+  ['current watch', 'watch', 1, 'watch'],
+  ['current completed comparison', 'no signal', 1, 'no signal'],
+  ['stale watch', 'watch', 30, 'not evaluated'],
+]) {
+  test(`Global Macro Watch preserves ${label}`, async ({page}) => {
+    const observed = new Date(Date.now() - ageDays * 86_400_000).toISOString().slice(0, 10);
+    await page.route('**/data/catalog.json', async route => {
+      const response = await route.fetch();
+      const catalog = await response.json();
+      catalog.expires = new Date(Date.now() + 86_400_000).toISOString();
+      await route.fulfill({response, json: catalog});
+    });
+    await page.route('**/data/macro-watch.json', route => route.fulfill({json: {
+      schema: 1,
+      generated: new Date().toISOString(),
+      sources: [{id: 'currency:USD', name: 'ECB daily euro reference rates', status: 'current',
+        latest_observation: observed, freshness_budget_days: 5, retrieved: new Date().toISOString()}],
+      watches: {currencies: [{id: 'USD', source_id: 'currency:USD', name: 'US dollar',
+        quote: 'USD per EUR', latest: 1.08, observed_at: observed, status,
+        change_30d_pct: status === 'watch' ? 4.2 : 1, change_90d_pct: status === 'no signal' ? 1 : null, rule: 'Currency change screen'}], shipping: [], climate: []},
+      series: {currencies: {}, shipping: {}, climate: []},
+    }}));
+    await openView(page, 'macro', 'Global Macro Watch');
+    const row = page.getByRole('row').filter({has: page.getByRole('cell', {name: 'US dollar', exact: true})});
+    await expect(row.getByRole('cell').nth(1)).toHaveText(expected);
+    await expect(row.getByRole('cell').nth(4)).toHaveText(ageDays > 5 ? 'late' : 'current');
+  });
+}
+
 test('CPI tiles show dated prior readings when the latest annual comparison is missing',async({page})=>{
   const current=new Date();
   const previous=new Date(Date.UTC(current.getUTCFullYear(),current.getUTCMonth()-2,1));
