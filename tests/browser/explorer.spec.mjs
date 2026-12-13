@@ -101,13 +101,21 @@ test('Global Macro Watch renders feed freshness and all three responsive charts'
     series: {
       currencies: {USD: [{date: yesterday, value: 1.08}, {date: today, value: 1.09}]},
       shipping: {chokepoint1: [{date: yesterday, value: 18}, {date: today, value: 19}]},
-      climate: {global_surface_air_temperature: [{date: yesterday, value: 0.8}, {date: today, value: 0.9}]},
+      // Match build_macro_watch: climate history is an array, unlike keyed currencies/shipping.
+      climate: [{date: yesterday, value: 0.8}, {date: today, value: 0.9}],
     },
     method_note: 'Exploratory test fixture.',
   }}));
   await openView(page, 'macro', 'Global Macro Watch');
   await expect(page.getByRole('heading', {name: 'Current watch signals', exact: true})).toBeVisible();
   await expect(page.locator('#content .chart')).toHaveCount(3);
+  const climatePanel = page.locator('#content .panel').filter({
+    has: page.getByRole('heading', {name: 'Global surface-air temperature anomaly', exact: true}),
+  });
+  const climateChart = climatePanel.locator('.chart');
+  await expect(climateChart.locator('svg.main-svg').first()).toBeAttached();
+  const climateTrace = await climateChart.evaluate(el => ({x: el.data[0].x, y: el.data[0].y}));
+  expect(climateTrace).toEqual({x: [yesterday, today], y: [0.8, 0.9]});
   await expect(page.locator('#content').getByText('Suez Canal', {exact: true}).first()).toBeVisible();
   for (const chart of await page.locator('#content .chart').all()) {
     await expect(chart.locator('svg.main-svg').first()).toBeAttached();
