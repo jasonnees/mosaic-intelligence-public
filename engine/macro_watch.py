@@ -13,6 +13,8 @@ import statistics
 import pandas as pd
 import requests
 
+from ecb_calendar import assess_publication
+
 
 TIMEOUT = (5, 25)
 USER_AGENT = "MosaicIncomeMacroWatch/0.1 (https://mosaicincome.com)"
@@ -130,6 +132,13 @@ def _currency_watch(currency, name, result, retrieved, now):
     age, fresh_status = _age_status(observed, now, 5)
     if result.get("error"):
         fresh_status = "unavailable"
+    publication = assess_publication(observed, retrieved, now, result.get("error"))
+    source.update(publication)
+    source["observation_status"] = _age_status(observed, now, 5)[1]
+    source["retrieval_status"] = "unavailable" if result.get("error") else "success"
+    if fresh_status == "current":
+        fresh_status = publication["publication_status"]
+    source["status"] = fresh_status
     changes, comparison_dates = {}, {}
     for horizon in (30, 90):
         prior = _prior_point(points, horizon)
@@ -150,12 +159,12 @@ def _currency_watch(currency, name, result, retrieved, now):
         "rule": "Watch if EUR reference rate moves at least 4% over 30 days or 8% over 90 days.",
         "rule_type": "Exploratory threshold; not calibrated to crisis outcomes.",
         "comparison_dates": comparison_dates,
+        **publication,
         **changes,
     }, source, points
 
 
 def _fetch_currencies(now):
-    retrieved = datetime.now(timezone.utc)
     results = {}
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = {pool.submit(_currency_series, code, now): code for code in CCYS}
@@ -168,10 +177,11 @@ def _fetch_currencies(now):
             except Exception as error:
                 results[code] = {"points": [], "url": f"{ECB_BASE}/D.{code}.EUR.SP00.A",
                                  "error": _safe_error(error)}
+            results[code]["retrieved"] = datetime.now(timezone.utc)
     signals, sources, series = [], [], {}
     # Each currency is separately reported so one missing series cannot hide the others.
     for code, name in CCYS.items():
-        signal, source, points = _currency_watch(code, name, results[code], retrieved, now)
+        signal, source, points = _currency_watch(code, name, results[code], results[code]["retrieved"], now)
         signals.append(signal)
         sources.append(source)
         series[code] = points

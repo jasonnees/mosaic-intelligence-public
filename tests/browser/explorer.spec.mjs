@@ -1,4 +1,5 @@
 import {test, expect, openView} from './fixtures.mjs';
+import {assessPublication} from '../../web/js/ecb-calendar.js';
 
 const routes = [
   ['overview', 'Overview'],
@@ -78,7 +79,7 @@ test('mobile navigation opens, changes route, and closes', async ({page, isMobil
 
 test('Global Macro Watch renders feed freshness and all three responsive charts', async ({page}) => {
   const today = new Date().toISOString().slice(0, 10);
-  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const yesterday = assessPublication({latest_observation: '2000-01-03', retrieved: new Date().toISOString()}, new Date()).expected_observation_date;
   await page.route('**/data/catalog.json', async route => {
     const response = await route.fetch();
     const catalog = await response.json();
@@ -132,7 +133,7 @@ for (const [label, status, ageDays, expected] of [
   ['stale watch', 'watch', 30, 'not evaluated'],
 ]) {
   test(`Global Macro Watch preserves ${label}`, async ({page}) => {
-    const observed = new Date(Date.now() - ageDays * 86_400_000).toISOString().slice(0, 10);
+    const observed = ageDays > 5 ? new Date(Date.now() - ageDays * 86_400_000).toISOString().slice(0, 10) : assessPublication({latest_observation: '2000-01-03', retrieved: new Date().toISOString()}, new Date()).expected_observation_date;
     await page.route('**/data/catalog.json', async route => {
       const response = await route.fetch();
       const catalog = await response.json();
@@ -153,6 +154,38 @@ for (const [label, status, ageDays, expected] of [
     const row = page.getByRole('row').filter({has: page.getByRole('cell', {name: 'US dollar', exact: true})});
     await expect(row.getByRole('cell').nth(1)).toHaveText(expected);
     await expect(row.getByRole('cell').nth(4)).toHaveText(ageDays > 5 ? 'late' : 'current');
+  });
+}
+
+
+for (const [label, now, retrieved, publication, expectedSignal] of [
+  ['predeadline Friday fixing', '2026-12-14T16:59:00Z', '2026-12-14T16:50:00Z', 'current', 'watch'],
+  ['missing Monday fixing after successful retrieval', '2026-12-14T17:01:00Z', '2026-12-14T17:00:00Z', 'expected_release_missing', 'not evaluated'],
+  ['snapshot behind Monday deadline', '2026-12-14T17:01:00Z', '2026-12-14T16:50:00Z', 'snapshot_behind', 'not evaluated'],
+]) {
+  test(`Global Macro Watch ECB calendar: ${label}`, async ({page}) => {
+    await page.clock.setFixedTime(new Date(now));
+    await page.route('**/data/catalog.json', async route => {
+      const response=await route.fetch(), catalog=await response.json();
+      catalog.expires='2026-12-16T00:00:00Z';
+      await route.fulfill({response,json:catalog});
+    });
+    await page.route('**/data/macro-watch.json', route => route.fulfill({json:{
+      sources:[{id:'currency:USD',name:'ECB daily euro reference rates',status:'current',
+        latest_observation:'2026-12-11',retrieved,retrieval_status:'success',freshness_budget_days:5}],
+      watches:{currencies:[{id:'USD',source_id:'currency:USD',name:'US dollar',status:'watch',
+        observed_at:'2026-12-11',latest:1.08,quote:'USD per EUR',change_30d_pct:4.2,change_90d_pct:5.1,rule:'Currency change screen'}],shipping:[],climate:[]},
+      series:{currencies:{},shipping:{},climate:[]},
+    }}));
+    await openView(page,'macro','Global Macro Watch');
+    const row=page.getByRole('row').filter({has:page.getByRole('cell',{name:'US dollar',exact:true})});
+    await expect(row.getByRole('cell').nth(1)).toHaveText(expectedSignal);
+    await expect(row.getByRole('cell').nth(4)).toHaveText(publication === 'expected_release_missing' ? 'Expected fixing missing' : publication === 'snapshot_behind' ? 'Snapshot predates deadline' : publication);
+    const source=page.getByRole('row').filter({has:page.getByRole('cell',{name:'ECB daily euro reference rates',exact:true})});
+    await expect(source.getByRole('cell').nth(3)).toHaveText('2026-12-11');
+    await expect(source.getByRole('cell',{name:'success',exact:true})).toBeVisible();
+    // Publication status is column8 (zero-based); observation status may also be 'current'.
+    await expect(source.getByRole('cell').nth(8)).toHaveText(publication);
   });
 }
 

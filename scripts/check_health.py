@@ -15,6 +15,8 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'engine'))
+from ecb_calendar import assess_publication
 EXPECTED_FEEDS = 77
 MIN_LIVE_FEEDS = 65
 MAX_SNAPSHOT_HOURS = 36
@@ -320,6 +322,7 @@ MACRO_BUDGETS = {
 def check_macro_sources(report, read):
     """Surface domain degradation without blocking unrelated deployments."""
     problems = {}
+    publication = {}
     try:
         rows = json.loads(read('macro-watch.json'))['sources']
         if not isinstance(rows, list):
@@ -336,7 +339,8 @@ def check_macro_sources(report, read):
             row = indexed.get(source)
             if row is None:
                 problems[source] = 'missing'
-            elif row.get('status') != 'current':
+            elif row.get('status') not in ({'current', 'expected_release_missing', 'snapshot_behind'}
+                                           if source.startswith('currency:') else {'current'}):
                 problems[source] = row.get('status') or 'unknown'
             else:
                 try:
@@ -345,18 +349,35 @@ def check_macro_sources(report, read):
                     if not 0 <= age <= budget:
                         problems[source] = 'future' if age < 0 else 'overdue'
                     else:
+                        if source.startswith('currency:'):
+                            if not isinstance(row.get('retrieved'), str):
+                                raise ValueError('Retrieval timestamp missing')
+                            raw_retrieved = datetime.fromisoformat(row['retrieved'].replace('Z', '+00:00'))
+                            if raw_retrieved.tzinfo is None:
+                                raise ValueError('Timezone missing')
                         retrieved = timestamp(row.get('retrieved'))
                         retrieval_age = (report.now - retrieved).total_seconds() / 3600
                         if retrieval_age < -5 / 60 or retrieval_age > MAX_SNAPSHOT_HOURS:
                             problems[source] = 'invalid or overdue retrieval'
                         elif row.get('error'):
                             problems[source] = 'current source has an error'
+                        elif row.get('retrieval_status', 'success') != 'success':
+                            problems[source] = 'retrieval not successful'
+                        elif source.startswith('currency:'):
+                            assessment = assess_publication(observed, retrieved, report.now)
+                            publication[source] = assessment
+                            # A pre-deadline snapshot cannot establish publisher failure.
+                            # Its normal retrieval/snapshot budgets still apply.
+                            if assessment['publication_status'] not in {'current', 'snapshot_behind'}:
+                                problems[source] = assessment['publication_status']
                 except (KeyError, TypeError, ValueError):
                     problems[source] = 'invalid observation date'
     except (OSError, ValueError, KeyError, TypeError):
         problems['payload'] = 'missing or unreadable source inventory'
     report.add('remote.macro_watch.sources', 'WARN' if problems else 'PASS',
-               'Macro Watch sources have current observations', {'problems': problems})
+               'Macro Watch source availability and publication evidence assessed',
+               {'problems': problems, 'publication': publication,
+                'snapshot_behind_note': 'Pre-deadline retrieval leaves publisher status unknown; existing snapshot budgets apply.'})
 
 
 
@@ -408,7 +429,10 @@ def check_macro_consistency(report, read):
                         raise ValueError('history dates must be unique and ascending')
                     if watch.get('source_id') != source_id or watch.get('data_status') != source.get('status'):
                         raise ValueError('watch and source status disagree')
-                    if source.get('status') not in {'current', 'late', 'invalid', 'unavailable'}:
+                    allowed_states = {'current', 'late', 'invalid', 'unavailable'}
+                    if domain == 'currencies':
+                        allowed_states |= {'expected_release_missing', 'snapshot_behind'}
+                    if source.get('status') not in allowed_states:
                         raise ValueError('unknown data status')
                     if watch.get('status') not in {'watch', 'no signal', 'not evaluated'}:
                         raise ValueError('unknown evaluation status')
@@ -478,6 +502,7 @@ def check_remote(report, site_url, get=fetch, required=False):
         report.add('remote.uptime', 'FAIL', 'Homepage is reachable over verified HTTPS')
         return
     assets = {'js/app.js': b'effectiveObservation', 'js/model.js': b'function simulate',
+              'js/ecb-calendar.js': b'function assessPublication',
               'styles.css': b'.masthead', 'assets/plotly.min.js': b'plotly',
               'assets/mosaic-income-wordmark.png': b'\x89PNG\r\n\x1a\n'}
     failed = []

@@ -39,3 +39,61 @@ class SourceHealth(unittest.TestCase):
     def test_malformed_inventory_becomes_warning(self):
         for rows in (None, [None], [{'id': []}], [{'status': 'current'}]):
             self.assertEqual(self.check(rows)['status'], 'WARN')
+
+
+class ECBPublicationHealth(unittest.TestCase):
+    def assess(self, now, observed, retrieved, **updates):
+        rows = [{'id': key, 'status': 'current', 'latest_observation': observed,
+                 'retrieved': retrieved} for key in MACRO_BUDGETS]
+        for row in rows:
+            if row['id'].startswith('currency:'):
+                row.update(updates)
+        report = Report(datetime.fromisoformat(now))
+        check_macro_sources(report, lambda _: json.dumps({'sources': rows}))
+        return report.payload()
+
+    def test_weekend_and_monday_before_deadline_are_current(self):
+        for now in ('2026-12-13T12:00:00+00:00', '2026-12-14T16:59:59+00:00'):
+            result = self.assess(now, '2026-12-11', now)
+            self.assertEqual(result['status'], 'PASS')
+            self.assertEqual(result['gates'][0]['details']['publication']['currency:USD']['publication_status'], 'current')
+
+    def test_post_deadline_retrieval_cannot_rejuvenate_friday_fixing(self):
+        result = self.assess('2026-12-14T17:01:00+00:00', '2026-12-11', '2026-12-14T17:00:01+00:00')
+        self.assertEqual(result['status'], 'WARN')
+        self.assertTrue(result['alert_required'])
+        self.assertEqual(result['gates'][0]['details']['problems']['currency:USD'], 'expected_release_missing')
+
+    def test_pre_deadline_snapshot_does_not_claim_publisher_failure(self):
+        result = self.assess('2026-12-14T17:01:00+00:00', '2026-12-11', '2026-12-14T06:25:00+00:00')
+        self.assertEqual(result['status'], 'PASS')
+        self.assertFalse(result['alert_required'])
+        details = result['gates'][0]['details']
+        self.assertEqual(details['publication']['currency:USD']['publication_status'], 'snapshot_behind')
+        self.assertEqual(details['publication']['currency:USD']['expected_observation_date'], '2026-12-14')
+
+    def test_new_fixing_and_target_holiday(self):
+        for now, observed in [('2026-12-14T17:01:00+00:00', '2026-12-14'),
+                              ('2026-12-25T17:01:00+00:00', '2026-12-24')]:
+            self.assertEqual(self.assess(now, observed, now)['status'], 'PASS')
+
+    def test_transport_failure_stays_unavailable(self):
+        result = self.assess('2026-12-14T17:01:00+00:00', '2026-12-11', '2026-12-14T17:00:01+00:00',
+                             status='unavailable', error='Source request timed out')
+        self.assertEqual(result['gates'][0]['details']['problems']['currency:USD'], 'unavailable')
+
+    def test_calendar_warning_does_not_weaken_retrieval_age_budget(self):
+        result = self.assess('2026-12-14T17:01:00+00:00', '2026-12-11', '2026-12-12T06:25:00+00:00',
+                             status='snapshot_behind')
+        self.assertEqual(result['gates'][0]['details']['problems']['currency:USD'], 'invalid or overdue retrieval')
+
+    def test_explicit_failed_retrieval_cannot_be_current(self):
+        result = self.assess('2026-12-13T12:00:00+00:00', '2026-12-11', '2026-12-13T12:00:00+00:00',
+                             retrieval_status='unavailable')
+        self.assertEqual(result['gates'][0]['details']['problems']['currency:USD'], 'retrieval not successful')
+
+    def test_naive_retrieval_cannot_establish_publication_coverage(self):
+        for retrieved in (None, 123, '', '2026-12-13T12:00:00'):
+            result = self.assess('2026-12-13T12:00:00+00:00', '2026-12-11', retrieved)
+            self.assertEqual(result['status'], 'WARN')
+            self.assertIn('currency:USD', result['gates'][0]['details']['problems'])
