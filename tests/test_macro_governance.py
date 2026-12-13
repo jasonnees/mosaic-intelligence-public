@@ -46,7 +46,7 @@ def test_tic_country_holdings_parser_keeps_months_and_excludes_non_country_total
 def test_tic_holdings_missing_latest_grand_total_is_unavailable(monkeypatch):
     now = datetime(2026, 12, 13, tzinfo=timezone.utc)
     response = Mock()
-    response.text = "Country\\t2026-09\\nJapan\\t1063.1\\n"
+    response.text = "Country\t2026-09\nJapan\t1063.1\n"
     monkeypatch.setattr(macro_watch, "_get", lambda *args, **kwargs: response)
     watch, source, _ = macro_watch._fetch_tic_holdings(now)
     assert source["status"] == "unavailable"
