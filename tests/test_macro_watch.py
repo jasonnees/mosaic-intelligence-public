@@ -148,3 +148,41 @@ def test_http_retry_is_limited_to_transient_gateway_errors(monkeypatch, status, 
     with pytest.raises(macro_watch.requests.HTTPError):
         macro_watch._get('https://example.test')
     assert get.call_count == expected
+
+
+def test_seven_day_mean_rejects_gaps_and_duplicates():
+    from datetime import timedelta
+    end = date(2026, 12, 12)
+    points = [{'date': (end - timedelta(days=i)).isoformat(), 'value': float(i)}
+              for i in range(7)]
+    assert macro_watch._seven_day_mean(points, end) == 3
+    # Seven records, but only six distinct dates, must not masquerade as a week.
+    assert macro_watch._seven_day_mean(points[:-1] + [points[0]], end) is None
+    points[-1]['date'] = (end - timedelta(days=10)).isoformat()
+    assert macro_watch._seven_day_mean(points, end) is None
+
+
+def test_seven_day_mean_excludes_following_dates_and_nonfinite_values():
+    from datetime import timedelta
+    end = date(2026, 12, 12)
+    points = [{'date': (end - timedelta(days=i)).isoformat(), 'value': 2.0}
+              for i in range(7)]
+    points.append({'date': (end + timedelta(days=1)).isoformat(), 'value': 999.0})
+    assert macro_watch._seven_day_mean(points, end) == 2
+    points[0]['value'] = float('nan')
+    assert macro_watch._seven_day_mean(points, end) is None
+
+
+def test_shipping_gap_cannot_trigger_disruption_watch(monkeypatch):
+    from datetime import timedelta
+    end = date(2026, 12, 12)
+    rows = [{'date': (end - timedelta(days=i * 2)).isoformat(), 'n_total': 1}
+            for i in range(7)]
+    rows += [{'date': date(2025, 12, day).isoformat(), 'n_total': 100}
+             for day in range(9, 16)]
+    monkeypatch.setattr(macro_watch, '_port_rows', lambda _: rows)
+    signals, sources, _ = macro_watch._shipping_watch(
+        datetime(2026, 12, 13, tzinfo=timezone.utc))
+    assert all(source['status'] == 'current' for source in sources)
+    assert all(signal['status'] == 'not evaluated' for signal in signals)
+    assert all(signal['seven_day_average'] is None for signal in signals)
