@@ -11,6 +11,7 @@ const routes = [
   ['housing', 'Housing conditions'],
   ['cpi', 'CPI & components'],
   ['gdp', 'GDP & components'],
+  ['jst', 'JST Macrohistory'],
   ['history', 'Market history'],
   ['portfolio', 'Portfolio Stress Lab'],
   ['compare', 'Allocation comparison'],
@@ -18,6 +19,23 @@ const routes = [
   ['health', 'Data health'],
   ['method', 'Sources & methodology'],
 ];
+
+test('CPI opens with a 20-year history and reports partial component coverage without truncating it', async ({page}) => {
+  await openView(page, 'cpi', 'CPI & components');
+  await expect(page.getByLabel('History', {exact: true})).toHaveValue('20');
+  await expect(page.locator('[data-cpi-coverage]')).toBeVisible();
+  await expect(page.locator('#content .chart').first()).toBeVisible();
+});
+
+test('data alerts appear before all-clear metrics on the overview', async ({page}) => {
+  await openView(page, 'overview', 'Overview');
+  const order = await page.evaluate(() => {
+    const alert = document.querySelector('.data-alerts');
+    const metrics = document.querySelector('#content .metrics');
+    return Boolean(alert && metrics && (alert.compareDocumentPosition(metrics) & Node.DOCUMENT_POSITION_FOLLOWING));
+  });
+  expect(order).toBeTruthy();
+});
 
 for (const [view, title] of routes) {
   test(`${title} route renders without browser errors`, async ({page}, testInfo) => {
