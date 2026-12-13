@@ -680,6 +680,10 @@ def _fetch_tic_holdings(now):
     if error:
         source["status"] = "unavailable"
     latest_by_country = {point["country"]: point["holdings_billions"] for point in points if point["date"] == latest}
+    if latest and "Grand Total" not in latest_by_country:
+        error = "Latest Treasury TIC holdings month is incomplete (Grand Total row missing)"
+        source["status"] = "unavailable"
+        source["error"] = error
     top = sorted(((country, value) for country, value in latest_by_country.items() if country != "Grand Total"),
                  key=lambda item: item[1], reverse=True)[:10]
     series = {}
