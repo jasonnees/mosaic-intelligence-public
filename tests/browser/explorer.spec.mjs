@@ -10,7 +10,6 @@ const routes = [
   ['housing', 'Housing conditions'],
   ['cpi', 'CPI & components'],
   ['gdp', 'GDP & components'],
-  ['macro', 'Global Macro Watch'],
   ['history', 'Market history'],
   ['portfolio', 'Portfolio Stress Lab'],
   ['compare', 'Allocation comparison'],
@@ -110,7 +109,9 @@ test('Global Macro Watch renders feed freshness and all three responsive charts'
   await expect(page.getByRole('heading', {name: 'Current watch signals', exact: true})).toBeVisible();
   await expect(page.locator('#content .chart')).toHaveCount(3);
   await expect(page.locator('#content').getByText('Suez Canal', {exact: true}).first()).toBeVisible();
-  await expect(page.locator('#content .chart svg.main-svg')).toHaveCount(3);
+  for (const chart of await page.locator('#content .chart').all()) {
+    await expect(chart.locator('svg.main-svg').first()).toBeAttached();
+  }
 });
 
 test('CPI tiles show dated prior readings when the latest annual comparison is missing',async({page})=>{
