@@ -23,6 +23,7 @@ const routes = [
 
 for (const [view, title] of routes) {
   test(`${title} route renders without browser errors`, async ({page}, testInfo) => {
+    if (view === 'macro') await page.route('**/data/macro-watch.json', route => route.fulfill({json:{schema:1,generated:new Date().toISOString(),sources:[],watches:{currencies:[],shipping:[],climate:[],sovereign_debt:[],capital_flows:[],trade:[]},domain_health:{},series:{},method_note:'Offline route smoke fixture.'}}));
     await openView(page, view, title);
     await expect(page.getByRole('link', {name: 'Mosaic Income overview', exact: true})).toBeVisible();
     if (['history', 'portfolio', 'compare'].includes(view)) {
@@ -106,6 +107,7 @@ test('Global Macro Watch renders feed freshness and all three responsive charts'
       {id: 'currency:USD', name: 'ECB daily euro reference rates', status: 'current', latest_observation: yesterday, freshness_budget_days: 5, retrieved: new Date().toISOString(), cadence: 'Working days', note: 'Reference rate'},
       {id: 'portwatch:chokepoint1', name: 'IMF PortWatch daily chokepoint activity', status: 'current', latest_observation: yesterday, freshness_budget_days: 14, retrieved: new Date().toISOString(), cadence: 'Daily', note: 'AIS transit calls'},
       {id: 'climate:global', name: 'Copernicus Climate Pulse global air-temperature anomaly', status: 'current', latest_observation: yesterday, freshness_budget_days: 7, retrieved: new Date().toISOString(), cadence: 'Daily', note: 'Global anomaly'},
+      {id: 'trade:exports', name: 'U.S. exports', domain: 'trade', status: 'late', latest_observation: '2026-01-01', freshness_budget_days: 75, retrieved: new Date().toISOString(), cadence: 'Monthly', note: 'Monthly series overdue'},
     ],
     watches: {
       currencies: [{id: 'USD', source_id: 'currency:USD', name: 'US dollar', quote: 'USD per EUR', latest: 1.08, observed_at: yesterday, status: 'watch', change_30d_pct: 4.2, change_90d_pct: 5.1, rule: 'Currency change screen'}],
@@ -121,6 +123,8 @@ test('Global Macro Watch renders feed freshness and all three responsive charts'
     method_note: 'Exploratory test fixture.',
   }}));
   await openView(page, 'macro', 'Global Macro Watch');
+  await expect(page.getByRole('heading', {name: 'Warnings and active watches', exact: true})).toBeVisible();
+  await expect(page.locator('#content .panel').first()).toContainText('U.S. exports');
   await expect(page.getByRole('heading', {name: 'Current watch signals', exact: true})).toBeVisible();
   await expect(page.locator('#content .chart')).toHaveCount(3);
   await expect(page.getByText('3/5 complete historical years · minimum 3')).toBeVisible();
