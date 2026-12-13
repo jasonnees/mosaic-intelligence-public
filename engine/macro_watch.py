@@ -99,7 +99,7 @@ def _currency_series(currency, now):
                    for key, value in row.items() if key is not None}
             day = date.fromisoformat(row["TIME_PERIOD"])
             value = float(row["OBS_VALUE"])
-            if math.isfinite(value):
+            if math.isfinite(value) and value > 0:
                 points.append({"date": day.isoformat(), "value": value})
         except (KeyError, TypeError, ValueError):
             continue
@@ -112,7 +112,11 @@ def _prior_point(points, days):
         return None
     target = date.fromisoformat(points[-1]["date"]) - timedelta(days=days)
     candidates = [p for p in points if date.fromisoformat(p["date"]) <= target]
-    return candidates[-1] if candidates else None
+    prior = candidates[-1] if candidates else None
+    # Allow weekends and ordinary holidays, not an arbitrary old observation.
+    if prior and (target - date.fromisoformat(prior["date"])).days <= 5:
+        return prior
+    return None
 
 
 def _currency_watch(currency, name, result, retrieved, now):
@@ -126,9 +130,10 @@ def _currency_watch(currency, name, result, retrieved, now):
     age, fresh_status = _age_status(observed, now, 5)
     if result.get("error"):
         fresh_status = "unavailable"
-    changes = {}
+    changes, comparison_dates = {}, {}
     for horizon in (30, 90):
         prior = _prior_point(points, horizon)
+        comparison_dates[str(horizon)] = prior["date"] if prior else None
         changes[f"change_{horizon}d_pct"] = (
             (latest["value"] / prior["value"] - 1) * 100
             if latest and prior and prior["value"] else None
@@ -144,6 +149,7 @@ def _currency_watch(currency, name, result, retrieved, now):
         "status": watch, "data_status": fresh_status,
         "rule": "Watch if EUR reference rate moves at least 4% over 30 days or 8% over 90 days.",
         "rule_type": "Exploratory threshold; not calibrated to crisis outcomes.",
+        "comparison_dates": comparison_dates,
         **changes,
     }, source, points
 
