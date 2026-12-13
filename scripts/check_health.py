@@ -359,6 +359,102 @@ def check_macro_sources(report, read):
                'Macro Watch sources have current observations', {'problems': problems})
 
 
+
+def check_macro_consistency(report, read):
+    """Check published evidence separately from source availability metadata."""
+    problems = {}
+    try:
+        payload = json.loads(read('macro-watch.json'))
+        sources = payload['sources']
+        watches, histories = payload['watches'], payload['series']
+        if not isinstance(sources, list) or not isinstance(watches, dict) or not isinstance(histories, dict):
+            raise ValueError('invalid inventory')
+        by_source = {}
+        for source in sources:
+            if not isinstance(source, dict) or not isinstance(source.get('id'), str):
+                raise ValueError('invalid source')
+            if source['id'] in by_source:
+                raise ValueError('duplicate source')
+            by_source[source['id']] = source
+        domains = (
+            ('currencies', 'currency:', ('USD', 'JPY', 'GBP', 'CHF', 'CNY', 'AUD'), 'latest'),
+            ('shipping', 'portwatch:', ('chokepoint1', 'chokepoint2', 'chokepoint6'), 'latest_transits'),
+            ('climate', 'climate:', ('global_surface_air_temperature',), 'latest_anomaly_c'),
+        )
+        for domain, prefix, expected, value_key in domains:
+            rows = watches.get(domain)
+            if (not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows)
+                    or sorted(str(row.get('id')) for row in rows) != sorted(expected)):
+                problems[domain] = 'missing, duplicate or unexpected watches'
+                continue
+            for watch in rows:
+                item_id = watch['id']
+                source_id = prefix + ('global' if domain == 'climate' else item_id)
+                try:
+                    source = by_source[source_id]
+                    points = histories[domain] if domain == 'climate' else histories[domain][item_id]
+                    if not isinstance(points, list):
+                        raise ValueError('history must be a list')
+                    dates = []
+                    for point in points:
+                        day = datetime.strptime(point['date'], '%Y-%m-%d').date()
+                        value = point['value']
+                        if (day.isoformat() != point['date'] or day > report.now.date()
+                                or not number(value) or (domain == 'currencies' and value <= 0)
+                                or (domain == 'shipping' and value < 0)):
+                            raise ValueError('invalid history observation')
+                        dates.append(day)
+                    if dates != sorted(set(dates)):
+                        raise ValueError('history dates must be unique and ascending')
+                    if watch.get('source_id') != source_id or watch.get('data_status') != source.get('status'):
+                        raise ValueError('watch and source status disagree')
+                    if source.get('status') not in {'current', 'late', 'invalid', 'unavailable'}:
+                        raise ValueError('unknown data status')
+                    if watch.get('status') not in {'watch', 'no signal', 'not evaluated'}:
+                        raise ValueError('unknown evaluation status')
+                    if points:
+                        if watch.get('observed_at') != points[-1]['date'] or source.get('latest_observation') != points[-1]['date']:
+                            raise ValueError('latest observation dates disagree')
+                    elif watch.get('observed_at') is not None or source.get('latest_observation') is not None:
+                        raise ValueError('observation date has no history')
+                    if source['status'] == 'current':
+                        if not points or not number(watch.get(value_key)):
+                            raise ValueError('current source has no displayed observation')
+                        if not math.isclose(watch[value_key], points[-1]['value'], rel_tol=1e-8, abs_tol=1e-8):
+                            raise ValueError('displayed latest value differs from history')
+                    elif watch.get('status') != 'not evaluated' or watch.get(value_key) is not None:
+                        raise ValueError('noncurrent source is displayed or evaluated as current')
+                    if domain in {'shipping', 'climate'}:
+                        mean_key = 'seven_day_average' if domain == 'shipping' else 'seven_day_mean_anomaly_c'
+                        displayed_mean = watch.get(mean_key)
+                        expected_mean = None
+                        if source['status'] == 'current' and points:
+                            values = dict(zip(dates, (p['value'] for p in points)))
+                            window = [values.get(dates[-1] - timedelta(days=offset)) for offset in range(7)]
+                            if all(value is not None for value in window):
+                                expected_mean = sum(window) / 7
+                        if expected_mean is None:
+                            if displayed_mean is not None or watch['status'] != 'not evaluated':
+                                raise ValueError('incomplete or noncurrent weekly mean is displayed or evaluated')
+                        elif not number(displayed_mean) or not math.isclose(displayed_mean, expected_mean, rel_tol=1e-8, abs_tol=1e-8):
+                            raise ValueError('displayed weekly mean differs from history')
+                except (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError) as error:
+                    # Keep diagnostics bounded and exclude arbitrary payload text.
+                    problems[source_id] = str(error) if isinstance(error, ValueError) and str(error) in {
+                        'history must be a list', 'invalid history observation',
+                        'history dates must be unique and ascending', 'watch and source status disagree',
+                        'unknown data status', 'unknown evaluation status', 'latest observation dates disagree',
+                        'observation date has no history', 'current source has no displayed observation',
+                        'displayed latest value differs from history',
+                        'noncurrent source is displayed or evaluated as current',
+                        'incomplete or noncurrent weekly mean is displayed or evaluated',
+                        'displayed weekly mean differs from history',
+                    } else 'malformed or missing watch evidence'
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        problems['payload'] = 'missing or unreadable watch evidence'
+    report.add('remote.macro_watch.consistency', 'WARN' if problems else 'PASS',
+               'Macro Watch values, histories and source states agree', {'problems': problems})
+
 def check_remote(report, site_url, get=fetch, required=False):
     if not site_url:
         report.add('remote.config', 'FAIL' if required else 'WARN',
@@ -401,6 +497,7 @@ def check_remote(report, site_url, get=fetch, required=False):
         return cached[name]
     inspect_bundle(report, 'remote', read, parallel=True)
     check_macro_sources(report, read)
+    check_macro_consistency(report, read)
 
 
 def main(argv=None):
