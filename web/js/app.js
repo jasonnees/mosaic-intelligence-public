@@ -96,7 +96,7 @@ async function indicatorDetail(i){
 }
 
 function cpiCoverageNotice(data){
-  const rows=(data.indexes||[]).filter(row=>row?.date).sort((a,b)=>Date.parse(a.date)-Date.parse(b.date));
+  const rows=(data.indexes||[]).filter(row=>row?.date&&Number.isFinite(Date.parse(row.date))).sort((a,b)=>Date.parse(a.date)-Date.parse(b.date));
   if(!rows.length)return '';
   const cutoff=new Date();cutoff.setUTCFullYear(cutoff.getUTCFullYear()-20);
   const windowRows=rows.filter(row=>Date.parse(row.date)>=cutoff.getTime());
@@ -105,7 +105,11 @@ function cpiCoverageNotice(data){
     const observed=windowRows.filter(row=>Number.isFinite(row[id]));
     if(!observed.length)return [label+': no readings in the selected 20-year window'];
     const first=new Date(observed[0].date),last=new Date(observed.at(-1).date);
-    const missing=windowRows.filter(row=>Date.parse(row.date)>=first.getTime()&&Date.parse(row.date)<=last.getTime()&&!Number.isFinite(row[id])).length;
+    const present=new Set(observed.map(row=>new Date(row.date).toISOString().slice(0,7)));
+    let missing=0;
+    for(let cursor=new Date(Date.UTC(first.getUTCFullYear(),first.getUTCMonth(),1)),end=new Date(Date.UTC(last.getUTCFullYear(),last.getUTCMonth(),1));cursor<=end;cursor.setUTCMonth(cursor.getUTCMonth()+1)){
+      if(!present.has(cursor.toISOString().slice(0,7)))missing++;
+    }
     return missing?[label+': '+missing+' missing month(s) between '+month(first)+' and '+month(last)]:[];
   });
   const text=gaps.length
