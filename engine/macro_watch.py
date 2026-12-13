@@ -28,6 +28,7 @@ CLIMATE_CSV = "https://sites.ecmwf.int/data/climatepulse/data/series/era5_daily_
 TREASURY_DEBT_API = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny"
 TIC_HISTORY = "https://ticdata.treasury.gov/resource-center/data-chart-center/tic/Documents/npr_history.txt"
 FRED_GRAPH_CSV = "https://fred.stlouisfed.org/graph/fredgraph.csv"
+TREASURY_AUCTIONS_API = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/od/treasury_securities_auctions_v2"
 TRADE_SERIES = {"exports": "BOPTEXP", "imports": "BOPTIMP"}
 
 CCYS = {
@@ -451,6 +452,77 @@ def parse_debt_rows(payload):
     return sorted(points.values(), key=lambda point: point["date"])
 
 
+def parse_auction_rows(payload, as_of=None):
+    """Parse recent Treasury auction records without assigning stress thresholds."""
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("Treasury auction response has no data rows")
+    output = []
+    as_of = as_of or datetime.now(timezone.utc).date()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        raw_date = row.get("comp_auction_close_date") or row.get("record_date")
+        try:
+            day = date.fromisoformat(str(raw_date)[:10])
+        except (TypeError, ValueError):
+            continue
+        if day > as_of:
+            continue
+        def numeric(key):
+            try:
+                value = float(row.get(key))
+                return value if math.isfinite(value) and value >= 0 else None
+            except (TypeError, ValueError):
+                return None
+        high_yield = numeric("high_yield")
+        bid_to_cover = numeric("bid_to_cover_ratio")
+        if high_yield is None and bid_to_cover is None:
+            continue
+        output.append({
+            "date": day.isoformat(),
+            "security_type": str(row.get("security_type") or "Unknown"),
+            "security_term": str(row.get("security_term") or row.get("security_desc") or "Unspecified"),
+            "high_yield_pct": high_yield,
+            "bid_to_cover_ratio": bid_to_cover,
+        })
+    by_key = {(row["date"], row["security_type"], row["security_term"]): row for row in output}
+    return sorted(by_key.values(), key=lambda row: (row["date"], row["security_type"], row["security_term"]))[-100:]
+
+
+def _fetch_treasury_auctions(now):
+    retrieved = datetime.now(timezone.utc)
+    points, error = [], None
+    try:
+        response = _get(TREASURY_AUCTIONS_API, params={
+            "sort": "-record_date", "page[size]": 300,
+            "fields": "record_date,security_type,security_term,security_desc,comp_auction_close_date,high_yield,bid_to_cover_ratio",
+        })
+        points = parse_auction_rows(response.json())
+        if not points:
+            raise ValueError("No usable Treasury auction results returned")
+    except Exception as exception:
+        error = _safe_error(exception) if isinstance(exception, requests.RequestException) else "Treasury auction response could not be parsed"
+        points = []
+    latest = max((date.fromisoformat(point["date"]) for point in points), default=None)
+    source = _source("U.S. Treasury marketable securities auction results", TREASURY_AUCTIONS_API,
+                     "Several auctions per week", 7, retrieved, latest, now,
+                     "Published high yields and bid-to-cover ratios are context, not calibrated funding-stress alerts.",
+                     error, "debt:auctions")
+    current = source["status"] == "current"
+    latest_point = max(points, key=lambda point: (point["date"], point["security_type"], point["security_term"])) if points else None
+    watch = {
+        "id": "treasury_auction_results", "source_id": "debt:auctions",
+        "name": "U.S. Treasury auction results", "observed_at": latest.isoformat() if latest else None,
+        "data_status": source["status"], "status": "context",
+        "latest_high_yield_pct": latest_point["high_yield_pct"] if current and latest_point else None,
+        "latest_bid_to_cover_ratio": latest_point["bid_to_cover_ratio"] if current and latest_point else None,
+        "rule": "Context series only; no auction-stress threshold is calibrated yet.",
+        "rule_type": "U.S. marketable Treasury auctions; these figures are not sovereign-debt measures for other countries.",
+    }
+    return watch, source, points
+
+
 def parse_tic_history(text):
     """Read the Treasury monthly TIC text table (values are USD millions)."""
     output = []
@@ -622,14 +694,16 @@ def build_macro_watch(now=None):
     currencies, currency_sources, currency_series = _fetch_currencies(now)
     shipping, shipping_sources, shipping_series = _shipping_watch(now)
     climate, climate_source, climate_series = _fetch_climate(now)
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         debt_future = pool.submit(_fetch_debt, now)
+        auctions_future = pool.submit(_fetch_treasury_auctions, now)
         flows_future = pool.submit(_fetch_tic, now)
         trade_future = pool.submit(_fetch_trade, now)
         debt, debt_source, debt_series = debt_future.result()
+        auctions, auctions_source, auctions_series = auctions_future.result()
         flows, flows_source, flows_series = flows_future.result()
         trade, trade_sources, trade_series = trade_future.result()
-    sources = currency_sources + shipping_sources + [climate_source, debt_source, flows_source] + trade_sources
+    sources = currency_sources + shipping_sources + [climate_source, debt_source, auctions_source, flows_source] + trade_sources
     domain_health = assess_domain_health(sources)
     return {
         "schema": 2, "generated": datetime.now(timezone.utc).isoformat(),
@@ -637,8 +711,8 @@ def build_macro_watch(now=None):
         "source_registry": SOURCE_REGISTRY,
         "domain_health": domain_health,
         "watches": {"currencies": currencies, "shipping": shipping, "shipping_patterns": _shipping_route_patterns(shipping), "climate": [climate],
-                    "sovereign_debt": [debt], "capital_flows": [flows], "trade": trade},
+                    "sovereign_debt": [debt, auctions], "capital_flows": [flows], "trade": trade},
         "series": {"currencies": currency_series, "shipping": shipping_series, "climate": climate_series,
-                   "sovereign_debt": debt_series, "capital_flows": flows_series, "trade": trade_series},
-        "method_note": "Exploratory watches surface unusual observations. Debt, flow and trade series are context, not calibrated crisis probabilities or forecasts. They are not investment advice or evidence of local insurance losses.",
+                   "sovereign_debt": debt_series, "treasury_auctions": auctions_series, "capital_flows": flows_series, "trade": trade_series},
+        "method_note": "Exploratory watches surface unusual observations. Debt stocks, Treasury auction results, flows and trade are context, not calibrated crisis probabilities or forecasts. They are not investment advice or evidence of local insurance losses.",
     }
