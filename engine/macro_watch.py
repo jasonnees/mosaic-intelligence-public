@@ -14,6 +14,7 @@ import pandas as pd
 import requests
 
 from ecb_calendar import assess_publication
+from macro_sources import SOURCE_REGISTRY, assess_domain_health
 
 
 TIMEOUT = (5, 25)
@@ -24,6 +25,10 @@ PORTWATCH_LAYER = (
     "Daily_Chokepoints_Data/FeatureServer/0"
 )
 CLIMATE_CSV = "https://sites.ecmwf.int/data/climatepulse/data/series/era5_daily_series_2t_global.csv"
+TREASURY_DEBT_API = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny"
+TIC_HISTORY = "https://ticdata.treasury.gov/resource-center/data-chart-center/tic/Documents/npr_history.txt"
+FRED_GRAPH_CSV = "https://fred.stlouisfed.org/graph/fredgraph.csv"
+TRADE_SERIES = {"exports": "BOPTEXP", "imports": "BOPTIMP"}
 
 CCYS = {
     "USD": "US dollar", "JPY": "Japanese yen", "GBP": "Pound sterling",
@@ -68,11 +73,13 @@ def _source(name, url, cadence, budget, retrieved, observed, now, note, error=No
     age, status = _age_status(observed, now, budget)
     if error:
         status = "unavailable"
+    profile = SOURCE_REGISTRY.get(source_id, {})
     return {
         "id": source_id, "name": name, "url": url, "cadence": cadence,
         "freshness_budget_days": budget, "retrieved": retrieved.isoformat(),
         "latest_observation": observed.isoformat() if observed else None,
         "age_days": age, "status": status, "note": note, "error": error,
+        **profile,
     }
 
 
@@ -385,6 +392,190 @@ def _fetch_climate(now):
     return signal, source, points[-730:]
 
 
+def parse_debt_rows(payload):
+    """Normalize the Treasury Debt to the Penny API response."""
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("Treasury debt response has no data rows")
+    output = []
+    for row in rows:
+        try:
+            day = date.fromisoformat(str(row["record_date"]))
+            total = float(row["tot_pub_debt_out_amt"])
+            held = float(row["debt_held_public_amt"])
+            if math.isfinite(total) and math.isfinite(held) and total > 0 and held >= 0:
+                output.append({"date": day.isoformat(), "total_public_debt": total,
+                               "debt_held_by_public": held})
+        except (KeyError, TypeError, ValueError):
+            continue
+    points = {point["date"]: point for point in output}
+    return sorted(points.values(), key=lambda point: point["date"])
+
+
+def parse_tic_history(text):
+    """Read the Treasury monthly TIC text table (values are USD millions)."""
+    output = []
+    for line in str(text).splitlines():
+        fields = line.split()
+        if len(fields) < 33:
+            continue
+        try:
+            month = datetime.strptime(fields[0], "%Y-%b").date().replace(day=1)
+            total, private, official = (float(fields[index]) for index in (30, 31, 32))
+            if all(math.isfinite(value) for value in (total, private, official)):
+                output.append({"date": month.isoformat(), "total_net_inflows_millions": total,
+                               "private_net_inflows_millions": private,
+                               "official_net_inflows_millions": official})
+        except (ValueError, OverflowError):
+            continue
+    points = {point["date"]: point for point in output}
+    return sorted(points.values(), key=lambda point: point["date"])
+
+
+def parse_fred_csv(text, series_id):
+    """Read public FRED graph CSV, retaining only finite dated values."""
+    rows = csv.DictReader(io.StringIO(str(text)))
+    output = []
+    for row in rows:
+        try:
+            day = date.fromisoformat(row.get("observation_date") or row.get("DATE"))
+            raw = row.get(series_id)
+            value = float(raw)
+            if math.isfinite(value):
+                output.append({"date": day.isoformat(), "value_millions": value})
+        except (TypeError, ValueError):
+            continue
+    points = {point["date"]: point for point in output}
+    return sorted(points.values(), key=lambda point: point["date"])
+
+
+def _fetch_debt(now):
+    retrieved = datetime.now(timezone.utc)
+    error, points = None, []
+    try:
+        start = (now.date() - timedelta(days=365 * 12)).isoformat()
+        response = _get(TREASURY_DEBT_API, params={
+            "fields": "record_date,tot_pub_debt_out_amt,debt_held_public_amt",
+            "filter": f"record_date:gte:{start}", "sort": "record_date",
+            "page[size]": 5000,
+        })
+        points = parse_debt_rows(response.json())
+        if not points:
+            raise ValueError("No usable Treasury debt observations returned")
+    except Exception as exception:
+        error = _safe_error(exception) if isinstance(exception, requests.RequestException) else "Treasury debt response could not be parsed"
+    latest = points[-1] if points else None
+    observed = date.fromisoformat(latest["date"]) if latest else None
+    source = _source("U.S. public debt outstanding", TREASURY_DEBT_API, "Daily business days", 5,
+                     retrieved, observed, now, "Total public debt and debt held by the public; U.S. federal debt only.",
+                     error, "debt:us")
+    age, status = _age_status(observed, now, 5)
+    if error:
+        status = "unavailable"
+    prior = _prior_point(points, 365)
+    yoy = ((latest["total_public_debt"] / prior["total_public_debt"] - 1) * 100
+           if latest and prior and prior["total_public_debt"] else None)
+    watch = {
+        "id": "us_federal_debt", "source_id": "debt:us", "name": "U.S. federal debt",
+        "observed_at": latest["date"] if latest else None, "data_status": status,
+        "status": "context", "total_public_debt": latest["total_public_debt"] if status == "current" else None,
+        "debt_held_by_public": latest["debt_held_by_public"] if status == "current" else None,
+        "change_1y_pct": yoy if status == "current" else None,
+        "rule": "Context series only; no debt-stress threshold is calibrated yet.",
+        "rule_type": "U.S. federal debt stock; not a global sovereign-debt measure.",
+    }
+    return watch, source, points[-3000:]
+
+
+def _fetch_tic(now):
+    retrieved = datetime.now(timezone.utc)
+    error, points = None, []
+    try:
+        response = _get(TIC_HISTORY)
+        points = parse_tic_history(response.text)
+        if not points:
+            raise ValueError("No usable Treasury TIC rows returned")
+    except Exception as exception:
+        error = _safe_error(exception) if isinstance(exception, requests.RequestException) else "Treasury TIC response could not be parsed"
+    latest = points[-1] if points else None
+    observed = date.fromisoformat(latest["date"]) if latest else None
+    source = _source("Treasury TIC cross-border portfolio flows", TIC_HISTORY, "Monthly release", 120,
+                     retrieved, observed, now,
+                     "Total TIC net foreign inflows; millions of dollars, not seasonally adjusted. Excludes direct investment.",
+                     error, "flows:tic")
+    if error:
+        source["status"] = "unavailable"
+    watch = {
+        "id": "us_tic_flows", "source_id": "flows:tic", "name": "U.S. cross-border portfolio flows",
+        "observed_at": latest["date"] if latest else None, "data_status": source["status"],
+        "status": "context", "total_net_inflows_millions": latest["total_net_inflows_millions"] if source["status"] == "current" else None,
+        "private_net_inflows_millions": latest["private_net_inflows_millions"] if source["status"] == "current" else None,
+        "official_net_inflows_millions": latest["official_net_inflows_millions"] if source["status"] == "current" else None,
+        "rule": "Context series only; monthly flows can be volatile and revised.",
+        "rule_type": "U.S. cross-border portfolio flow estimate; excludes direct investment.",
+    }
+    return watch, source, points[-240:]
+
+
+def _fetch_trade_series(kind, series_id, now):
+    url = f"https://fred.stlouisfed.org/series/{series_id}"
+    response = _get(FRED_GRAPH_CSV, params={
+        "id": series_id,
+        "cosd": (now.date() - timedelta(days=365 * 20)).isoformat(),
+    })
+    points = parse_fred_csv(response.text, series_id)
+    if not points:
+        raise ValueError("No usable BEA trade observations returned")
+    return kind, url, points
+
+
+def _fetch_trade(now):
+    retrieved = datetime.now(timezone.utc)
+    results, errors = {}, {}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = {pool.submit(_fetch_trade_series, kind, series_id, now): kind
+                   for kind, series_id in TRADE_SERIES.items()}
+        for future in as_completed(futures):
+            kind = futures[future]
+            try:
+                results[kind] = future.result()
+            except Exception as exception:
+                errors[kind] = _safe_error(exception) if isinstance(exception, requests.RequestException) else "BEA trade response could not be parsed"
+    sources, watches, series = [], [], {}
+    names = {"exports": "U.S. exports of goods and services", "imports": "U.S. imports of goods and services"}
+    for kind, series_id in TRADE_SERIES.items():
+        result = results.get(kind)
+        points = result[2] if result else []
+        url = result[1] if result else f"https://fred.stlouisfed.org/series/{series_id}"
+        latest = points[-1] if points else None
+        observed = date.fromisoformat(latest["date"]) if latest else None
+        source_id = f"trade:{kind}"
+        source = _source(names[kind], url, "Monthly", 120, retrieved, observed, now,
+                         f"BEA balance-of-payments series {series_id}; millions of current dollars; seasonally adjusted.",
+                         errors.get(kind), source_id)
+        sources.append(source)
+        if errors.get(kind):
+            source["status"] = "unavailable"
+        prior = _prior_point(points, 365)
+        yoy = ((latest["value_millions"] / prior["value_millions"] - 1) * 100
+               if latest and prior and prior["value_millions"] else None)
+        watches.append({
+            "id": f"us_{kind}", "source_id": source_id, "name": names[kind],
+            "observed_at": latest["date"] if latest else None, "data_status": source["status"],
+            "status": "context", "value_millions": latest["value_millions"] if source["status"] == "current" else None,
+            "change_1y_pct": yoy if source["status"] == "current" else None,
+            "rule": "Context series only; no trade-stress threshold is calibrated yet.",
+            "rule_type": "Monthly U.S. balance-of-payments data; not a global trade total.",
+        })
+        series[kind] = points[-300:]
+    if (len(series.get("exports", [])) and len(series.get("imports", []))
+            and series["exports"][-1]["date"] == series["imports"][-1]["date"]):
+        balance = series["exports"][-1]["value_millions"] - series["imports"][-1]["value_millions"]
+        for watch in watches:
+            watch["same_month_trade_balance_millions"] = balance if watch["data_status"] == "current" else None
+    return watches, sources, series
+
+
 def build_macro_watch(now=None):
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
@@ -392,11 +583,23 @@ def build_macro_watch(now=None):
     currencies, currency_sources, currency_series = _fetch_currencies(now)
     shipping, shipping_sources, shipping_series = _shipping_watch(now)
     climate, climate_source, climate_series = _fetch_climate(now)
-    sources = currency_sources + shipping_sources + [climate_source]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        debt_future = pool.submit(_fetch_debt, now)
+        flows_future = pool.submit(_fetch_tic, now)
+        trade_future = pool.submit(_fetch_trade, now)
+        debt, debt_source, debt_series = debt_future.result()
+        flows, flows_source, flows_series = flows_future.result()
+        trade, trade_sources, trade_series = trade_future.result()
+    sources = currency_sources + shipping_sources + [climate_source, debt_source, flows_source] + trade_sources
+    domain_health = assess_domain_health(sources)
     return {
-        "schema": 1, "generated": datetime.now(timezone.utc).isoformat(),
+        "schema": 2, "generated": datetime.now(timezone.utc).isoformat(),
         "sources": sources,
-        "watches": {"currencies": currencies, "shipping": shipping, "climate": [climate]},
-        "series": {"currencies": currency_series, "shipping": shipping_series, "climate": climate_series},
-        "method_note": "Exploratory watches surface unusual observations. They are not calibrated crisis probabilities, forecasts, investment advice, or evidence of local insurance losses.",
+        "source_registry": SOURCE_REGISTRY,
+        "domain_health": domain_health,
+        "watches": {"currencies": currencies, "shipping": shipping, "climate": [climate],
+                    "sovereign_debt": [debt], "capital_flows": [flows], "trade": trade},
+        "series": {"currencies": currency_series, "shipping": shipping_series, "climate": climate_series,
+                   "sovereign_debt": debt_series, "capital_flows": flows_series, "trade": trade_series},
+        "method_note": "Exploratory watches surface unusual observations. Debt, flow and trade series are context, not calibrated crisis probabilities or forecasts. They are not investment advice or evidence of local insurance losses.",
     }

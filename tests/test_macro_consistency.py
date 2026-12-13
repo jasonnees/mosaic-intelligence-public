@@ -12,6 +12,8 @@ def bundle():
     watches = {'currencies': [], 'shipping': [], 'climate': []}
     series = {'currencies': {}, 'shipping': {}, 'climate': []}
     for source_id in MACRO_BUDGETS:
+        if source_id.split(':', 1)[0] not in {'currency', 'portwatch', 'climate'}:
+            continue
         prefix, item_id = source_id.split(':')
         domain, value_key = {
             'currency': ('currencies', 'latest'),

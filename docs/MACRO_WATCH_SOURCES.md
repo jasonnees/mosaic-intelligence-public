@@ -1,0 +1,39 @@
+# Macro Watch source governance
+
+Macro Watch separates source retrieval, observation freshness, publication timing, and domain readiness. One source failure changes only its own domain. The health checker validates each source against this registry and reports each domain's release quorum independently.
+
+## Registered sources
+
+| Domain | Source and series | Cadence / expected lag | Freshness budget | Quorum | Revision and reuse notes |
+| --- | --- | --- | --- | --- | --- |
+| Currencies | ECB daily euro reference rates for USD, JPY, GBP, CHF, CNY, AUD | Working days / 1 day | 5 days | 4 of 6 | ECB publisher terms apply; rates may be revised. |
+| Shipping | IMF PortWatch Suez, Panama and Hormuz chokepoints | Daily / about 7 days | 14 days | 2 of 3 | AIS-derived estimates may be revised; confirm IMF reuse terms. |
+| Climate | Copernicus Climate Pulse global daily air-temperature anomaly | Daily / about 2 days | 7 days | 1 of 1 | Recent observations can be preliminary or revised; retain attribution. |
+| Sovereign debt | U.S. Treasury Fiscal Data, Debt to the Penny | Business days / about 1 day | 5 days | 1 of 1 | U.S. federal debt only; government source attribution is shown. |
+| Capital flows | U.S. Treasury TIC total, private and official net foreign inflows | Monthly / about 45 days | 120 days | 1 of 1 | U.S. cross-border portfolio flows; excludes direct investment and can be revised. |
+| Trade | BEA balance-of-payments goods and services exports/imports via FRED (`BOPTEXP`, `BOPTIMP`) | Monthly / about 45 days | 120 days | 2 of 2 | U.S. trade only; BEA revisions replace the latest series values and FRED requests citation. |
+
+Publisher pages and machine-readable endpoints:
+
+- ECB: <https://data-api.ecb.europa.eu/service/data/EXR>
+- IMF PortWatch: <https://portwatch.imf.org/>
+- Copernicus Climate Pulse: <https://pulse.climate.copernicus.eu/>
+- Treasury Debt to the Penny: <https://fiscaldata.treasury.gov/datasets/debt-to-the-penny/debt-to-the-penny/>
+- Treasury TIC monthly history: <https://ticdata.treasury.gov/resource-center/data-chart-center/tic/Documents/npr_history.txt>
+- FRED / BEA exports: <https://fred.stlouisfed.org/series/BOPTEXP>
+- FRED / BEA imports: <https://fred.stlouisfed.org/series/BOPTIMP>
+
+The Census International Trade API is a possible next source for partner-level U.S. goods trade. Its data queries now require a Census API key, so this release uses FRED's public BEA series for keyless refreshes. These U.S. debt, flows and trade series expand coverage; they do not represent a complete global sovereign or trade panel.
+
+## Status interpretation
+
+- `current`: the latest observation falls within that source's own freshness budget and the publisher retrieval succeeded.
+- `late`: the observation exceeds the budget. A late monthly release is shown as late even when the source is reachable.
+- `unavailable`: request or parse failure. No old value is carried forward as current.
+- `invalid`: the source reports a future observation or malformed timing.
+- Domain `current`: every registered source in the domain is current.
+- Domain `partial`: its minimum current-source quorum is met, but at least one registered source is not current.
+- Domain `degraded`: some source is current, but the domain's quorum is not met.
+- Domain `unavailable`: no source in the domain is current.
+
+These quorums indicate whether a panel has enough current inputs to remain useful. They are not crisis thresholds. Debt, flows and trade are context series with no alert threshold in this release. Revised values replace prior exports; first-published vintage storage and alert calibration remain future work.

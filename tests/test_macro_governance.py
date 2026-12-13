@@ -1,0 +1,83 @@
+"""Parsing and per-domain release quorum tests for Macro Watch sources."""
+import macro_watch
+from macro_sources import DOMAIN_QUORUMS, SOURCE_REGISTRY, assess_domain_health
+
+
+def test_treasury_debt_parser_discards_invalid_values_and_sorts_rows():
+    payload = {"data": [
+        {"record_date": "2026-12-10", "tot_pub_debt_out_amt": "38", "debt_held_public_amt": "30"},
+        {"record_date": "bad", "tot_pub_debt_out_amt": "1", "debt_held_public_amt": "1"},
+        {"record_date": "2026-12-09", "tot_pub_debt_out_amt": "37", "debt_held_public_amt": "29"},
+        {"record_date": "2026-12-11", "tot_pub_debt_out_amt": "NaN", "debt_held_public_amt": "31"},
+    ]}
+    assert [row["date"] for row in macro_watch.parse_debt_rows(payload)] == ["2026-12-09", "2026-12-10"]
+
+
+def test_tic_parser_reads_total_private_and_official_monthly_flows():
+    values = ["0"] * 32
+    values[29], values[30], values[31] = "155318", "266964", "-5958"
+    text = "TIC monthly table\n2026-Sep " + " ".join(values) + "\ninvalid row\n"
+    assert macro_watch.parse_tic_history(text) == [{
+        "date": "2026-09-01", "total_net_inflows_millions": 155318.0,
+        "private_net_inflows_millions": 266964.0, "official_net_inflows_millions": -5958.0,
+    }]
+
+
+def test_fred_trade_parser_keeps_finite_rows_and_drops_missing_values():
+    csv_text = "observation_date,BOPTEXP\n2026-10-01,331355\n2026-09-01,.\n2026-08-01,320000\n"
+    assert macro_watch.parse_fred_csv(csv_text, "BOPTEXP") == [
+        {"date": "2026-08-01", "value_millions": 320000.0},
+        {"date": "2026-10-01", "value_millions": 331355.0},
+    ]
+
+
+def test_source_registry_has_policy_for_every_published_domain():
+    domains = {entry["domain"] for entry in SOURCE_REGISTRY.values()}
+    assert domains == set(DOMAIN_QUORUMS)
+    assert all(entry.get("publisher") and entry.get("source_url") and entry.get("revision_policy") and entry.get("reuse_status")
+               for entry in SOURCE_REGISTRY.values())
+
+
+def test_domain_quorums_isolate_source_failures():
+    sources = [
+        {"id": f"currency:{code}", "domain": "currencies", "status": "current"}
+        for code in ("USD", "JPY", "GBP", "AUD")
+    ] + [
+        {"id": "currency:CHF", "domain": "currencies", "status": "unavailable"},
+        {"id": "currency:CNY", "domain": "currencies", "status": "late"},
+        {"id": "debt:us", "domain": "sovereign_debt", "status": "unavailable"},
+        {"id": "flows:tic", "domain": "capital_flows", "status": "current"},
+        {"id": "trade:exports", "domain": "trade", "status": "current"},
+        {"id": "trade:imports", "domain": "trade", "status": "unavailable"},
+    ]
+    health = assess_domain_health(sources)
+    assert health["currencies"]["quorum_met"] is True
+    assert health["currencies"]["status"] == "partial"
+    assert health["capital_flows"]["status"] == "current"
+    assert health["sovereign_debt"]["status"] == "unavailable"
+    assert health["trade"]["quorum_met"] is False
+    assert health["shipping"]["status"] == "unavailable"
+
+
+def test_published_macro_payload_contains_registry_quorums_and_all_domains(monkeypatch):
+    def source(source_id):
+        return {"id": source_id, "domain": SOURCE_REGISTRY[source_id]["domain"], "status": "current"}
+
+    currencies = [source(f"currency:{code}") for code in ("USD", "JPY", "GBP", "CHF", "CNY", "AUD")]
+    shipping = [source(f"portwatch:{port}") for port in ("chokepoint1", "chokepoint2", "chokepoint6")]
+    climate = source("climate:global")
+    debt = source("debt:us")
+    flows = source("flows:tic")
+    trade = [source("trade:exports"), source("trade:imports")]
+    monkeypatch.setattr(macro_watch, "_fetch_currencies", lambda now: ([], currencies, {}))
+    monkeypatch.setattr(macro_watch, "_shipping_watch", lambda now: ([], shipping, {}))
+    monkeypatch.setattr(macro_watch, "_fetch_climate", lambda now: ({}, climate, []))
+    monkeypatch.setattr(macro_watch, "_fetch_debt", lambda now: ({}, debt, []))
+    monkeypatch.setattr(macro_watch, "_fetch_tic", lambda now: ({}, flows, []))
+    monkeypatch.setattr(macro_watch, "_fetch_trade", lambda now: ([], trade, {}))
+    payload = macro_watch.build_macro_watch()
+    encoded = __import__("json").dumps(payload, allow_nan=False)
+    assert '"schema": 2' in encoded
+    assert set(payload["domain_health"]) == set(DOMAIN_QUORUMS)
+    assert set(payload["source_registry"]) == set(SOURCE_REGISTRY)
+    assert all(state["quorum_met"] for state in payload["domain_health"].values())

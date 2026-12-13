@@ -17,7 +17,7 @@ class SourceHealth(unittest.TestCase):
         rows[0]['status'] = 'unavailable'
         rows[1]['latest_observation'] = '2026-12-14'
         rows[2]['latest_observation'] = '2026-12-01'
-        rows.pop()
+        rows = [row for row in rows if row['id'] != 'climate:global']
         result = self.check(rows)
         self.assertEqual(result['status'], 'WARN')
         self.assertTrue(result['alert_required'])
