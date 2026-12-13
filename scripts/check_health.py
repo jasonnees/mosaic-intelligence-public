@@ -788,8 +788,10 @@ def check_macro_governance(report, read):
             problems['debt:auctions'] = 'auction results or history missing'
         else:
             source, watch = by_id['debt:auctions'], auction_watch[0]
-            dates = [datetime.strptime(point['date'], '%Y-%m-%d').date() for point in auction_history]
-            if dates != sorted(set(dates)) or any(day > report.now.date() for day in dates):
+            keys = [(datetime.strptime(point['date'], '%Y-%m-%d').date(),
+                     str(point.get('security_type', '')), str(point.get('security_term', '')))
+                    for point in auction_history]
+            if keys != sorted(set(keys)) or any(day > report.now.date() for day, _, _ in keys):
                 problems['debt:auctions'] = 'auction history dates are invalid'
             elif watch.get('data_status') != source.get('status'):
                 problems['debt:auctions'] = 'auction watch and source status disagree'
