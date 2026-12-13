@@ -371,8 +371,8 @@ def fetch(url):
 
 
 MACRO_BUDGETS = {
-    **{'currency:' + code: 5 for code in ('USD', 'JPY', 'GBP', 'CHF', 'CNY', 'AUD')},
-    **{'portwatch:chokepoint' + n: 14 for n in ('1', '2', '6')},
+    **{'currency:' + code: 5 for code in ('USD', 'JPY', 'GBP', 'CHF', 'CNY', 'AUD', 'TRY', 'BRL', 'ZAR', 'INR', 'MXN', 'KRW')},
+    **{'portwatch:chokepoint' + n: 14 for n in ('1', '2', '3', '4', '5', '6', '7', '11')},
     'climate:global': 7,
     'debt:us': 5,
     'flows:tic': 120,
@@ -586,8 +586,8 @@ def check_macro_consistency(report, read):
                 raise ValueError('duplicate source')
             by_source[source['id']] = source
         domains = (
-            ('currencies', 'currency:', ('USD', 'JPY', 'GBP', 'CHF', 'CNY', 'AUD'), 'latest'),
-            ('shipping', 'portwatch:', ('chokepoint1', 'chokepoint2', 'chokepoint6'), 'latest_transits'),
+            ('currencies', 'currency:', ('USD', 'JPY', 'GBP', 'CHF', 'CNY', 'AUD', 'TRY', 'BRL', 'ZAR', 'INR', 'MXN', 'KRW'), 'latest'),
+            ('shipping', 'portwatch:', ('chokepoint1', 'chokepoint2', 'chokepoint3', 'chokepoint4', 'chokepoint5', 'chokepoint6', 'chokepoint7', 'chokepoint11'), 'latest_transits'),
             ('climate', 'climate:', ('global_surface_air_temperature',), 'latest_anomaly_c'),
         )
         for domain, prefix, expected, value_key in domains:
