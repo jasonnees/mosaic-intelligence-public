@@ -33,11 +33,18 @@ TRADE_SERIES = {"exports": "BOPTEXP", "imports": "BOPTIMP"}
 CCYS = {
     "USD": "US dollar", "JPY": "Japanese yen", "GBP": "Pound sterling",
     "CHF": "Swiss franc", "CNY": "Chinese yuan", "AUD": "Australian dollar",
+    "TRY": "Turkish lira", "BRL": "Brazilian real", "ZAR": "South African rand",
+    "INR": "Indian rupee", "MXN": "Mexican peso", "KRW": "South Korean won",
 }
 CHOKEPOINTS = {
     "chokepoint1": "Suez Canal",
     "chokepoint2": "Panama Canal",
+    "chokepoint3": "Bosporus",
+    "chokepoint4": "Bab el-Mandeb",
+    "chokepoint5": "Strait of Malacca",
     "chokepoint6": "Strait of Hormuz",
+    "chokepoint7": "Cape of Good Hope",
+    "chokepoint11": "Taiwan Strait",
 }
 
 
@@ -134,7 +141,7 @@ def _currency_watch(currency, name, result, retrieved, now):
     observed = date.fromisoformat(latest["date"]) if latest else None
     source = _source("ECB daily euro reference rates", result["url"], "Working days", 5,
                      retrieved, observed, now,
-                     "Reference rates are quoted as foreign-currency units per euro; not live trading quotes.",
+                     "ECB euro-base observations are cross-calculated into currency units per U.S. dollar (USD itself is EUR per USD); these are reference rates, not live trading quotes.",
                      result.get("error"), f"currency:{currency}")
     age, fresh_status = _age_status(observed, now, 5)
     if result.get("error"):
@@ -159,12 +166,12 @@ def _currency_watch(currency, name, result, retrieved, now):
              for k in ("change_30d_pct", "change_90d_pct") if changes[k] is not None]
     watch = "watch" if current and any(flags) else "no signal" if current and len(flags) == 2 else "not evaluated"
     return {
-        "id": currency, "source_id": f"currency:{currency}", "name": name, "quote": f"{currency} per EUR",
+        "id": currency, "source_id": f"currency:{currency}", "name": name, "quote": "EUR per USD" if currency == "USD" else f"{currency} per USD",
         "latest": latest["value"] if latest and current else None,
         "observed_at": latest["date"] if latest else None,
         "status": watch, "data_status": fresh_status,
-        "rule": "Watch if EUR reference rate moves at least 4% over 30 days or 8% over 90 days.",
-        "rule_type": "Exploratory threshold; not calibrated to crisis outcomes.",
+        "rule": "Watch if the USD-normalized reference rate moves at least 4% over 30 days or 8% over 90 days.",
+        "rule_type": "Exploratory threshold; not calibrated to crisis outcomes. USD normalization removes the shared EUR-base move, but broad USD moves can still affect several pairs at once.",
         "comparison_dates": comparison_dates,
         **publication,
         **changes,
@@ -186,6 +193,19 @@ def _fetch_currencies(now):
                                  "error": _safe_error(error)}
             results[code]["retrieved"] = datetime.now(timezone.utc)
     signals, sources, series = [], [], {}
+    # Remove the common euro-base movement by deriving bilateral USD crosses
+    # from same-day ECB rates. USD itself is shown as EUR per USD.
+    usd_points = {point["date"]: point["value"] for point in results["USD"]["points"] if point["value"] > 0}
+    for code, result in results.items():
+        raw_points = result["points"]
+        if code == "USD":
+            result["points"] = [{"date": p["date"], "value": 1 / p["value"]}
+                                for p in raw_points if p["value"] > 0]
+        else:
+            result["points"] = [{"date": p["date"], "value": p["value"] / usd_points[p["date"]]}
+                                for p in raw_points if p["date"] in usd_points]
+            if raw_points and not result["points"] and not result.get("error"):
+                result["error"] = "No same-day USD reference observations available"
     # Each currency is separately reported so one missing series cannot hide the others.
     for code, name in CCYS.items():
         signal, source, points = _currency_watch(code, name, results[code], results[code]["retrieved"], now)
@@ -325,6 +345,25 @@ def _shipping_watch(now):
         else:
             series[cp_id] = []
     return signals, sources, series
+
+
+def _shipping_route_patterns(signals):
+    """Treat concurrent Suez weakness and Cape strength as possible rerouting, not proof."""
+    by_id = {signal.get("id"): signal for signal in signals}
+    suez, cape = by_id.get("chokepoint1"), by_id.get("chokepoint7")
+    ready = all(signal and signal.get("data_status") == "current"
+                and signal.get("seasonal_baseline") not in (None, 0)
+                and signal.get("seven_day_average") is not None for signal in (suez, cape))
+    if not ready:
+        return [{"id": "suez_cape_rerouting", "name": "Suez-to-Cape rerouting pattern",
+                 "status": "not evaluated", "rule": "Requires current Suez and Cape seven-day averages and at least three matched seasonal years."}]
+    cape_change = (cape["seven_day_average"] / cape["seasonal_baseline"] - 1) * 100
+    suez_decline = suez.get("below_baseline_pct")
+    indicated = suez_decline is not None and suez_decline >= 25 and cape_change >= 25
+    return [{"id": "suez_cape_rerouting", "name": "Suez-to-Cape rerouting pattern",
+             "status": "possible rerouting pattern" if indicated else "not indicated",
+             "suez_below_baseline_pct": suez_decline, "cape_above_baseline_pct": cape_change,
+             "rule": "Possible pattern when Suez is at least 25% below and Cape is at least 25% above matched seasonal baselines. Co-movement suggests rerouting; it does not prove the cause."}]
 
 
 def _fetch_climate(now):
@@ -597,7 +636,7 @@ def build_macro_watch(now=None):
         "sources": sources,
         "source_registry": SOURCE_REGISTRY,
         "domain_health": domain_health,
-        "watches": {"currencies": currencies, "shipping": shipping, "climate": [climate],
+        "watches": {"currencies": currencies, "shipping": shipping, "shipping_patterns": _shipping_route_patterns(shipping), "climate": [climate],
                     "sovereign_debt": [debt], "capital_flows": [flows], "trade": trade},
         "series": {"currencies": currency_series, "shipping": shipping_series, "climate": climate_series,
                    "sovereign_debt": debt_series, "capital_flows": flows_series, "trade": trade_series},

@@ -100,7 +100,7 @@ test('Global Macro Watch renders feed freshness and all three responsive charts'
       climate: [{id: 'global_surface_air_temperature', source_id: 'climate:global', name: 'Global surface-air temperature anomaly', seven_day_mean_anomaly_c: 0.8, observed_at: yesterday, status: 'no signal', rule: 'Same-season anomaly screen'}],
     },
     series: {
-      currencies: {USD: [{date: yesterday, value: 1.08}, {date: today, value: 1.09}]},
+      currencies: {USD: [{date: yesterday, value: 0.92}, {date: today, value: 0.93}], BRL: [{date: yesterday, value: 5.4}, {date: today, value: 5.5}]},
       shipping: {chokepoint1: [{date: yesterday, value: 18}, {date: today, value: 19}]},
       // Match build_macro_watch: climate history is an array, unlike keyed currencies/shipping.
       climate: [{date: yesterday, value: 0.8}, {date: today, value: 0.9}],
@@ -111,6 +111,8 @@ test('Global Macro Watch renders feed freshness and all three responsive charts'
   await expect(page.getByRole('heading', {name: 'Current watch signals', exact: true})).toBeVisible();
   await expect(page.locator('#content .chart')).toHaveCount(3);
   await expect(page.getByText('3/5 complete historical years · minimum 3')).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Currency reference rates', exact: true})).toBeVisible();
+  await expect(page.getByText('currency units per U.S. dollar', {exact: false}).first()).toBeVisible();
   const climatePanel = page.locator('#content .panel').filter({
     has: page.getByRole('heading', {name: 'Global surface-air temperature anomaly', exact: true}),
   });

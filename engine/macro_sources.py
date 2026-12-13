@@ -13,7 +13,7 @@ SOURCE_REGISTRY = {
             "freshness_budget_days": 5, "revision_policy": "Publisher revisions may replace prior values.",
             "reuse_status": "Publisher terms apply; attribution shown.",
         }
-        for code in ("USD", "JPY", "GBP", "CHF", "CNY", "AUD")
+        for code in ("USD", "JPY", "GBP", "CHF", "CNY", "AUD", "TRY", "BRL", "ZAR", "INR", "MXN", "KRW")
     },
     **{
         f"portwatch:{port}": {
@@ -23,7 +23,7 @@ SOURCE_REGISTRY = {
             "freshness_budget_days": 14, "revision_policy": "Latest AIS-derived estimates may be revised.",
             "reuse_status": "Review publisher terms; attribution shown.",
         }
-        for port in ("chokepoint1", "chokepoint2", "chokepoint6")
+        for port in ("chokepoint1", "chokepoint2", "chokepoint3", "chokepoint4", "chokepoint5", "chokepoint6", "chokepoint7", "chokepoint11")
     },
     "climate:global": {
         "domain": "climate", "publisher": "Copernicus Climate Change Service",
@@ -63,8 +63,8 @@ SOURCE_REGISTRY = {
 }
 
 DOMAIN_QUORUMS = {
-    "currencies": {"minimum_current": 4, "meaning": "At least four of six tracked rates."},
-    "shipping": {"minimum_current": 2, "meaning": "At least two of three chokepoints."},
+    "currencies": {"minimum_current": 8, "meaning": "At least eight of twelve USD-normalized currency series."},
+    "shipping": {"minimum_current": 5, "meaning": "At least five of eight tracked chokepoints; Suez and Cape are separately required for the diversion screen."},
     "climate": {"minimum_current": 1, "meaning": "Global anomaly source is current."},
     "sovereign_debt": {"minimum_current": 1, "meaning": "U.S. debt source is current."},
     "capital_flows": {"minimum_current": 1, "meaning": "TIC flow source is current."},
