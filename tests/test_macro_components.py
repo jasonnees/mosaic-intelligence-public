@@ -99,3 +99,18 @@ def test_cpi_fetch_preserves_long_and_differing_source_histories():
     assert data.frame['CPIENGNS'].first_valid_index()==pd.Timestamp('1960-01-01')
     assert len(calls)==len({**CPI_GROUPS,**CPI_DETAIL})
     assert all(date=='1913-01-01' for date in calls)
+
+def test_cpi_failed_component_does_not_shorten_other_historical_series():
+    from macro_components import fetch_cpi
+    dates = pd.date_range('2006-01-01', periods=240, freq='MS')
+    def source(self, series, **kwargs):
+        if series == 'CPILFENS':
+            raise RuntimeError('simulated skipped series')
+        return pd.DataFrame({'date': dates, series: np.arange(100., 340.)})
+    with patch('config.FRED_API_KEY', 'test-only'), patch('data_fetcher.FREDClient.get_series', source):
+        data = fetch_cpi()
+    assert len(data.frame) == 240
+    assert data.frame['CPIAUCNS'].notna().all()
+    assert data.frame['CPILFENS'].isna().all()
+    assert data.frame['CPIAUCNS'].first_valid_index() == dates[0]
+    assert data.errors == ['CPILFENS: source unavailable; no substitute data.']
