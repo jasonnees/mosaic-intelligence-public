@@ -1,0 +1,28 @@
+name: Audit JST source release
+
+on:
+  pull_request:
+    paths:
+      - 'docs/CYCLES_WAVES_PREREGISTRATION.md'
+      - 'docs/JST_SOURCE_LOCK.json'
+      - 'scripts/audit_jst_source.py'
+      - '.github/workflows/jst-source-audit.yml'
+      - 'requirements-lock.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install locked Python dependencies
+        run: python -m pip install -r requirements-lock.txt
+      - name: Download JST temporarily and report coverage metadata
+        run: python scripts/audit_jst_source.py --allow-unpinned --summary "$GITHUB_STEP_SUMMARY"
