@@ -393,9 +393,61 @@ def check_macro_sources(report, read):
 
 
 
+def check_currency_comparisons(watch, points, dates, source_status):
+    """Recompute FX comparisons without relying on the exporter implementation.
+
+    A declared denominator before the published history cannot be recomputed.
+    Preserve that scope limitation instead of inferring a bad source observation.
+    """
+    comparison_dates = watch.get('comparison_dates')
+    if not isinstance(comparison_dates, dict):
+        raise ValueError('invalid currency comparison evidence')
+    flags, unverified = [], []
+    for horizon, threshold in ((30, 4), (90, 8)):
+        key = str(horizon)
+        change_key = f'change_{horizon}d_pct'
+        if key not in comparison_dates or change_key not in watch:
+            raise ValueError('invalid currency comparison evidence')
+        declared = comparison_dates[key]
+        change = watch[change_key]
+        if (declared is None) != (change is None) or (change is not None and not number(change)):
+            raise ValueError('invalid currency comparison evidence')
+        if not points:
+            if declared is not None:
+                raise ValueError('currency comparison has no history')
+            continue
+        target = dates[-1] - timedelta(days=horizon)
+        candidates = [(day, point['value']) for day, point in zip(dates, points) if day <= target]
+        expected = candidates[-1] if candidates and (target - candidates[-1][0]).days <= 5 else None
+        if declared is not None:
+            prior_day = datetime.strptime(declared, '%Y-%m-%d').date()
+            if prior_day.isoformat() != declared or not 0 <= (target - prior_day).days <= 5:
+                raise ValueError('currency denominator date is outside comparison window')
+            verified_change = change
+            if prior_day < dates[0] and target < dates[0]:
+                unverified.append(key)
+            elif expected is None or prior_day != expected[0]:
+                raise ValueError('currency denominator date differs from history')
+            else:
+                expected_change = (points[-1]['value'] / expected[1] - 1) * 100
+                if not math.isfinite(expected_change) or not math.isclose(change, expected_change, rel_tol=1e-8, abs_tol=1e-8):
+                    raise ValueError('currency change differs from history')
+                verified_change = expected_change
+            flags.append(abs(verified_change) >= threshold)
+        elif expected is not None:
+            raise ValueError('currency comparison omitted despite available history')
+    expected_status = ('watch' if any(flags) else 'no signal' if len(flags) == 2 else 'not evaluated')
+    if source_status != 'current':
+        expected_status = 'not evaluated'
+    if watch['status'] != expected_status:
+        raise ValueError('currency evaluation differs from comparison evidence')
+    return unverified
+
+
 def check_macro_consistency(report, read):
     """Check published evidence separately from source availability metadata."""
     problems = {}
+    unverified_comparisons = {}
     try:
         payload = json.loads(read('macro-watch.json'))
         sources = payload['sources']
@@ -460,6 +512,10 @@ def check_macro_consistency(report, read):
                             raise ValueError('displayed latest value differs from history')
                     elif watch.get('status') != 'not evaluated' or watch.get(value_key) is not None:
                         raise ValueError('noncurrent source is displayed or evaluated as current')
+                    if domain == 'currencies':
+                        unverified = check_currency_comparisons(watch, points, dates, source['status'])
+                        if unverified:
+                            unverified_comparisons[source_id] = unverified
                     if domain in {'shipping', 'climate'}:
                         mean_key = 'seven_day_average' if domain == 'shipping' else 'seven_day_mean_anomaly_c'
                         displayed_mean = watch.get(mean_key)
@@ -485,11 +541,18 @@ def check_macro_consistency(report, read):
                         'noncurrent source is displayed or evaluated as current',
                         'incomplete or noncurrent weekly mean is displayed or evaluated',
                         'displayed weekly mean differs from history',
+                        'invalid currency comparison evidence', 'currency comparison has no history',
+                        'currency denominator date is outside comparison window',
+                        'currency denominator date differs from history',
+                        'currency change differs from history',
+                        'currency comparison omitted despite available history',
+                        'currency evaluation differs from comparison evidence',
                     } else 'malformed or missing watch evidence'
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         problems['payload'] = 'missing or unreadable watch evidence'
     report.add('remote.macro_watch.consistency', 'WARN' if problems else 'PASS',
-               'Macro Watch values, histories and source states agree', {'problems': problems})
+               'Macro Watch values, histories and source states agree',
+               {'problems': problems, 'unverified_currency_comparisons': unverified_comparisons})
 
 def check_remote(report, site_url, get=fetch, required=False):
     if not site_url:
