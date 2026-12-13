@@ -344,6 +344,13 @@ def check_macro_sources(report, read):
                     age = (report.now.date() - observed).days
                     if not 0 <= age <= budget:
                         problems[source] = 'future' if age < 0 else 'overdue'
+                    else:
+                        retrieved = timestamp(row.get('retrieved'))
+                        retrieval_age = (report.now - retrieved).total_seconds() / 3600
+                        if retrieval_age < -5 / 60 or retrieval_age > MAX_SNAPSHOT_HOURS:
+                            problems[source] = 'invalid or overdue retrieval'
+                        elif row.get('error'):
+                            problems[source] = 'current source has an error'
                 except (KeyError, TypeError, ValueError):
                     problems[source] = 'invalid observation date'
     except (OSError, ValueError, KeyError, TypeError):
