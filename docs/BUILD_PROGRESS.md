@@ -13,8 +13,8 @@ Code/preview checks, production payload checks, rendered production checks and s
 
 - PR41: partial currency comparisons cannot clear a watch; valid triggered horizons still flag it. Negative shipping transit counts are excluded; zero remains valid.
 
-## Current work
-- Independent Macro Watch consistency checks validate complete watch inventory, source mapping/status, unique ascending nonfuture finite histories, and matching source/history/card dates and values.
+## Completed integrity increment
+- PR42: independent Macro Watch consistency checks validate complete watch inventory, source mapping/status, unique ascending nonfuture finite histories, and matching source/history/card dates and values.
 - Shipping/climate displayed means must match seven complete calendar dates. Degraded or incomplete windows remain unevaluated with null displayed means.
 - Semantic issues raise a domain warning without changing the core feed quorum or blocking unrelated deployment. Historical seasonal baselines are not recomputed from truncated published histories.
 
@@ -36,3 +36,11 @@ Autonomous engineering authorized through December 13, 2026 at 06:00 America/Chi
 - Push deployment [49051690057](https://github.com/jasonnees/mosaic-intelligence-public/actions/runs/49051690057) published both production hostnames at 2026-12-13 01:35:15 UTC; same-target remote health at 01:35:19 UTC recorded 28 PASS, 0 WARN, 0 FAIL.
 - Pre-change production Macro Watch snapshot generated 01:35:04 UTC passed the initial independent consistency check at 02:00:54 UTC. This is payload evidence only.
 - The prior direct desktop Overview/Macro Watch spot check at approximately 01:48 UTC remains separate from deployed desktop/mobile scheduled battery evidence; this change does not alter the UI or establish a new browser verification.
+
+
+## Climate chart repair
+Production desktop inspection at approximately 2026-12-13 02:04 UTC confirmed populated Overview and currency/maritime plots, but no climate plot despite a populated climate signal. The exporter publishes `series.climate` as an array; the UI and its old fixture incorrectly expected an object keyed by indicator ID. Read the array, correct the browser fixture and verify exact plotted dates/values on both viewport projects.
+
+PR42 merged as `b57bd46a9017d9c86958be07dcc5f74c0e138df8` after GitHub Python (210 tests), security policy/dependency scans and preview (47 passed, one intentional desktop navigation skip) succeeded. Full independent remote data health at 02:01:49 UTC passed 29 gates. These payload checks do not establish climate chart rendering.
+
+Local climate browser execution is unavailable: Chromium is not installed and the official pinned download returned HTTP 403. JavaScript syntax checks pass; require GitHub desktop/mobile preview execution before merge, followed by a direct production climate plot check after natural deployment.
