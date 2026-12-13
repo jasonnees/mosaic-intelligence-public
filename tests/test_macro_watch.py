@@ -15,7 +15,7 @@ def test_ecb_csv_parsing_and_currency_threshold():
     response.text = (
         'KEY, frequency, currency, currency_denom, exchange_rate, TIME_PERIOD, OBS_VALUE\n'
         'D.USD.EUR.SP00.A, D, USD, EUR, SP00, 2026-10-01, 1.00\n'
-        'D.USD.EUR.SP00.A, D, USD, EUR, SP00, 2026-11-01, 1.00\n'
+        'D.USD.EUR.SP00.A, D, USD, EUR, SP00, 2026-11-11, 1.00\n'
         'D.USD.EUR.SP00.A, D, USD, EUR, SP00, 2026-12-11, 1.06\n'
         'D.USD.EUR.SP00.A, D, USD, EUR, SP00, bad-date, bad-value\n'
     )
@@ -25,7 +25,7 @@ def test_ecb_csv_parsing_and_currency_threshold():
         patch.setattr(macro_watch, '_get', get)
         points = macro_watch._currency_series('USD', datetime(2026, 12, 12, tzinfo=timezone.utc))
 
-    assert [point['date'] for point in points] == ['2026-10-01', '2026-11-01', '2026-12-11']
+    assert [point['date'] for point in points] == ['2026-10-01', '2026-11-11', '2026-12-11']
     signal, source, _ = macro_watch._currency_watch(
         'USD', 'US dollar', {'points': points, 'url': 'https://example.test'},
         datetime(2026, 12, 12, tzinfo=timezone.utc),
@@ -186,3 +186,24 @@ def test_shipping_gap_cannot_trigger_disruption_watch(monkeypatch):
     assert all(source['status'] == 'current' for source in sources)
     assert all(signal['status'] == 'not evaluated' for signal in signals)
     assert all(signal['seven_day_average'] is None for signal in signals)
+
+
+def test_currency_comparison_rejects_arbitrarily_old_baseline():
+    points = [{'date': '2026-01-01', 'value': 1.0},
+              {'date': '2026-12-11', 'value': 1.5}]
+    now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+    signal, source, _ = macro_watch._currency_watch(
+        'USD', 'US dollar', {'points': points, 'url': 'https://example.test'}, now, now)
+    assert source['status'] == 'current'
+    assert signal['status'] == 'not evaluated'
+    assert signal['change_30d_pct'] is None
+    assert signal['change_90d_pct'] is None
+    assert signal['comparison_dates'] == {'30': None, '90': None}
+
+
+def test_currency_comparison_allows_weekend_but_limits_gap():
+    points = [{'date': '2026-11-06', 'value': 1.0},
+              {'date': '2026-12-11', 'value': 1.1}]
+    assert macro_watch._prior_point(points, 30)['date'] == '2026-11-06'
+    points[0]['date'] = '2026-11-05'
+    assert macro_watch._prior_point(points, 30) is None
