@@ -258,3 +258,60 @@ class CurrencyComparisonIntegrity(MacroConsistency):
         data, watch = self.currency()
         data['series']['currencies']['USD'][1]['value'] = 1e-320
         self.assert_warning(data, 'currency:USD')
+
+
+class ClimateEvaluationIntegrity(MacroConsistency):
+    def climate(self, mean=1.25, threshold=1.0):
+        data = bundle()
+        data['series']['climate'] = [
+            {'date': f'2026-12-{day:02d}', 'value': mean} for day in range(5, 12)]
+        watch = data['watches']['climate'][0]
+        watch.update(latest_anomaly_c=mean, seven_day_mean_anomaly_c=mean,
+                     same_season_1991_2020_p95_c=threshold,
+                     status='not evaluated' if threshold is None else
+                            'watch' if mean > threshold else 'no signal')
+        return data, watch
+
+    def test_strict_threshold_equality_and_negative_anomalies(self):
+        for mean, threshold in ((1.25, 1), (1, 1), (.9, 1),
+                                (-.5, -.75), (-.75, -.75), (-1, -.75), (0, 0), (-2.99, -2.99), (2.99, 2.99)):
+            with self.subTest(mean=mean, threshold=threshold):
+                data, watch = self.climate(mean, threshold)
+                self.assertEqual(self.check(data)['status'], 'PASS')
+                watch['status'] = 'no signal' if watch['status'] == 'watch' else 'watch'
+                self.assert_warning(data, 'climate:global')
+                watch['status'] = 'not evaluated'
+                self.assert_warning(data, 'climate:global')
+
+    def test_missing_threshold_is_unevaluated(self):
+        for omitted in (False, True):
+            data, watch = self.climate(threshold=None)
+            if omitted:
+                del watch['same_season_1991_2020_p95_c']
+            self.assertEqual(self.check(data)['status'], 'PASS')
+            for status in ('watch', 'no signal'):
+                watch['status'] = status
+                self.assert_warning(data, 'climate:global')
+
+    def test_malformed_threshold_warns_without_leaking_payload(self):
+        for threshold in (True, False, 'private text', [], {}, float('nan'), float('inf')):
+            data, watch = self.climate()
+            watch['same_season_1991_2020_p95_c'] = threshold
+            result = self.check(data)
+            self.assertEqual(result['status'], 'WARN')
+            self.assertEqual(result['gates'][0]['details']['problems']['climate:global'],
+                             'invalid climate threshold')
+
+    def test_incomplete_and_noncurrent_windows_remain_unevaluated(self):
+        data, watch = self.climate()
+        data['series']['climate'].pop(0)
+        watch['seven_day_mean_anomaly_c'] = None
+        watch['status'] = 'not evaluated'
+        self.assertEqual(self.check(data)['status'], 'PASS')
+        for status in ('late', 'invalid', 'unavailable'):
+            data, watch = self.climate()
+            source = next(s for s in data['sources'] if s['id'] == 'climate:global')
+            source['status'] = watch['data_status'] = status
+            watch['latest_anomaly_c'] = watch['seven_day_mean_anomaly_c'] = None
+            watch['status'] = 'not evaluated'
+            self.assertEqual(self.check(data)['status'], 'PASS')
