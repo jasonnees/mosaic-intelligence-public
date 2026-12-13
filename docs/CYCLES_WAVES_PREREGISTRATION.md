@@ -36,16 +36,17 @@ These questions are hypotheses, not expected findings. Results may be supported,
 
 ## Six predeclared composites
 
-All 48 source variables are assigned by their documented economic role. A variable may enter only one composite. The systemic financial-crisis dummy is an outcome and is never a predictor.
+The 48 analytical fields are inventoried and assigned to one of six predictors or the crisis outcome. Country/year identifiers, the obsolete crisis coding, the trilemma instrument, and five interpolation flags are support fields, not analytical fields. A predictor may enter only one composite. The systemic financial-crisis dummy is the outcome and is never a predictor.
 
 | Composite | Variables assigned from the JST overview |
 | --- | --- |
-| Credit and leverage | Total non-financial private-sector loans; mortgage loans; household loans; business loans |
+| Credit and leverage | Total non-financial private-sector loans; mortgage loans; household loans; business loans; corporate debt |
 | Asset valuation and returns | House-price index; equity, housing, government-bond, and bill returns and their component yields; risky, safe, and overall-wealth returns |
 | Real activity | Nominal GDP; real GDP per capita (PPP and index); real consumption per capita; investment-to-GDP ratio; population; unemployment; wages |
 | External balance and exchange regime | Current account; imports; exports; USD exchange rate; peg, strict peg, peg type, and peg base |
 | Fiscal and monetary stance | Government revenue and expenditure; public debt-to-GDP; consumer prices; narrow and broad money where documented as monetary aggregates; short- and long-term interest rates |
 | Bank balance-sheet fragility | Capital ratio; loan-to-deposit ratio; noncore funding ratio |
+| Crisis outcome (not a predictor) | Systemic financial-crisis dummy |
 
 Before constructing composites, map the workbook's exact variable labels to this table using the R6 documentation. Publish the mapping and any omitted fields. If a documented series does not fit the stated definitions, do not silently remap it after seeing results; record the decision in the trial log before analysis.
 
@@ -117,3 +118,8 @@ For returns: Òscar Jordà, Katharina Knoll, Dmitry Kuvshinov, Moritz Schularick
 For bank balance-sheet ratios: Òscar Jordà, Björn Richter, Moritz Schularick, and Alan M. Taylor (2021), “Bank Capital Redux: Solvency, Liquidity, and Crisis,” *Review of Economic Studies*, 88(1), 260–286.
 
 The source's detailed license and notices are at https://creativecommons.org/licenses/by-nc-sa/4.0/ and https://www.macrohistory.net/database/licence-terms/.
+
+
+## Source-schema audit note
+
+On December 13, 2026, the locked Release 6 workbook was downloaded to temporary CI storage and inspected after this plan was written. It contains 2,718 country-year rows for 18 countries from 1870 through 2020, with no duplicate country-year keys. The workbook includes auxiliary fields in addition to the 48 analytical variables listed by the authors. The audit excludes identifiers, the prior-release crisis dummy, the JST trilemma instrument, and interpolation flags from the 48-variable analytic count. This is a schema reconciliation only; no outcomes, cycles, or model results were examined. SHA-256: `c1bb91fe56ea50d4f27af5c0fc897d481e89ae38ce41eaecab62134c9354981d`.
