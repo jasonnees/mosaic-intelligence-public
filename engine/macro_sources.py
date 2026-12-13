@@ -53,6 +53,14 @@ SOURCE_REGISTRY = {
         "freshness_budget_days": 120, "revision_policy": "Monthly estimates can be revised in later releases.",
         "reuse_status": "U.S. government public data; cite U.S. Treasury.",
     },
+    "flows:tic_holdings": {
+        "domain": "capital_flows", "publisher": "U.S. Treasury TIC",
+        "source_url": "https://ticdata.treasury.gov/resource-center/data-chart-center/tic/Documents/slt_table5.txt",
+        "cadence": "Monthly", "expected_lag_days": 45,
+        "freshness_budget_days": 120,
+        "revision_policy": "Monthly estimates may be revised; country attribution may not identify beneficial owners.",
+        "reuse_status": "U.S. government public data; cite U.S. Treasury.",
+    },
     "trade:exports": {
         "domain": "trade", "publisher": "BEA via FRED",
         "source_url": "https://fred.stlouisfed.org/series/BOPTEXP",
@@ -74,7 +82,7 @@ DOMAIN_QUORUMS = {
     "shipping": {"minimum_current": 5, "meaning": "At least five of eight tracked chokepoints; Suez and Cape are separately required for the diversion screen."},
     "climate": {"minimum_current": 1, "meaning": "Global anomaly source is current."},
     "sovereign_debt": {"minimum_current": 1, "meaning": "At least one of the U.S. debt-stock and auction sources is current."},
-    "capital_flows": {"minimum_current": 1, "meaning": "TIC flow source is current."},
+    "capital_flows": {"minimum_current": 1, "meaning": "At least one Treasury TIC flow or country-holdings source is current."},
     "trade": {"minimum_current": 2, "meaning": "Exports and imports sources are both current."},
 }
 
