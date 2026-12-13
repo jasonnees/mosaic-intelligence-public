@@ -135,7 +135,13 @@ def main() -> int:
 
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2) + "\n", encoding="utf-8")
+        encoded = json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2) + "\n"
+        args.output.write_text(encoded, encoding="utf-8")
+        manifest_path = args.output.parent / "manifest.json"
+        if manifest_path.exists():
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest.setdefault("files", {})[args.output.name] = hashlib.sha256(args.output.read_bytes()).hexdigest()
+            manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n", encoding="utf-8")
     summary = [
         "## JST Release 6 source audit",
         "",
