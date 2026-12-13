@@ -489,10 +489,84 @@ def check_currency_comparisons(watch, points, dates, source_status):
     return unverified
 
 
+def check_shipping_comparisons(watch, points, dates, source_status):
+    """Validate declared seasonal evidence and independently check retained dates.
+
+    Published shipping history is bounded. Earlier candidate windows remain
+    explicitly unverified; a valid declaration is not proof of source coverage.
+    """
+    windows = watch.get('seasonal_windows')
+    years = watch.get('seasonal_contributing_years')
+    count = watch.get('seasonal_coverage_years')
+    if (not isinstance(windows, list) or not isinstance(years, list)
+            or type(count) is not int or count != len(windows) or not 0 <= count <= 5
+            or type(watch.get('seasonal_candidate_years')) is not int
+            or watch['seasonal_candidate_years'] != 5
+            or type(watch.get('seasonal_minimum_years')) is not int
+            or watch['seasonal_minimum_years'] != 3
+            or any(type(year) is not int for year in years)
+            or years != sorted(set(years)) or len(years) != count):
+        raise ValueError('invalid shipping seasonal coverage')
+    values = dict(zip(dates, (point['value'] for point in points)))
+    candidates, unverified, means = {}, [], []
+    if dates:
+        for year in range(dates[-1].year - 5, dates[-1].year):
+            try:
+                end = dates[-1].replace(year=year)
+            except ValueError:  # February 29 has no substituted non-leap endpoint.
+                continue
+            start = end - timedelta(days=6)
+            retained = start >= dates[0]
+            window = [values.get(end - timedelta(days=offset)) for offset in range(7)]
+            mean = statistics.mean(window) if all(value is not None for value in window) else None
+            candidates[year] = (start, end, retained, mean)
+            if not retained:
+                unverified.append(year)
+            elif mean is not None and year not in years:
+                raise ValueError('shipping seasonal window omitted despite available history')
+    for year, window in zip(years, windows):
+        if (not isinstance(window, dict) or type(window.get('year')) is not int
+                or window['year'] != year or year not in candidates
+                or not number(window.get('mean')) or window['mean'] < 0):
+            raise ValueError('invalid shipping seasonal window')
+        start, end, retained, expected_mean = candidates[year]
+        if window.get('start') != start.isoformat() or window.get('end') != end.isoformat():
+            raise ValueError('shipping seasonal dates are not matched complete windows')
+        if any(day not in values for day in (end - timedelta(days=i) for i in range(7))
+               if day >= dates[0]):
+            raise ValueError('shipping seasonal mean differs from history')
+        if retained and (expected_mean is None or not math.isclose(
+                window['mean'], expected_mean, rel_tol=1e-8, abs_tol=1e-8)):
+            raise ValueError('shipping seasonal mean differs from history')
+        means.append(expected_mean if retained else window['mean'])
+    expected_baseline = statistics.mean(means) if count >= 3 else None
+    baseline = watch.get('seasonal_baseline')
+    if ('seasonal_baseline' not in watch or (baseline is None) != (expected_baseline is None)
+            or baseline is not None and (not number(baseline) or baseline < 0 or not math.isclose(
+                baseline, expected_baseline, rel_tol=1e-8, abs_tol=1e-8))):
+        raise ValueError('shipping baseline differs from seasonal evidence')
+    current_window = [values.get(dates[-1] - timedelta(days=offset)) for offset in range(7)] if dates else []
+    current_mean = statistics.mean(current_window) if current_window and all(
+        value is not None for value in current_window) else None
+    expected_drop = (1 - current_mean / expected_baseline) * 100 if current_mean is not None and expected_baseline else None
+    drop = watch.get('below_baseline_pct')
+    if ('below_baseline_pct' not in watch or (drop is None) != (expected_drop is None)
+            or drop is not None and (not number(drop) or not math.isfinite(expected_drop)
+                                    or not math.isclose(drop, expected_drop, rel_tol=1e-8, abs_tol=1e-8))):
+        raise ValueError('shipping drop differs from comparison evidence')
+    expected_status = 'not evaluated'
+    if source_status == 'current' and expected_drop is not None:
+        expected_status = 'watch' if expected_drop >= 25 else 'no signal'
+    if watch['status'] != expected_status:
+        raise ValueError('shipping evaluation differs from comparison evidence')
+    return unverified
+
+
 def check_macro_consistency(report, read):
     """Check published evidence separately from source availability metadata."""
     problems = {}
     unverified_comparisons = {}
+    unverified_shipping = {}
     try:
         payload = json.loads(read('macro-watch.json'))
         sources = payload['sources']
@@ -575,6 +649,10 @@ def check_macro_consistency(report, read):
                                 raise ValueError('incomplete or noncurrent weekly mean is displayed or evaluated')
                         elif not number(displayed_mean) or not math.isclose(displayed_mean, expected_mean, rel_tol=1e-8, abs_tol=1e-8):
                             raise ValueError('displayed weekly mean differs from history')
+                    if domain == 'shipping':
+                        unverified = check_shipping_comparisons(watch, points, dates, source['status'])
+                        if unverified:
+                            unverified_shipping[source_id] = unverified
                     if domain == 'climate':
                         # Only recent history is published, so this validates the
                         # declared threshold and evaluation, not the 1991–2020
@@ -598,6 +676,13 @@ def check_macro_consistency(report, read):
                         'noncurrent source is displayed or evaluated as current',
                         'incomplete or noncurrent weekly mean is displayed or evaluated',
                         'displayed weekly mean differs from history',
+                        'invalid shipping seasonal coverage', 'invalid shipping seasonal window',
+                        'shipping seasonal window omitted despite available history',
+                        'shipping seasonal dates are not matched complete windows',
+                        'shipping seasonal mean differs from history',
+                        'shipping baseline differs from seasonal evidence',
+                        'shipping drop differs from comparison evidence',
+                        'shipping evaluation differs from comparison evidence',
                         'invalid climate threshold',
                         'climate evaluation differs from comparison evidence',
                         'invalid currency comparison evidence', 'currency comparison has no history',
@@ -611,7 +696,8 @@ def check_macro_consistency(report, read):
         problems['payload'] = 'missing or unreadable watch evidence'
     report.add('remote.macro_watch.consistency', 'WARN' if problems else 'PASS',
                'Macro Watch values, histories and source states agree',
-               {'problems': problems, 'unverified_currency_comparisons': unverified_comparisons})
+               {'problems': problems, 'unverified_currency_comparisons': unverified_comparisons,
+                'unverified_shipping_years': unverified_shipping})
 
 def check_remote(report, site_url, get=fetch, required=False, expected_manifest_sha256=None):
     if not site_url:
