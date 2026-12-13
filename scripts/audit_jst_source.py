@@ -76,11 +76,16 @@ def audit(path: Path, sha256: str) -> dict:
 
     identifier_cols = {year_col, country_col}
     identifier_cols.update(columns[k] for k in ("iso", "iso3", "countrycode", "ifs", "countryname") if k in columns)
-    data_cols = [c for c in frame.columns if c not in identifier_cols and pd.api.types.is_numeric_dtype(frame[c])]
-    if not data_cols:
-        raise ValueError("No numeric JST series were identified.")
+    support_names = {
+        "crisisjstold", "jsttrilemmaiv", "rentipolated",
+        "housingcapgainipolated", "eqcapgaininterp", "eqtrinterp", "eqdpinterp",
+    }
+    support_cols = [c for c in frame.columns if normalized(c) in support_names]
+    variable_cols = [c for c in frame.columns if c not in identifier_cols and c not in support_cols]
+    if not variable_cols:
+        raise ValueError("No JST analytical variables were identified.")
     coverage = []
-    for col in data_cols:
+    for col in variable_cols:
         present = frame[col].notna()
         country_counts = pd.DataFrame({"country": country, "year": years, "present": present}).groupby("country")["present"].sum()
         present_years = years[present]
@@ -109,9 +114,10 @@ def audit(path: Path, sha256: str) -> dict:
         "last_year": int(years.max()),
         "distinct_years": int(years.nunique()),
         "duplicate_country_year_rows": duplicate_keys,
-        "numeric_series_count": len(data_cols),
-        "numeric_series_names": [str(c) for c in data_cols],
-        "coverage_by_series": coverage,
+        "jst_variable_count": len(variable_cols),
+        "jst_variable_names": [str(c) for c in variable_cols],
+        "excluded_support_columns": [str(c) for c in support_cols],
+        "coverage_by_variable": coverage,
     }
 
 
@@ -147,19 +153,21 @@ def main() -> int:
         "",
         f"- SHA-256: `{report['sha256']}`",
         f"- Sample: {report['first_year']}–{report['last_year']} ({report['distinct_years']} distinct years)",
-        f"- Countries: {report['country_count']} · rows: {report['row_count']} · numeric series: {report['numeric_series_count']}",
+        f"- Countries: {report['country_count']} · rows: {report['row_count']} · JST variables: {report['jst_variable_count']}",
         f"- Duplicate country-year rows: {report['duplicate_country_year_rows']}",
         f"- Consultation date: {report['consulted']}",
         "- Raw workbook: temporary runner storage only; not uploaded or committed.",
     ]
     summary_text = "\n".join(summary) + "\n"
     print(summary_text, flush=True)
-    print("Numeric series headers: " + " | ".join(report["numeric_series_names"]), flush=True)
+    print("JST variable columns: " + " | ".join(report["jst_variable_names"]), flush=True)
     if args.summary:
         with args.summary.open("a", encoding="utf-8") as target:
             target.write(summary_text)
     if report["duplicate_country_year_rows"]:
         raise SystemExit("JST audit failed: duplicate country-year rows.")
+    if report["jst_variable_count"] != 48:
+        raise SystemExit("JST audit failed: expected 48 documented variables, found " + str(report["jst_variable_count"]) + ".")
     return 0
 
 
