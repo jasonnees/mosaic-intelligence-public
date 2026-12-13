@@ -195,7 +195,7 @@ async function macroWatchView(){
   const snapshotExpired=expiry(catalog);
   const sources=(data.sources||[]).map(s=>{const age=s.latest_observation?Math.floor((Date.now()-Date.parse(`${s.latest_observation}T00:00:00Z`))/86400000):null;const status=s.status==='unavailable'||s.status==='invalid'?s.status:snapshotExpired||age==null?'late':age<0?'invalid':age>s.freshness_budget_days?'late':'current';return {...s,age_days:age,status};});
   const freshById=new Map(sources.map(s=>[s.id,s.status]));
-  const signals=[...(data.watches?.currencies||[]),...(data.watches?.shipping||[]),...(data.watches?.climate||[])].map(s=>{const fresh=freshById.get(s.source_id)==='current';return {...s,data_status:fresh?'current':freshById.get(s.source_id)||'unavailable',status:fresh?s.status==='watch'?'watch':'no signal':'not evaluated'};});
+  const signals=[...(data.watches?.currencies||[]),...(data.watches?.shipping||[]),...(data.watches?.climate||[])].map(s=>{const fresh=freshById.get(s.source_id)==='current';return {...s,data_status:fresh?'current':freshById.get(s.source_id)||'unavailable',status:fresh&&['watch','no signal'].includes(s.status)?s.status:'not evaluated'};});
   const current=sources.filter(s=>s.status==='current').length, attention=signals.filter(s=>s.status==='watch').length;
   const statText=s=>s.status==='current'?'Current':s.status==='late'?'Late':s.status==='invalid'?'Invalid date':'Unavailable';
   const statusBadge=s=>`<span class="badge ${s.status==='watch'?'watch':s.status==='no signal'?'fresh':s.status==='current'?'fresh':'stale'}">${esc(s.status)}</span>`;
