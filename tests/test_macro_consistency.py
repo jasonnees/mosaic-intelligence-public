@@ -2,7 +2,7 @@
 import copy
 import json
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from scripts.check_health import MACRO_BUDGETS, Report, check_macro_consistency
 
@@ -27,6 +27,10 @@ def bundle():
         if prefix == 'currency':
             watches[domain][-1].update(comparison_dates={'30': None, '90': None},
                                        change_30d_pct=None, change_90d_pct=None)
+        if prefix == 'portwatch':
+            watches[domain][-1].update(seasonal_windows=[], seasonal_contributing_years=[],
+                                       seasonal_coverage_years=0, seasonal_candidate_years=5,
+                                       seasonal_minimum_years=3, seasonal_baseline=None, below_baseline_pct=None)
         if prefix == 'climate':
             series[domain] = points
         else:
@@ -315,3 +319,155 @@ class ClimateEvaluationIntegrity(MacroConsistency):
             watch['latest_anomaly_c'] = watch['seven_day_mean_anomaly_c'] = None
             watch['status'] = 'not evaluated'
             self.assertEqual(self.check(data)['status'], 'PASS')
+
+
+class ShippingComparisonIntegrity(MacroConsistency):
+    def shipping(self, current=75, years=(2023, 2024, 2025), end='2026-12-01', baseline=100):
+        data = bundle()
+        watch = data['watches']['shipping'][0]
+        target = date.fromisoformat(end)
+        points, windows = [], []
+        for year in years:
+            prior = target.replace(year=year)
+            points.extend({'date': (prior - timedelta(days=i)).isoformat(), 'value': baseline}
+                          for i in range(7))
+            windows.append({'year': year, 'start': (prior - timedelta(days=6)).isoformat(),
+                            'end': prior.isoformat(), 'mean': baseline})
+        points.extend({'date': (target - timedelta(days=i)).isoformat(), 'value': current}
+                      for i in range(7))
+        points.sort(key=lambda point: point['date'])
+        data['series']['shipping']['chokepoint1'] = points
+        source = next(s for s in data['sources'] if s['id'] == watch['source_id'])
+        source['latest_observation'] = end
+        comparison = baseline if len(years) >= 3 else None
+        drop = (1 - current / comparison) * 100 if comparison else None
+        watch.update(observed_at=end, latest_transits=current, seven_day_average=current,
+                     seasonal_windows=windows, seasonal_contributing_years=list(years),
+                     seasonal_coverage_years=len(years), seasonal_baseline=comparison,
+                     below_baseline_pct=drop, status='not evaluated' if drop is None else
+                     'watch' if drop >= 25 else 'no signal')
+        return data, watch
+
+    def test_matched_three_year_controls_and_zero_baseline(self):
+        for current, baseline, years, expected in (
+            (75, 100, (2023, 2024, 2025), 'watch'),
+            (76, 100, (2023, 2024, 2025), 'no signal'),
+            (0, 100, (2023, 2024, 2025), 'watch'),
+            (75, 0, (2023, 2024, 2025), 'not evaluated'),
+            (75, 100, (2024, 2025), 'not evaluated')):
+            data, watch = self.shipping(current, years, baseline=baseline)
+            self.assertEqual(watch['status'], expected)
+            self.assertEqual(self.check(data)['status'], 'PASS')
+            watch['status'] = 'no signal' if expected != 'no signal' else 'watch'
+            self.assert_warning(data, 'portwatch:chokepoint1')
+
+    def test_incomplete_prior_december_window_cannot_create_drop(self):
+        data, watch = self.shipping(years=())
+        data['series']['shipping']['chokepoint1'][:0] = [
+            {'date': f'2025-12-{day:02d}', 'value': 100} for day in range(1, 5)]
+        self.assertEqual(self.check(data)['status'], 'PASS')
+        watch.update(seasonal_baseline=100, below_baseline_pct=25, status='watch')
+        self.assert_warning(data, 'portwatch:chokepoint1')
+
+    def test_missing_malformed_and_duplicate_coverage_warns(self):
+        changes = [('seasonal_candidate_years', True), ('seasonal_candidate_years', 4),
+                   ('seasonal_minimum_years', 1), ('seasonal_minimum_years', 3.0),
+                   ('seasonal_coverage_years', 2), ('seasonal_coverage_years', False),
+                   ('seasonal_contributing_years', [2023, 2023, 2025]),
+                   ('seasonal_contributing_years', [2025, 2024, 2023]),
+                   ('seasonal_windows', None), ('seasonal_baseline', None),
+                   ('seasonal_baseline', 99), ('below_baseline_pct', 24),
+                   ('below_baseline_pct', float('nan')), ('below_baseline_pct', True)]
+        for field, value in changes:
+            with self.subTest(field=field, value=value):
+                data, watch = self.shipping()
+                watch[field] = value
+                self.assert_warning(data, 'portwatch:chokepoint1')
+        for field in ('seasonal_baseline', 'below_baseline_pct', 'seasonal_windows'):
+            data, watch = self.shipping(years=())
+            del watch[field]
+            self.assert_warning(data, 'portwatch:chokepoint1')
+
+    def test_wrong_window_dates_values_and_omitted_available_year_warn(self):
+        for field, value in [('year', 2022), ('year', True), ('start', '2023-11-26'),
+                             ('end', '2023-12-02'), ('mean', 99), ('mean', -1),
+                             ('mean', 'private text'), ('mean', float('inf'))]:
+            data, watch = self.shipping()
+            watch['seasonal_windows'][0][field] = value
+            self.assert_warning(data, 'portwatch:chokepoint1')
+        data, watch = self.shipping(years=(2022, 2023, 2024, 2025))
+        watch['seasonal_windows'].pop(1)
+        watch['seasonal_contributing_years'].pop(1)
+        watch['seasonal_coverage_years'] = 3
+        self.assert_warning(data, 'portwatch:chokepoint1')
+        data, watch = self.shipping()
+        data['series']['shipping']['chokepoint1'].pop(2)
+        self.assert_warning(data, 'portwatch:chokepoint1')
+
+    def test_truncated_history_reports_unverified_years(self):
+        data, watch = self.shipping()
+        data['series']['shipping']['chokepoint1'] = [p for p in data['series']['shipping']['chokepoint1']
+                                                   if p['date'] >= '2025-01-01']
+        result = self.check(data)
+        self.assertEqual(result['status'], 'PASS')
+        self.assertEqual(result['gates'][0]['details']['unverified_shipping_years']['portwatch:chokepoint1'],
+                         [2021, 2022, 2023, 2024])
+        # A truncation boundary cannot excuse a known missing day after that boundary.
+        data['series']['shipping']['chokepoint1'] = [p for p in data['series']['shipping']['chokepoint1']
+                                                   if p['date'] >= '2025-11-27' and p['date'] != '2025-11-29']
+        self.assert_warning(data, 'portwatch:chokepoint1')
+
+    def test_noncurrent_retained_comparisons_and_incomplete_current_week(self):
+        for state in ('late', 'invalid', 'unavailable'):
+            data, watch = self.shipping()
+            source = next(s for s in data['sources'] if s['id'] == watch['source_id'])
+            source['status'] = watch['data_status'] = state
+            watch['latest_transits'] = watch['seven_day_average'] = None
+            watch['status'] = 'not evaluated'
+            self.assertEqual(self.check(data)['status'], 'PASS')
+            watch['below_baseline_pct'] = 0
+            self.assert_warning(data, 'portwatch:chokepoint1')
+        data, watch = self.shipping()
+        data['series']['shipping']['chokepoint1'].pop(-2)
+        watch.update(seven_day_average=None, below_baseline_pct=None, status='not evaluated')
+        self.assertEqual(self.check(data)['status'], 'PASS')
+
+    def test_cross_year_and_leap_endpoints(self):
+        data, watch = self.shipping(end='2026-01-03')
+        self.assertEqual(watch['seasonal_windows'][0]['start'], '2022-12-28')
+        self.assertEqual(self.check(data)['status'], 'PASS')
+        data, watch = self.shipping(years=(2020,), end='2024-02-29')
+        self.assertEqual(self.check(data)['status'], 'PASS')
+        watch['seasonal_contributing_years'] = [2021]
+        watch['seasonal_windows'][0].update(year=2021, start='2021-02-22', end='2021-02-28')
+        self.assert_warning(data, 'portwatch:chokepoint1')
+
+    def test_unrounded_drop_and_equal_weight_windows(self):
+        data, watch = self.shipping()
+        for window, value in zip(watch['seasonal_windows'], (50, 100, 150)):
+            window['mean'] = value
+            for point in data['series']['shipping']['chokepoint1']:
+                if window['start'] <= point['date'] <= window['end']:
+                    point['value'] = value
+        self.assertEqual(self.check(data)['status'], 'PASS')
+        watch['below_baseline_pct'] = 24.999999999
+        watch['status'] = 'no signal'
+        self.assert_warning(data, 'portwatch:chokepoint1')
+
+    def test_unavailable_empty_history_requires_empty_comparisons(self):
+        data, watch = self.shipping(years=())
+        data['series']['shipping']['chokepoint1'] = []
+        source = next(s for s in data['sources'] if s['id'] == watch['source_id'])
+        source.update(status='unavailable', latest_observation=None)
+        watch.update(data_status='unavailable', observed_at=None, latest_transits=None,
+                     seven_day_average=None)
+        self.assertEqual(self.check(data)['status'], 'PASS')
+        watch.update(seasonal_windows=[{'year': 2025, 'start': '2025-11-25',
+                                       'end': '2025-12-01', 'mean': 100}],
+                     seasonal_contributing_years=[2025], seasonal_coverage_years=1)
+        self.assert_warning(data, 'portwatch:chokepoint1')
+
+    def test_negative_baseline_never_passes_zero_tolerance(self):
+        data, watch = self.shipping(baseline=0)
+        watch['seasonal_baseline'] = -1e-9
+        self.assert_warning(data, 'portwatch:chokepoint1')
