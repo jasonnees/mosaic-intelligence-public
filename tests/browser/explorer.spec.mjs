@@ -27,6 +27,17 @@ test('CPI opens with a 20-year history and reports partial component coverage wi
   await expect(page.locator('#content .chart').first()).toBeVisible();
 });
 
+test('CPI coverage notice detects a month omitted from every component row', async ({page}) => {
+  await page.route('**/data/macro.json', async route => {
+    const response = await route.fetch(), data = await response.json();
+    const ids = Object.keys({...data.cpi.groups, ...data.cpi.detail});
+    data.cpi.indexes = ['2024-01-01', '2024-03-01'].map((date, index) => ({date, ...Object.fromEntries(ids.map(id => [id, 100 + index]))}));
+    await route.fulfill({response, json: data});
+  });
+  await openView(page, 'cpi', 'CPI & components');
+  await expect(page.locator('[data-cpi-coverage]')).toContainText('1 missing month(s) between Jan 2024 and Mar 2024');
+});
+
 test('data alerts appear before all-clear metrics on the overview', async ({page}) => {
   await openView(page, 'overview', 'Overview');
   const order = await page.evaluate(() => {
