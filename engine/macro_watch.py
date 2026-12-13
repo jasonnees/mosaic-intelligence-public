@@ -233,15 +233,25 @@ def _seven_day_mean(points, end):
 
 
 def _seasonal_port_baseline(points, latest_date, years=5):
+    """Equal-weight complete seven-day windows ending on the same prior-year date.
+
+    A partial year contributes nothing. A February 29 endpoint has no matching
+    window in a non-leap year; do not silently substitute February 28.
+    """
     target = date.fromisoformat(latest_date)
-    baseline = []
-    for point in points:
-        day = date.fromisoformat(point["date"])
-        if day.year < target.year - years or day.year >= target.year or day.month != target.month:
+    windows = []
+    for year in range(target.year - years, target.year):
+        try:
+            end = target.replace(year=year)
+        except ValueError:
             continue
-        if abs(day.day - target.day) <= 3:
-            baseline.append(point["value"])
-    return statistics.mean(baseline) if len(baseline) >= 4 else None
+        mean = _seven_day_mean(points, end)
+        if mean is not None:
+            windows.append({"year": year, "start": (end - timedelta(days=6)).isoformat(),
+                            "end": end.isoformat(), "mean": mean})
+    baseline = statistics.mean(window["mean"] for window in windows) if len(windows) >= 3 else None
+    return baseline, {"contributing_years": len(windows), "candidate_years": years,
+                      "minimum_years": 3, "windows": windows}
 
 
 def _shipping_watch(now):
@@ -266,7 +276,9 @@ def _shipping_watch(now):
         if error:
             data_status = "unavailable"
         mean7 = _seven_day_mean(points, observed) if observed else None
-        baseline = _seasonal_port_baseline(points, latest["date"]) if latest else None
+        baseline, coverage = (_seasonal_port_baseline(points, latest["date"]) if latest else
+                              (None, {"contributing_years": 0, "candidate_years": 5,
+                                      "minimum_years": 3, "windows": []}))
         drop = (1 - mean7 / baseline) * 100 if mean7 is not None and baseline else None
         fresh = data_status == "current"
         watch = "watch" if fresh and drop is not None and drop >= 25 else "no signal" if fresh and drop is not None else "not evaluated"
@@ -275,7 +287,12 @@ def _shipping_watch(now):
             "observed_at": latest["date"] if latest else None, "data_status": data_status,
             "status": watch, "seven_day_average": mean7 if fresh else None,
             "seasonal_baseline": baseline, "below_baseline_pct": drop,
-            "rule": "Watch if the latest seven-day mean is at least 25% below the available five-year seasonal baseline.",
+            "seasonal_coverage_years": coverage["contributing_years"],
+            "seasonal_candidate_years": coverage["candidate_years"],
+            "seasonal_minimum_years": coverage["minimum_years"],
+            "seasonal_contributing_years": [window["year"] for window in coverage["windows"]],
+            "seasonal_windows": coverage["windows"],
+            "rule": "Watch if the latest complete seven-day mean is at least 25% below matched complete seven-day windows from at least three of the prior five years.",
             "rule_type": "Exploratory disruption screen; only evaluated when data and seasonal history are adequate.",
         })
         sources.append(source)
