@@ -59,3 +59,36 @@ def test_office_holidays_are_not_target_closures():
     assert is_target_day(date(2026, 12, 31))
     for day in (date(2026, 1, 1), date(2026, 4, 3), date(2026, 4, 6), date(2026, 5, 1), date(2026, 12, 25), date(2026, 12, 26)):
         assert not is_target_day(day)
+
+
+@pytest.mark.parametrize('assessment', ['2026-12-14T17:01', '2026-12-15T17:01', '2026-12-16T17:01'])
+def test_verified_missing_fixing_cannot_recover_as_time_passes(assessment):
+    result = assess_publication(date(2026, 12, 11), stamp('2026-12-14T17:01'), stamp(assessment))
+    assert result['publication_status'] == 'expected_release_missing'
+    assert result['missed_observation_date'] == '2026-12-14'
+    assert result['missed_publication_deadline'] == '2026-12-14T17:00:00+00:00'
+    assert result['expected_observation_date'] == assessment[:10]
+
+
+@pytest.mark.parametrize('observed,retrieved,assessment,status,missed', [
+    ('2026-12-11', '2026-12-15T06:25', '2026-12-15T06:25', 'expected_release_missing', '2026-12-14'),
+    ('2026-12-14', '2026-12-15T06:25', '2026-12-15T06:25', 'current', None),
+    ('2026-12-14', '2026-12-14T17:01', '2026-12-15T17:01', 'snapshot_behind', None),
+    ('2026-12-15', '2026-12-15T17:01', '2026-12-15T17:01', 'current', None),
+    # Retrieval two minutes ahead is tolerated, not evidence of a future deadline.
+    ('2026-12-11', '2026-12-14T17:01', '2026-12-14T16:59', 'current', None),
+])
+def test_new_observation_can_clear_prior_omission(observed, retrieved, assessment, status, missed):
+    result = assess_publication(date.fromisoformat(observed), stamp(retrieved), stamp(assessment))
+    assert result['publication_status'] == status
+    assert result['missed_observation_date'] == missed
+    if missed is None:
+        assert result['missed_publication_deadline'] is None
+
+
+def test_transport_failure_does_not_claim_successful_retrieval_omission():
+    result = assess_publication(date(2026, 12, 11), stamp('2026-12-14T17:01'),
+                               stamp('2026-12-15T17:01'), error='timeout')
+    assert result['publication_status'] == 'unavailable'
+    assert result['missed_observation_date'] is None
+    assert result['missed_publication_deadline'] is None

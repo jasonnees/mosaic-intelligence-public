@@ -158,9 +158,12 @@ for (const [label, status, ageDays, expected] of [
 }
 
 
-for (const [label, now, retrieved, publication, expectedSignal] of [
+for (const [label, now, retrieved, publication, expectedSignal, observed='2026-12-11', missed=null] of [
   ['predeadline Friday fixing', '2026-12-14T16:59:00Z', '2026-12-14T16:50:00Z', 'current', 'watch'],
-  ['missing Monday fixing after successful retrieval', '2026-12-14T17:01:00Z', '2026-12-14T17:00:00Z', 'expected_release_missing', 'not evaluated'],
+  ['missing Monday fixing after successful retrieval', '2026-12-14T17:01:00Z', '2026-12-14T17:00:00Z', 'expected_release_missing', 'not evaluated', '2026-12-11', '2026-12-14'],
+  ['retained Monday failure after Tuesday deadline', '2026-12-15T17:01:00Z', '2026-12-14T17:01:00Z', 'expected_release_missing', 'not evaluated', '2026-12-11', '2026-12-14'],
+  ['Monday fixing clears fault before Tuesday deadline', '2026-12-15T16:59:00Z', '2026-12-14T17:01:00Z', 'current', 'watch', '2026-12-14'],
+  ['Monday fixing cannot establish Tuesday release', '2026-12-15T17:01:00Z', '2026-12-14T17:01:00Z', 'snapshot_behind', 'not evaluated', '2026-12-14'],
   ['snapshot behind Monday deadline', '2026-12-14T17:01:00Z', '2026-12-14T16:50:00Z', 'snapshot_behind', 'not evaluated'],
 ]) {
   test(`Global Macro Watch ECB calendar: ${label}`, async ({page}) => {
@@ -172,9 +175,9 @@ for (const [label, now, retrieved, publication, expectedSignal] of [
     });
     await page.route('**/data/macro-watch.json', route => route.fulfill({json:{
       sources:[{id:'currency:USD',name:'ECB daily euro reference rates',status:'current',
-        latest_observation:'2026-12-11',retrieved,retrieval_status:'success',freshness_budget_days:5}],
+        latest_observation:observed,retrieved,retrieval_status:'success',freshness_budget_days:5}],
       watches:{currencies:[{id:'USD',source_id:'currency:USD',name:'US dollar',status:'watch',
-        observed_at:'2026-12-11',latest:1.08,quote:'USD per EUR',change_30d_pct:4.2,change_90d_pct:5.1,rule:'Currency change screen'}],shipping:[],climate:[]},
+        observed_at:observed,latest:1.08,quote:'USD per EUR',change_30d_pct:4.2,change_90d_pct:5.1,rule:'Currency change screen'}],shipping:[],climate:[]},
       series:{currencies:{},shipping:{},climate:[]},
     }}));
     await openView(page,'macro','Global Macro Watch');
@@ -182,10 +185,15 @@ for (const [label, now, retrieved, publication, expectedSignal] of [
     await expect(row.getByRole('cell').nth(1)).toHaveText(expectedSignal);
     await expect(row.getByRole('cell').nth(4)).toHaveText(publication === 'expected_release_missing' ? 'Expected fixing missing' : publication === 'snapshot_behind' ? 'Snapshot predates deadline' : publication);
     const source=page.getByRole('row').filter({has:page.getByRole('cell',{name:'ECB daily euro reference rates',exact:true})});
-    await expect(source.getByRole('cell').nth(3)).toHaveText('2026-12-11');
+    await expect(source.getByRole('cell').nth(3)).toHaveText(observed);
     await expect(source.getByRole('cell',{name:'success',exact:true})).toBeVisible();
     // Publication status is column8 (zero-based); observation status may also be 'current'.
     await expect(source.getByRole('cell').nth(8)).toHaveText(publication);
+    await expect(source.getByRole('cell').nth(11)).toHaveText(missed || '—');
+    if (label === 'retained Monday failure after Tuesday deadline') {
+      await expect(source.getByRole('cell').nth(9)).toHaveText('2026-12-15');
+      await expect(source.getByRole('cell').nth(12)).toHaveText('2026-12-14T17:00:00.000Z');
+    }
   });
 }
 

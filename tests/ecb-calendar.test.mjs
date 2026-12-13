@@ -35,3 +35,31 @@ test('invalid or missing metadata never proves a successful source retrieval',()
   assert.equal(assessPublication({...source(null),error:'Timeout'},now).publication_status,'unavailable');
   assert.equal(assessPublication({...source('2026-12-14T18:00:00Z'),status:'snapshot_behind'},now).publication_status,'expected_release_missing');
 });
+
+
+test('confirmed missing fixing persists when a later deadline passes without retrieval',()=>{
+  const old=source('2026-12-14T17:01:00Z');
+  for(const now of ['2026-12-14T17:02:00Z','2026-12-15T16:59:00Z','2026-12-15T17:01:00Z']){
+    const r=assessPublication(old,new Date(now));
+    assert.equal(r.publication_status,'expected_release_missing');
+    assert.equal(r.missed_observation_date,'2026-12-14');
+    assert.equal(r.missed_publication_deadline,'2026-12-14T17:00:00.000Z');
+  }
+  const later=assessPublication(old,new Date('2026-12-15T17:01:00Z'));
+  assert.equal(later.expected_observation_date,'2026-12-15');
+  assert.equal(later.publication_deadline,'2026-12-15T17:00:00.000Z');
+});
+test('new Monday fixing clears Monday fault but cannot establish Tuesday publication',()=>{
+  const monday=source('2026-12-14T17:01:00Z','2026-12-14');
+  const before=assessPublication(monday,new Date('2026-12-15T16:59:00Z'));
+  const after=assessPublication(monday,new Date('2026-12-15T17:01:00Z'));
+  assert.equal(before.publication_status,'current');
+  assert.equal(after.publication_status,'snapshot_behind');
+  for(const r of [before,after]){
+    assert.equal(r.missed_observation_date,null);assert.equal(r.missed_publication_deadline,null);
+  }
+});
+test('small tolerated future retrieval is capped at assessment time',()=>{
+  const r=assessPublication(source('2026-12-14T17:01:00Z'),new Date('2026-12-14T16:59:00Z'));
+  assert.equal(r.publication_status,'current');assert.equal(r.missed_observation_date,null);
+});

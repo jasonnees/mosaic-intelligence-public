@@ -97,3 +97,24 @@ class ECBPublicationHealth(unittest.TestCase):
             result = self.assess('2026-12-13T12:00:00+00:00', '2026-12-11', retrieved)
             self.assertEqual(result['status'], 'WARN')
             self.assertIn('currency:USD', result['gates'][0]['details']['problems'])
+
+    def test_elapsed_day_cannot_clear_confirmed_missing_release(self):
+        result = self.assess('2026-12-15T17:01:00+00:00', '2026-12-11', '2026-12-14T17:01:00+00:00',
+                             status='expected_release_missing')
+        details = result['gates'][0]['details']
+        self.assertTrue(result['alert_required'])
+        self.assertEqual(details['problems']['currency:USD'], 'expected_release_missing')
+        self.assertEqual(details['publication']['currency:USD']['expected_observation_date'], '2026-12-15')
+        self.assertEqual(details['publication']['currency:USD']['missed_observation_date'], '2026-12-14')
+
+    def test_observation_update_clears_prior_missing_release(self):
+        result = self.assess('2026-12-15T16:00:00+00:00', '2026-12-14', '2026-12-15T16:00:00+00:00')
+        self.assertFalse(result['alert_required'])
+        self.assertEqual(result['gates'][0]['details']['publication']['currency:USD']['publication_status'], 'current')
+
+    def test_later_unobserved_deadline_is_unknown_after_previous_fixing_arrived(self):
+        result = self.assess('2026-12-15T17:01:00+00:00', '2026-12-14', '2026-12-14T17:01:00+00:00')
+        assessment = result['gates'][0]['details']['publication']['currency:USD']
+        self.assertFalse(result['alert_required'])
+        self.assertEqual(assessment['publication_status'], 'snapshot_behind')
+        self.assertIsNone(assessment['missed_observation_date'])

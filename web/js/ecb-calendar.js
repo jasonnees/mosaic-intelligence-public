@@ -39,7 +39,7 @@ export function assessPublication(source, now=new Date()) {
   now=new Date(now);
   if(!Number.isFinite(+now))throw new RangeError('Invalid assessment time');
   const exp=expected(now), result={publication_status:'invalid',expected_observation_date:exp.day,
-    publication_deadline:exp.deadline,publication_timezone:PUBLICATION_TIMEZONE,publication_grace_hours:PUBLICATION_GRACE_HOURS};
+    publication_deadline:exp.deadline,missed_observation_date:null,missed_publication_deadline:null,publication_timezone:PUBLICATION_TIMEZONE,publication_grace_hours:PUBLICATION_GRACE_HOURS};
   if(source?.status==='unavailable'||source?.retrieval_status==='unavailable'||source?.error||source?.latest_observation==null){result.publication_status='unavailable';return result;}
   const observed=parseDay(source?.latest_observation), raw=source?.retrieved;
   const retrieved=typeof raw==='string'&&parseDay(raw.slice(0,10))&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(raw)?new Date(raw):null;
@@ -47,6 +47,12 @@ export function assessPublication(source, now=new Date()) {
     ||source?.retrieval_status&&source.retrieval_status!=='success'||!isEcbBusinessDay(observed)
     ||source.latest_observation>`${parts(now).year}-${parts(now).month}-${parts(now).day}`
     ||source.latest_observation>`${parts(retrieved).year}-${parts(retrieved).month}-${parts(retrieved).day}`)return result;
-  result.publication_status=source.latest_observation>=exp.day?'current':retrieved>=new Date(exp.deadline)?'expected_release_missing':'snapshot_behind';
+  const confirmed=expected(new Date(Math.min(+retrieved,+now)));
+  if(source.latest_observation>=exp.day)result.publication_status='current';
+  else if(source.latest_observation<confirmed.day){
+    result.publication_status='expected_release_missing';
+    result.missed_observation_date=confirmed.day;
+    result.missed_publication_deadline=confirmed.deadline;
+  }else result.publication_status='snapshot_behind';
   return result;
 }
