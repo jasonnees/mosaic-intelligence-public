@@ -217,6 +217,15 @@ def _normalise_port_rows(rows):
     return sorted(dedup.values(), key=lambda item: item["date"])
 
 
+def _seven_day_mean(points, end):
+    """Require one finite reading on each of seven calendar dates."""
+    values = {date.fromisoformat(p["date"]): p["value"] for p in points}
+    window = [values.get(end - timedelta(days=offset)) for offset in range(7)]
+    if any(value is None or not math.isfinite(value) for value in window):
+        return None
+    return statistics.mean(window)
+
+
 def _seasonal_port_baseline(points, latest_date, years=5):
     target = date.fromisoformat(latest_date)
     baseline = []
@@ -250,8 +259,7 @@ def _shipping_watch(now):
         age, data_status = _age_status(observed, now, 14)
         if error:
             data_status = "unavailable"
-        week = [p["value"] for p in points[-7:]] if len(points) >= 7 else []
-        mean7 = statistics.mean(week) if week else None
+        mean7 = _seven_day_mean(points, observed) if observed else None
         baseline = _seasonal_port_baseline(points, latest["date"]) if latest else None
         drop = (1 - mean7 / baseline) * 100 if mean7 is not None and baseline else None
         fresh = data_status == "current"
@@ -304,23 +312,20 @@ def _fetch_climate(now):
     age, data_status = _age_status(observed, now, 7)
     if error:
         data_status = "unavailable"
-    fresh_points = [p for p in points if observed and date.fromisoformat(p["date"]) >= observed - timedelta(days=6)]
-    avg7 = statistics.mean([p["value"] for p in fresh_points]) if len(fresh_points) >= 5 else None
+    avg7 = _seven_day_mean(points, observed) if observed else None
     # Compare recent seven-day means with historical seven-day means for the same
     # day-of-year neighborhood during the 1991–2020 reference period.
     baseline = []
     if latest:
         target = date.fromisoformat(latest["date"])
-        values = {date.fromisoformat(p["date"]): p["value"] for p in points}
         for year in range(1991, 2021):
             try:
                 center = target.replace(year=year)
             except ValueError:
                 center = target.replace(year=year, day=28)
-            sample = [values.get(center + timedelta(days=offset)) for offset in range(-3, 4)]
-            sample = [v for v in sample if v is not None]
-            if len(sample) >= 5:
-                baseline.append(statistics.mean(sample))
+            sample = _seven_day_mean(points, center)
+            if sample is not None:
+                baseline.append(sample)
     p95 = float(pd.Series(baseline).quantile(.95)) if len(baseline) >= 20 else None
     fresh = data_status == "current"
     watch = "watch" if fresh and avg7 is not None and p95 is not None and avg7 > p95 else "no signal" if fresh and avg7 is not None and p95 is not None else "not evaluated"
