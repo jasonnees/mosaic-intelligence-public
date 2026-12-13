@@ -21,6 +21,7 @@ EXPECTED_FEEDS = 77
 MIN_LIVE_FEEDS = 65
 MAX_SNAPSHOT_HOURS = 36
 MAX_FETCH_BYTES = 25 * 1024 * 1024
+MAX_INTEGRITY_DIAGNOSTICS = 20
 
 
 def timestamp(value):
@@ -240,19 +241,30 @@ def inspect_bundle(report, scope, read, parallel=False):
 
     def verify(entry):
         name, digest = entry
+        detail = {'path': name[:240], 'expected_sha256': digest,
+                  'actual_sha256': None, 'actual_bytes': None}
         try:
-            return name if hashlib.sha256(read(name)).hexdigest() != digest else None
+            raw = read(name)
+            actual = hashlib.sha256(raw).hexdigest()
+            if actual == digest:
+                return None
+            detail.update(reason='digest_mismatch', actual_sha256=actual, actual_bytes=len(raw))
         except Exception:
-            return name
+            # Do not include response bodies, URLs, headers or exception text.
+            detail['reason'] = 'read_failed'
+        return name, detail
 
     if parallel:
         with ThreadPoolExecutor(max_workers=6) as pool:
-            failures = list(filter(None, pool.map(verify, files.items())))
+            results = list(filter(None, pool.map(verify, files.items())))
     else:
-        failures = list(filter(None, map(verify, files.items())))
+        results = list(filter(None, map(verify, files.items())))
+    failures = [name for name, _ in results]
     report.add(scope + '.manifest.integrity', 'FAIL' if failures else 'PASS',
                'Every published data file matches its manifest digest',
-               {'checked_files': len(files), 'failed_files': failures})
+               {'checked_files': len(files), 'failed_files': failures,
+                'failure_details': [detail for _, detail in results[:MAX_INTEGRITY_DIAGNOSTICS]],
+                'failure_details_omitted': max(0, len(results) - MAX_INTEGRITY_DIAGNOSTICS)})
     if catalog and ids:
         malformed = []
         for item in catalog['indicators']:

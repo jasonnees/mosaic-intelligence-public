@@ -252,3 +252,68 @@ def test_series_latest_value_must_match_catalog_even_if_hash_matches():
     health.inspect_bundle(r, 'test', files.__getitem__)
     assert gate(r, '.manifest.integrity')['status'] == 'PASS'
     assert gate(r, '.series.consistency')['details']['failed_series'] == ['S0']
+
+
+@pytest.mark.parametrize('parallel', [False, True])
+def test_manifest_mismatch_records_first_read_without_retry(parallel):
+    files = bundle()
+    name = 'history.json'
+    expected = hashlib.sha256(files[name]).hexdigest()
+    calls = []
+    def read(path):
+        calls.append(path)
+        # A second read would look healthy; the original mismatch must survive.
+        if path == name and calls.count(path) == 1:
+            return b'changed'
+        return files[path]
+    report = health.Report(NOW)
+    health.inspect_bundle(report, 'test', read, parallel=parallel)
+    result = gate(report, '.manifest.integrity')
+    assert result['status'] == 'FAIL'
+    assert report.payload()['alert_required'] is True
+    assert calls.count(name) == 1
+    assert result['details']['failure_details'] == [{
+        'path': name, 'reason': 'digest_mismatch', 'expected_sha256': expected,
+        'actual_sha256': hashlib.sha256(b'changed').hexdigest(), 'actual_bytes': 7}]
+    assert result['details']['failure_details_omitted'] == 0
+
+
+def test_manifest_read_failure_diagnostics_do_not_leak_exceptions():
+    files = bundle()
+    def read(name):
+        if name == 'history.json':
+            raise RuntimeError('https://private.example/?token=secret response body')
+        return files[name]
+    report = health.Report(NOW)
+    health.inspect_bundle(report, 'test', read)
+    result = gate(report, '.manifest.integrity')
+    detail = result['details']['failure_details'][0]
+    assert result['status'] == 'FAIL'
+    assert detail['reason'] == 'read_failed'
+    assert detail['actual_sha256'] is None and detail['actual_bytes'] is None
+    assert 'secret' not in json.dumps(report.payload())
+    assert 'private.example' not in json.dumps(report.payload())
+
+
+@pytest.mark.parametrize('parallel', [False, True])
+def test_manifest_diagnostics_are_bounded_without_dropping_failures(parallel):
+    files = bundle()
+    for i in range(25):
+        files[f'series/S{i}.json'] = b'changed'
+    report = health.Report(NOW)
+    health.inspect_bundle(report, 'test', files.__getitem__, parallel=parallel)
+    result = gate(report, '.manifest.integrity')
+    assert result['status'] == 'FAIL'
+    assert result['details']['failed_files'] == [f'series/S{i}.json' for i in range(25)]
+    assert len(result['details']['failure_details']) == 20
+    assert result['details']['failure_details_omitted'] == 5
+    assert all(len(d['path']) <= 240 for d in result['details']['failure_details'])
+
+
+def test_healthy_manifest_has_no_failure_diagnostics():
+    report = health.Report(NOW)
+    health.inspect_bundle(report, 'test', bundle().__getitem__)
+    result = gate(report, '.manifest.integrity')
+    assert result['status'] == 'PASS'
+    assert result['details']['failure_details'] == []
+    assert result['details']['failure_details_omitted'] == 0
