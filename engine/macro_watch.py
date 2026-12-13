@@ -306,7 +306,17 @@ def _shipping_watch(now):
             "rule_type": "Exploratory disruption screen; only evaluated when data and seasonal history are adequate.",
         })
         sources.append(source)
-        series[cp_id] = points[-540:]
+        # Retain the raw dates needed to verify every candidate seasonal window,
+        # including candidates omitted because observations are incomplete.
+        if observed:
+            try:
+                earliest_end = observed.replace(year=observed.year - 5)
+            except ValueError:  # February 29 has no endpoint five years earlier.
+                earliest_end = observed.replace(year=observed.year - 5, day=28)
+            cutoff = (earliest_end - timedelta(days=6)).isoformat()
+            series[cp_id] = [point for point in points if point["date"] >= cutoff]
+        else:
+            series[cp_id] = []
     return signals, sources, series
 
 
