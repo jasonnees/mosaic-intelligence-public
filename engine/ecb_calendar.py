@@ -48,6 +48,7 @@ def expected_publication(now):
 
 def assess_publication(observed, retrieved, now, error=None):
     expected, deadline = expected_publication(now)
+    missed, missed_deadline = None, None
     if error or observed is None:
         status = 'unavailable'
     elif (not isinstance(retrieved, datetime) or retrieved.tzinfo is None
@@ -59,14 +60,22 @@ def assess_publication(observed, retrieved, now, error=None):
         status = 'invalid'
     elif observed >= expected:
         status = 'current'
-    elif retrieved >= deadline:
-        status = 'expected_release_missing'
     else:
-        # The snapshot did not request the source after the latest deadline.
-        # Its age is known; whether the publisher supplied a fixing is unknown.
-        status = 'snapshot_behind'
+        # Keep a fixing already known missing at successful retrieval unresolved.
+        # A later deadline cannot turn that evidence into an unknown snapshot.
+        # Tolerated clock skew must not create a deadline in the future.
+        due_at_retrieval, retrieval_deadline = expected_publication(min(retrieved, now))
+        if observed < due_at_retrieval:
+            status = 'expected_release_missing'
+            missed, missed_deadline = due_at_retrieval, retrieval_deadline
+        else:
+            # No successful request after the unfulfilled deadline: publisher
+            # availability is unknown, rather than an established omission.
+            status = 'snapshot_behind'
     return {
         'publication_status': status,
+        'missed_observation_date': missed.isoformat() if missed else None,
+        'missed_publication_deadline': missed_deadline.isoformat() if missed_deadline else None,
         'expected_observation_date': expected.isoformat(),
         'publication_deadline': deadline.isoformat(),
         'publication_timezone': 'Europe/Berlin',

@@ -320,3 +320,19 @@ def test_currency_release_calendar_withholds_old_fixing_signals(retrieved, now, 
     assert source['status'] == signal['data_status'] == expected
     assert signal['status'] == ('watch' if expected == 'current' else 'not evaluated')
     assert signal['latest'] == (1.1 if expected == 'current' else None)
+
+
+def test_currency_known_missing_fixing_stays_unevaluated_after_next_deadline():
+    points = [{'date': '2026-09-11', 'value': 1}, {'date': '2026-11-11', 'value': 1},
+              {'date': '2026-12-11', 'value': 1.1}]
+    retrieved = datetime(2026, 12, 14, 17, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 15, 17, 1, tzinfo=timezone.utc)
+    signal, source, _ = macro_watch._currency_watch('USD', 'US dollar',
+        {'points': points, 'url': 'https://example.test'}, retrieved, now)
+    assert source['retrieval_status'] == 'success'
+    assert source['observation_status'] == 'current'
+    assert source['status'] == signal['data_status'] == 'expected_release_missing'
+    assert signal['status'] == 'not evaluated'
+    assert signal['latest'] is None
+    assert source['missed_observation_date'] == signal['missed_observation_date'] == '2026-12-14'
+    assert source['expected_observation_date'] == '2026-12-15'
