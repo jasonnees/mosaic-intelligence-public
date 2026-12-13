@@ -55,7 +55,13 @@ jobs:
         env:
           SITE_URL: ${{ vars.SITE_URL }}
         run: |
+          set +e
           python scripts/check_health.py --remote-only --require-site --site-url "$SITE_URL" --expected-manifest web/data/manifest.json --report test-results/post-deploy-health.json
+          result=$?
+          if [ -f test-results/post-deploy-health.json ]; then
+            python -c 'import json,pathlib; report=json.loads(pathlib.Path("test-results/post-deploy-health.json").read_text()); failed=[{"id":gate.get("id"),"claim":gate.get("claim"),"details":gate.get("details",{})} for gate in report.get("gates",[]) if gate.get("status")=="FAIL"]; print("Post-deploy failed health gates: "+json.dumps(failed,sort_keys=True))'
+          fi
+          if [ "$result" -ne 0 ]; then exit "$result"; fi
           python scripts/security_check.py --url "$SITE_URL" --output test-results/post-deploy-security.json
       - uses: actions/upload-artifact@v4
         if: always()
