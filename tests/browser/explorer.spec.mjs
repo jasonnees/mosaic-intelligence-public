@@ -182,7 +182,7 @@ for (const [label, now, retrieved, publication, expectedSignal] of [
     await expect(row.getByRole('cell').nth(1)).toHaveText(expectedSignal);
     await expect(row.getByRole('cell').nth(4)).toHaveText(publication === 'expected_release_missing' ? 'Expected fixing missing' : publication === 'snapshot_behind' ? 'Snapshot predates deadline' : publication);
     const source=page.getByRole('row').filter({has:page.getByRole('cell',{name:'ECB daily euro reference rates',exact:true})});
-    await expect(source.getByRole('cell',{name:'2026-12-11',exact:true})).toBeVisible();
+    await expect(source.getByRole('cell').nth(3)).toHaveText('2026-12-11');
     await expect(source.getByRole('cell',{name:'success',exact:true})).toBeVisible();
     // Publication status is column8 (zero-based); observation status may also be 'current'.
     await expect(source.getByRole('cell').nth(8)).toHaveText(publication);
