@@ -62,3 +62,24 @@ def test_governance_check_rejects_unregistered_or_mismatched_source_metadata():
     gate = run(payload)
     assert gate["status"] == "FAIL"
     assert gate["details"]["problems"]
+
+
+def test_governance_check_allows_same_date_for_distinct_treasury_securities():
+    payload = sample_payload()
+    payload["series"]["treasury_auctions"] = [
+        {"date": "2026-12-11", "security_type": "Bill", "security_term": "4-Week",
+         "high_yield_pct": None, "bid_to_cover_ratio": 3.1},
+        {"date": "2026-12-11", "security_type": "Note", "security_term": "10-Year",
+         "high_yield_pct": 4.3, "bid_to_cover_ratio": 2.8},
+    ]
+    gate = run(payload)
+    assert gate["status"] == "PASS"
+
+
+def test_governance_check_rejects_duplicate_treasury_security_key():
+    payload = sample_payload()
+    record = payload["series"]["treasury_auctions"][0].copy()
+    payload["series"]["treasury_auctions"].append(record)
+    gate = run(payload)
+    assert gate["status"] == "FAIL"
+    assert gate["details"]["problems"]["debt:auctions"] == "auction history dates are invalid"
