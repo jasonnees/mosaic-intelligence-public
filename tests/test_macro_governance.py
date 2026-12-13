@@ -43,6 +43,17 @@ def test_tic_country_holdings_parser_keeps_months_and_excludes_non_country_total
     ]
 
 
+def test_tic_holdings_missing_latest_grand_total_is_unavailable(monkeypatch):
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    response = Mock()
+    response.text = "Country\\t2026-09\\nJapan\\t1063.1\\n"
+    monkeypatch.setattr(macro_watch, "_get", lambda *args, **kwargs: response)
+    watch, source, _ = macro_watch._fetch_tic_holdings(now)
+    assert source["status"] == "unavailable"
+    assert "Grand Total" in source["error"]
+    assert watch["top_country_holdings"] == []
+
+
 def test_tic_country_holdings_fetch_is_context_and_keeps_total_separate(monkeypatch):
     now = datetime(2026, 12, 13, tzinfo=timezone.utc)
     response = Mock()
@@ -70,7 +81,7 @@ def test_source_registry_has_policy_for_every_published_domain():
     assert domains == set(DOMAIN_QUORUMS)
     assert all(entry.get("publisher") and entry.get("source_url") and entry.get("revision_policy") and entry.get("reuse_status")
                for entry in SOURCE_REGISTRY.values())
-    assert SOURCE_REGISTRY["flows:tic_holdings"]["freshness_budget_days"] == 120
+    assert SOURCE_REGISTRY["flows:tic_holdings"]["freshness_budget_days"] == 75
 
 
 def test_domain_quorums_isolate_source_failures():
