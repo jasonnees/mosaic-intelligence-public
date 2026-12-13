@@ -9,6 +9,8 @@ const routes = [
   ['rates', 'Interest rates'],
   ['credit', 'Credit stress'],
   ['housing', 'Housing conditions'],
+  ['macro', 'Global Macro Watch'],
+  ['jst', 'JST Macrohistory'],
   ['cpi', 'CPI & components'],
   ['gdp', 'GDP & components'],
   ['history', 'Market history'],
@@ -37,6 +39,17 @@ for (const [view, title] of routes) {
     }
   });
 }
+
+test('JST Macrohistory page presents the source, variables, license and citations',async({page})=>{
+  await openView(page,'jst','JST Macrohistory');
+  for(const heading of ['What this database adds','Variables in the database','How we can use it to test cycle claims','Source, license and citations'])
+    await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();
+  for(const category of ['Real economy','International','Government','Money, prices & interest rates','Credit data','House prices','Crisis dates','Rates of return','Peg data','Bank balance-sheet ratios'])
+    await expect(page.getByRole('heading',{name:category,exact:true})).toBeVisible();
+  await expect(page.getByRole('link',{name:'Open official database and downloads'})).toHaveAttribute('href','https://www.macrohistory.net/database/');
+  await expect(page.getByText('CC BY-NC-SA 4.0',{exact:false})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+});
 
 test('invalid portfolio allocation is rejected and recovers after correction', async ({page}) => {
   await openView(page, 'portfolio', 'Portfolio Stress Lab');
@@ -139,6 +152,7 @@ test('Global Macro Watch renders governed debt, flow and trade panels independen
       {id: 'debt:auctions', name: 'U.S. Treasury marketable securities auction results', domain: 'sovereign_debt', publisher: 'U.S. Treasury Fiscal Data', status: 'current', latest_observation: observed, freshness_budget_days: 7, cadence: 'Several auctions per week', retrieved: new Date().toISOString()},
       {id: 'debt:us', name: 'U.S. public debt outstanding', domain: 'sovereign_debt', publisher: 'U.S. Treasury Fiscal Data', status: 'current', latest_observation: observed, freshness_budget_days: 5, cadence: 'Daily business days', retrieved: new Date().toISOString()},
       {id: 'flows:tic', name: 'Treasury TIC cross-border portfolio flows', domain: 'capital_flows', publisher: 'U.S. Treasury TIC', status: 'current', latest_observation: observed, freshness_budget_days: 120, cadence: 'Monthly release', retrieved: new Date().toISOString()},
+      {id: 'flows:tic_holdings', name: 'Treasury TIC foreign Treasury holdings by country', domain: 'capital_flows', publisher: 'U.S. Treasury TIC', status: 'current', latest_observation: observed, freshness_budget_days: 120, cadence: 'Monthly', retrieved: new Date().toISOString()},
       {id: 'trade:exports', name: 'U.S. exports of goods and services', domain: 'trade', publisher: 'BEA via FRED', status: 'current', latest_observation: observed, freshness_budget_days: 120, cadence: 'Monthly', retrieved: new Date().toISOString()},
       {id: 'trade:imports', name: 'U.S. imports of goods and services', domain: 'trade', publisher: 'BEA via FRED', status: 'current', latest_observation: observed, freshness_budget_days: 120, cadence: 'Monthly', retrieved: new Date().toISOString()},
     ],
@@ -146,18 +160,19 @@ test('Global Macro Watch renders governed debt, flow and trade panels independen
       'debt:auctions': {domain: 'sovereign_debt', publisher: 'U.S. Treasury Fiscal Data', cadence: 'Several auctions per week', expected_lag_days: 1, freshness_budget_days: 7, revision_policy: 'Treasury may correct published auction records.', reuse_status: 'Public data.'},
       'debt:us': {domain: 'sovereign_debt', publisher: 'U.S. Treasury Fiscal Data', cadence: 'Daily business days', expected_lag_days: 1, freshness_budget_days: 5, revision_policy: 'Latest official observations.', reuse_status: 'Public data.'},
       'flows:tic': {domain: 'capital_flows', publisher: 'U.S. Treasury TIC', cadence: 'Monthly release', expected_lag_days: 45, freshness_budget_days: 120, revision_policy: 'May be revised.', reuse_status: 'Public data.'},
+      'flows:tic_holdings': {domain: 'capital_flows', publisher: 'U.S. Treasury TIC', cadence: 'Monthly', expected_lag_days: 45, freshness_budget_days: 120, revision_policy: 'May be revised; country attribution is imperfect.', reuse_status: 'Public data.'},
       'trade:exports': {domain: 'trade', publisher: 'BEA via FRED', cadence: 'Monthly', expected_lag_days: 45, freshness_budget_days: 120, revision_policy: 'May be revised.', reuse_status: 'Public data.'},
       'trade:imports': {domain: 'trade', publisher: 'BEA via FRED', cadence: 'Monthly', expected_lag_days: 45, freshness_budget_days: 120, revision_policy: 'May be revised.', reuse_status: 'Public data.'},
     },
     domain_health: {
       sovereign_debt: {status: 'current', current_sources: 2, source_count: 2, minimum_current: 1, quorum_met: true, meaning: 'At least one of the U.S. debt-stock and auction sources is current.'},
-      capital_flows: {status: 'current', current_sources: 1, source_count: 1, minimum_current: 1, quorum_met: true, meaning: 'TIC flow source is current.'},
+      capital_flows: {status: 'current', current_sources: 2, source_count: 2, minimum_current: 1, quorum_met: true, meaning: 'At least one Treasury TIC flow or country-holdings source is current.'},
       trade: {status: 'current', current_sources: 2, source_count: 2, minimum_current: 2, quorum_met: true, meaning: 'Exports and imports sources are both current.'},
     },
     watches: {
       currencies: [], shipping: [], climate: [],
       sovereign_debt: [{id: 'treasury_auction_results', source_id: 'debt:auctions', name: 'U.S. Treasury auction results', observed_at: observed, data_status: 'current', status: 'context', latest_high_yield_pct: 4.3, latest_bid_to_cover_ratio: 2.8, rule: 'Context series only.'}, {id: 'us_federal_debt', source_id: 'debt:us', name: 'U.S. federal debt', observed_at: observed, data_status: 'current', status: 'context', total_public_debt: 38e12, debt_held_by_public: 30e12, change_1y_pct: 4.2, rule: 'Context series only.'}],
-      capital_flows: [{id: 'us_tic_flows', source_id: 'flows:tic', name: 'U.S. cross-border portfolio flows', observed_at: observed, data_status: 'current', status: 'context', total_net_inflows_millions: 155318, private_net_inflows_millions: 266964, official_net_inflows_millions: -5958, rule: 'Excludes direct investment.'}],
+      capital_flows: [{id: 'us_tic_flows', source_id: 'flows:tic', name: 'U.S. cross-border portfolio flows', observed_at: observed, data_status: 'current', status: 'context', total_net_inflows_millions: 155318, private_net_inflows_millions: 266964, official_net_inflows_millions: -5958, rule: 'Excludes direct investment.'}, {id: 'us_tic_country_holdings', source_id: 'flows:tic_holdings', name: 'Foreign holdings of U.S. Treasury securities by reported country', observed_at: observed, data_status: 'current', status: 'context', grand_total_billions: 9241.2, top_country_holdings: [{country: 'Japan', holdings_billions: 1063.1}], rule: 'Reported custody locations are not necessarily beneficial owners.'}],
       trade: [
         {id: 'us_exports', source_id: 'trade:exports', name: 'U.S. exports of goods and services', observed_at: observed, data_status: 'current', status: 'context', value_millions: 331355, rule: 'U.S. monthly data.'},
         {id: 'us_imports', source_id: 'trade:imports', name: 'U.S. imports of goods and services', observed_at: observed, data_status: 'current', status: 'context', value_millions: 369573, same_month_trade_balance_millions: -38218, rule: 'U.S. monthly data.'},
@@ -168,15 +183,16 @@ test('Global Macro Watch renders governed debt, flow and trade panels independen
       sovereign_debt: [{date: observed, total_public_debt: 38e12, debt_held_by_public: 30e12}],
       treasury_auctions: [{date: observed, security_type: 'Note', security_term: '10-Year', high_yield_pct: 4.3, bid_to_cover_ratio: 2.8}],
       capital_flows: [{date: observed, total_net_inflows_millions: 155318, private_net_inflows_millions: 266964, official_net_inflows_millions: -5958}],
+      treasury_holdings_by_country: {Japan: [{date: observed, value: 1063.1}]},
       trade: {exports: [{date: observed, value_millions: 331355}], imports: [{date: observed, value_millions: 369573}]},
     },
     method_note: 'Context data are not calibrated alerts.',
   }}));
   await openView(page, 'macro', 'Global Macro Watch');
-  for (const title of ['Domain health', 'U.S. federal debt and auctions', 'Recent Treasury auctions', 'U.S. cross-border portfolio flows', 'U.S. trade in goods and services']) {
+  for (const title of ['Domain health', 'U.S. federal debt and auctions', 'Recent Treasury auctions', 'U.S. cross-border portfolio flows', 'Foreign Treasury holdings by reported country', 'U.S. trade in goods and services']) {
     await expect(page.getByRole('heading', {name: title, exact: true})).toBeVisible();
   }
-  await expect(page.locator('#content .chart')).toHaveCount(5);
+  await expect(page.locator('#content .chart')).toHaveCount(6);
   await page.getByText('Source governance', {exact: true}).click();
   await expect(page.getByText('U.S. Treasury Fiscal Data', {exact: true}).last()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
@@ -278,6 +294,33 @@ test('CPI tiles show dated prior readings when the latest annual comparison is m
     await expect(tiles.nth(n).locator('.metric-note')).toHaveText(`Latest available · ${label} · 12-month change`);
   }
   await expect(page.locator('.notice').filter({hasText:'tiles show the latest available readings'})).toBeVisible();
+});
+
+test('CPI history keeps valid series when a component is skipped',async({page})=>{
+  await page.route('**/data/macro.json',async route=>{
+    const response=await route.fetch(),data=await response.json();
+    delete data.cpi.approximation;
+    const latest=new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth()-1,1)).toISOString();
+    data.cpi.indexes=[
+      {date:'2007-01-01',CPIAUCNS:200,CPILFENS:180,CUUR0000SAH1:190,CPIENGNS:150},
+      {date:latest,CPIAUCNS:330,CPILFENS:290,CUUR0000SAH1:320,CPIENGNS:260},
+    ];
+    const rates=[
+      {date:'2007-01-01','Headline CPI':2,'Core CPI':2,'Shelter':2,'Energy':2},
+      {date:latest,'Headline CPI':3,'Core CPI':3,'Shelter':3,'Energy':3},
+    ];
+    data.cpi.periods={'1':{rates,effects:[]},'12':{rates,effects:[]}};
+    await route.fulfill({response,json:data});
+  });
+  await openView(page,'cpi','CPI & components');
+  const history=page.getByLabel('History',{exact:true});
+  await history.selectOption('20');
+  const headline=page.getByRole('row').filter({has:page.getByRole('cell',{name:'Headline CPI',exact:true})});
+  await expect(headline).toContainText('2007-01-01');
+  const skipped=page.getByRole('row').filter({has:page.getByRole('cell',{name:'Food & beverages',exact:true})});
+  await expect(skipped).toContainText('Skipped · no observations');
+  await expect(page.getByLabel('Food & beverages',{exact:true})).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
 });
 
 test('CPI approximations stay labeled in tiles, charts and CSV and can be turned off',async({page})=>{
