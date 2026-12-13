@@ -121,3 +121,30 @@ def test_offline_export_writes_valid_macro_json_and_manifest_hash(tmp_path):
     assert recorded_hash == hashlib.sha256(macro_path.read_bytes()).hexdigest()
     assert manifest['macro_watch_sources_current'] == 0
     assert manifest['macro_watch_sources_total'] == 0
+
+
+def test_source_timeout_retries_once_then_returns_response(monkeypatch):
+    response = Mock()
+    get = Mock(side_effect=[macro_watch.requests.Timeout(), response])
+    monkeypatch.setattr(macro_watch.requests, 'get', get)
+    assert macro_watch._get('https://example.test') is response
+    assert get.call_count == 2
+
+
+def test_persistent_timeout_stops_after_two_attempts(monkeypatch):
+    get = Mock(side_effect=macro_watch.requests.Timeout())
+    monkeypatch.setattr(macro_watch.requests, 'get', get)
+    with pytest.raises(macro_watch.requests.Timeout):
+        macro_watch._get('https://example.test')
+    assert get.call_count == 2
+
+
+@pytest.mark.parametrize('status,expected', [(401, 1), (404, 1), (429, 1), (500, 1), (502, 2), (503, 2), (504, 2)])
+def test_http_retry_is_limited_to_transient_gateway_errors(monkeypatch, status, expected):
+    response = Mock(status_code=status)
+    error = macro_watch.requests.HTTPError(response=response)
+    get = Mock(side_effect=error)
+    monkeypatch.setattr(macro_watch.requests, 'get', get)
+    with pytest.raises(macro_watch.requests.HTTPError):
+        macro_watch._get('https://example.test')
+    assert get.call_count == expected

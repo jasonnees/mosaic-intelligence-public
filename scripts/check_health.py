@@ -310,6 +310,48 @@ def fetch(url):
         return content
 
 
+MACRO_BUDGETS = {
+    **{'currency:' + code: 5 for code in ('USD', 'JPY', 'GBP', 'CHF', 'CNY', 'AUD')},
+    **{'portwatch:chokepoint' + n: 14 for n in ('1', '2', '6')},
+    'climate:global': 7,
+}
+
+
+def check_macro_sources(report, read):
+    """Surface domain degradation without blocking unrelated deployments."""
+    problems = {}
+    try:
+        rows = json.loads(read('macro-watch.json'))['sources']
+        if not isinstance(rows, list):
+            raise ValueError
+        indexed = {}
+        for row in rows:
+            source = row['id']
+            if source in indexed:
+                problems[source] = 'duplicate source'
+            indexed[source] = row
+        for source, budget in MACRO_BUDGETS.items():
+            if source in problems:
+                continue
+            row = indexed.get(source)
+            if row is None:
+                problems[source] = 'missing'
+            elif row.get('status') != 'current':
+                problems[source] = row.get('status') or 'unknown'
+            else:
+                try:
+                    observed = datetime.strptime(row['latest_observation'], '%Y-%m-%d').date()
+                    age = (report.now.date() - observed).days
+                    if not 0 <= age <= budget:
+                        problems[source] = 'future' if age < 0 else 'overdue'
+                except (KeyError, TypeError, ValueError):
+                    problems[source] = 'invalid observation date'
+    except (OSError, ValueError, KeyError, TypeError):
+        problems['payload'] = 'missing or unreadable source inventory'
+    report.add('remote.macro_watch.sources', 'WARN' if problems else 'PASS',
+               'Macro Watch sources have current observations', {'problems': problems})
+
+
 def check_remote(report, site_url, get=fetch, required=False):
     if not site_url:
         report.add('remote.config', 'FAIL' if required else 'WARN',
@@ -351,6 +393,7 @@ def check_remote(report, site_url, get=fetch, required=False):
             cached[name] = get(base + '/data/' + name)
         return cached[name]
     inspect_bundle(report, 'remote', read, parallel=True)
+    check_macro_sources(report, read)
 
 
 def main(argv=None):
