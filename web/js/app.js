@@ -231,7 +231,7 @@ async function macroWatchView(){
   });
   const freshById=new Map(sources.map(s=>[s.id,s.status]));
   const signals=[...(data.watches?.currencies||[]),...(data.watches?.shipping||[]),...(data.watches?.climate||[]),...(data.watches?.sovereign_debt||[]),...(data.watches?.capital_flows||[]),...(data.watches?.trade||[])].map(s=>{const sourceStatus=freshById.get(s.source_id)||'unavailable';const fresh=sourceStatus==='current';return {...s,data_status:sourceStatus,status:s.status==='context'?'context':fresh&&['watch','no signal'].includes(s.status)?s.status:'not evaluated'};});
-  const statusRank=s=>s.status==='watch'?0:s.data_status==='invalid'||s.data_status==='unavailable'||s.data_status==='late'||s.data_status==='expected_release_missing'||s.data_status==='snapshot_behind'?1:s.status==='not evaluated'?2:s.status==='context'?3:4;
+  const statusRank=s=>s.data_status==='invalid'||s.data_status==='unavailable'||s.data_status==='late'||s.data_status==='expected_release_missing'||s.data_status==='snapshot_behind'?0:s.status==='watch'?1:s.status==='not evaluated'?2:s.status==='context'?3:4;
   signals.sort((a,b)=>statusRank(a)-statusRank(b));
   const domainHealth=Object.entries(data.domain_health||{}).sort(([,a],[,b])=>Number(a.quorum_met)-Number(b.quorum_met));
   const current=sources.filter(s=>s.status==='current').length, attention=signals.filter(s=>s.status==='watch').length;
@@ -243,6 +243,8 @@ async function macroWatchView(){
   if(snapshotExpired)html+=notice('The published data snapshot is overdue. Watch conditions are withheld until a successful refresh.',false);
   const health=Object.values(data.domain_health||{}),readyDomains=health.filter(d=>d.quorum_met).length;
   const warnings=sources.filter(s=>s.status!=='current');
+  if(catalog.mode==='offline')warnings.unshift({name:'Global Macro Watch snapshot',status:'unavailable',note:'Offline preview has no live observations; status cannot be evaluated.'});
+  else if(snapshotExpired)warnings.unshift({name:'Global Macro Watch snapshot',status:'late',note:'Published snapshot is overdue; source watch conditions are withheld.'});
   const degradedDomains=domainHealth.filter(([,d])=>!d.quorum_met);
   const activeSignals=signals.filter(s=>s.status==='watch');
   const unevaluated=signals.filter(s=>s.status==='not evaluated');
