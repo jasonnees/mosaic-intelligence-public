@@ -136,25 +136,27 @@ test('Global Macro Watch renders governed debt, flow and trade panels independen
   await page.route('**/data/macro-watch.json', route => route.fulfill({json: {
     schema: 2, generated: new Date().toISOString(),
     sources: [
+      {id: 'debt:auctions', name: 'U.S. Treasury marketable securities auction results', domain: 'sovereign_debt', publisher: 'U.S. Treasury Fiscal Data', status: 'current', latest_observation: observed, freshness_budget_days: 7, cadence: 'Several auctions per week', retrieved: new Date().toISOString()},
       {id: 'debt:us', name: 'U.S. public debt outstanding', domain: 'sovereign_debt', publisher: 'U.S. Treasury Fiscal Data', status: 'current', latest_observation: observed, freshness_budget_days: 5, cadence: 'Daily business days', retrieved: new Date().toISOString()},
       {id: 'flows:tic', name: 'Treasury TIC cross-border portfolio flows', domain: 'capital_flows', publisher: 'U.S. Treasury TIC', status: 'current', latest_observation: observed, freshness_budget_days: 120, cadence: 'Monthly release', retrieved: new Date().toISOString()},
       {id: 'trade:exports', name: 'U.S. exports of goods and services', domain: 'trade', publisher: 'BEA via FRED', status: 'current', latest_observation: observed, freshness_budget_days: 120, cadence: 'Monthly', retrieved: new Date().toISOString()},
       {id: 'trade:imports', name: 'U.S. imports of goods and services', domain: 'trade', publisher: 'BEA via FRED', status: 'current', latest_observation: observed, freshness_budget_days: 120, cadence: 'Monthly', retrieved: new Date().toISOString()},
     ],
     source_registry: {
+      'debt:auctions': {domain: 'sovereign_debt', publisher: 'U.S. Treasury Fiscal Data', cadence: 'Several auctions per week', expected_lag_days: 1, freshness_budget_days: 7, revision_policy: 'Treasury may correct published auction records.', reuse_status: 'Public data.'},
       'debt:us': {domain: 'sovereign_debt', publisher: 'U.S. Treasury Fiscal Data', cadence: 'Daily business days', expected_lag_days: 1, freshness_budget_days: 5, revision_policy: 'Latest official observations.', reuse_status: 'Public data.'},
       'flows:tic': {domain: 'capital_flows', publisher: 'U.S. Treasury TIC', cadence: 'Monthly release', expected_lag_days: 45, freshness_budget_days: 120, revision_policy: 'May be revised.', reuse_status: 'Public data.'},
       'trade:exports': {domain: 'trade', publisher: 'BEA via FRED', cadence: 'Monthly', expected_lag_days: 45, freshness_budget_days: 120, revision_policy: 'May be revised.', reuse_status: 'Public data.'},
       'trade:imports': {domain: 'trade', publisher: 'BEA via FRED', cadence: 'Monthly', expected_lag_days: 45, freshness_budget_days: 120, revision_policy: 'May be revised.', reuse_status: 'Public data.'},
     },
     domain_health: {
-      sovereign_debt: {status: 'current', current_sources: 1, source_count: 1, minimum_current: 1, quorum_met: true, meaning: 'U.S. debt source is current.'},
+      sovereign_debt: {status: 'current', current_sources: 2, source_count: 2, minimum_current: 1, quorum_met: true, meaning: 'At least one of the U.S. debt-stock and auction sources is current.'},
       capital_flows: {status: 'current', current_sources: 1, source_count: 1, minimum_current: 1, quorum_met: true, meaning: 'TIC flow source is current.'},
       trade: {status: 'current', current_sources: 2, source_count: 2, minimum_current: 2, quorum_met: true, meaning: 'Exports and imports sources are both current.'},
     },
     watches: {
       currencies: [], shipping: [], climate: [],
-      sovereign_debt: [{id: 'us_federal_debt', source_id: 'debt:us', name: 'U.S. federal debt', observed_at: observed, data_status: 'current', status: 'context', total_public_debt: 38e12, debt_held_by_public: 30e12, change_1y_pct: 4.2, rule: 'Context series only.'}],
+      sovereign_debt: [{id: 'treasury_auction_results', source_id: 'debt:auctions', name: 'U.S. Treasury auction results', observed_at: observed, data_status: 'current', status: 'context', latest_high_yield_pct: 4.3, latest_bid_to_cover_ratio: 2.8, rule: 'Context series only.'}, {id: 'us_federal_debt', source_id: 'debt:us', name: 'U.S. federal debt', observed_at: observed, data_status: 'current', status: 'context', total_public_debt: 38e12, debt_held_by_public: 30e12, change_1y_pct: 4.2, rule: 'Context series only.'}],
       capital_flows: [{id: 'us_tic_flows', source_id: 'flows:tic', name: 'U.S. cross-border portfolio flows', observed_at: observed, data_status: 'current', status: 'context', total_net_inflows_millions: 155318, private_net_inflows_millions: 266964, official_net_inflows_millions: -5958, rule: 'Excludes direct investment.'}],
       trade: [
         {id: 'us_exports', source_id: 'trade:exports', name: 'U.S. exports of goods and services', observed_at: observed, data_status: 'current', status: 'context', value_millions: 331355, rule: 'U.S. monthly data.'},
@@ -164,16 +166,17 @@ test('Global Macro Watch renders governed debt, flow and trade panels independen
     series: {
       currencies: {}, shipping: {}, climate: [],
       sovereign_debt: [{date: observed, total_public_debt: 38e12, debt_held_by_public: 30e12}],
+      treasury_auctions: [{date: observed, security_type: 'Note', security_term: '10-Year', high_yield_pct: 4.3, bid_to_cover_ratio: 2.8}],
       capital_flows: [{date: observed, total_net_inflows_millions: 155318, private_net_inflows_millions: 266964, official_net_inflows_millions: -5958}],
       trade: {exports: [{date: observed, value_millions: 331355}], imports: [{date: observed, value_millions: 369573}]},
     },
     method_note: 'Context data are not calibrated alerts.',
   }}));
   await openView(page, 'macro', 'Global Macro Watch');
-  for (const title of ['Domain health', 'U.S. federal debt', 'U.S. cross-border portfolio flows', 'U.S. trade in goods and services']) {
+  for (const title of ['Domain health', 'U.S. federal debt and auctions', 'Recent Treasury auctions', 'U.S. cross-border portfolio flows', 'U.S. trade in goods and services']) {
     await expect(page.getByRole('heading', {name: title, exact: true})).toBeVisible();
   }
-  await expect(page.locator('#content .chart')).toHaveCount(3);
+  await expect(page.locator('#content .chart')).toHaveCount(5);
   await page.getByText('Source governance', {exact: true}).click();
   await expect(page.getByText('U.S. Treasury Fiscal Data', {exact: true}).last()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
