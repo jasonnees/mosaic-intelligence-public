@@ -35,10 +35,22 @@ CHOKEPOINTS = {
 
 
 def _get(url, *, params=None):
-    response = requests.get(url, params=params, timeout=TIMEOUT,
-                            headers={"User-Agent": USER_AGENT, "Accept": "application/json,text/csv,*/*"})
-    response.raise_for_status()
-    return response
+    # One retry only for transient transport/server failures. Never retry
+    # authentication, malformed requests, or response parsing.
+    for attempt in range(2):
+        try:
+            response = requests.get(url, params=params, timeout=TIMEOUT,
+                                    headers={"User-Agent": USER_AGENT, "Accept": "application/json,text/csv,*/*"})
+            response.raise_for_status()
+            return response
+        except (requests.Timeout, requests.ConnectionError):
+            if attempt:
+                raise
+        except requests.HTTPError as error:
+            status = error.response.status_code if error.response is not None else None
+            if attempt or status not in (502, 503, 504):
+                raise
+
 
 
 def _age_status(observed, now, budget):
