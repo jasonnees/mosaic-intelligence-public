@@ -24,6 +24,9 @@ def bundle():
         sources.append({'id': source_id, 'status': 'current', 'latest_observation': '2026-12-11'})
         watches[domain].append({'id': item_id, 'source_id': source_id, 'data_status': 'current',
                                 'status': 'not evaluated', 'observed_at': '2026-12-11', value_key: 1.25})
+        if prefix == 'currency':
+            watches[domain][-1].update(comparison_dates={'30': None, '90': None},
+                                       change_30d_pct=None, change_90d_pct=None)
         if prefix == 'climate':
             series[domain] = points
         else:
@@ -157,3 +160,101 @@ class MacroConsistency(unittest.TestCase):
             self.assertEqual(self.check(data)['status'], 'PASS')
             watch[mean_key] = 1.25
             self.assert_warning(data, watch['source_id'])
+
+class CurrencyComparisonIntegrity(MacroConsistency):
+    def currency(self, latest=1.0, prior30=1.0, prior90=1.0):
+        data = bundle()
+        points = []
+        if prior90 is not None:
+            points.append({'date': '2026-09-12', 'value': prior90})
+        if prior30 is not None:
+            points.append({'date': '2026-11-11', 'value': prior30})
+        points.append({'date': '2026-12-11', 'value': latest})
+        data['series']['currencies']['USD'] = points
+        watch = data['watches']['currencies'][0]
+        watch['latest'] = latest
+        watch['comparison_dates'] = {'30': '2026-11-11' if prior30 else None,
+                                     '90': '2026-09-12' if prior90 else None}
+        flags = []
+        for horizon, value, threshold in ((30, prior30, 4), (90, prior90, 8)):
+            change = (latest / value - 1) * 100 if value else None
+            watch[f'change_{horizon}d_pct'] = change
+            if change is not None:
+                flags.append(abs(change) >= threshold)
+        watch['status'] = 'watch' if any(flags) else 'no signal' if len(flags) == 2 else 'not evaluated'
+        return data, watch
+
+    def test_complete_partial_and_signed_changes(self):
+        for latest, p30, p90 in ((1, 1, 1), (1.04, 1, 1), (.95, 1, 1),
+                                  (1, None, 1), (1.09, None, 1), (1.05, 1, None)):
+            with self.subTest(latest=latest, p30=p30, p90=p90):
+                data, watch = self.currency(latest, p30, p90)
+                self.assertEqual(self.check(data)['status'], 'PASS')
+                watch['status'] = 'no signal' if watch['status'] != 'no signal' else 'watch'
+                self.assert_warning(data, 'currency:USD')
+
+    def test_modified_denominator_change_and_missing_fields_warn(self):
+        for field, value in [('comparison_dates', None), ('change_30d_pct', 25),
+                             ('change_90d_pct', True), ('change_30d_pct', float('nan'))]:
+            data, watch = self.currency()
+            watch[field] = value
+            self.assert_warning(data, 'currency:USD')
+        for key in ('30', '90'):
+            data, watch = self.currency()
+            del watch['comparison_dates'][key]
+            self.assert_warning(data, 'currency:USD')
+            data, watch = self.currency()
+            watch['comparison_dates'][key] = '2026-12-11'
+            self.assert_warning(data, 'currency:USD')
+        data, watch = self.currency()
+        watch['comparison_dates']['30'] = None
+        watch['change_30d_pct'] = None
+        self.assert_warning(data, 'currency:USD')
+
+    def test_five_day_gap_is_allowed_six_is_not(self):
+        for day, expected in (('2026-11-06', 'PASS'), ('2026-11-05', 'WARN')):
+            data, watch = self.currency()
+            data['series']['currencies']['USD'][1]['date'] = day
+            watch['comparison_dates']['30'] = day
+            self.assertEqual(self.check(data)['status'], expected)
+
+    def test_latest_eligible_denominator_and_value_are_verified(self):
+        data, watch = self.currency()
+        data['series']['currencies']['USD'].insert(1, {'date': '2026-11-10', 'value': 1})
+        watch['comparison_dates']['30'] = '2026-11-10'
+        self.assert_warning(data, 'currency:USD')
+        watch['comparison_dates']['30'] = '2026-11-11'
+        data['series']['currencies']['USD'][2]['value'] = 2
+        self.assert_warning(data, 'currency:USD')
+
+    def test_noncurrent_retains_comparisons_but_never_evaluates(self):
+        for state in ('late', 'unavailable', 'expected_release_missing', 'snapshot_behind'):
+            data, watch = self.currency(1.1)
+            data['sources'][0]['status'] = watch['data_status'] = state
+            watch['latest'] = None
+            watch['status'] = 'not evaluated'
+            self.assertEqual(self.check(data)['status'], 'PASS')
+            watch['change_30d_pct'] = 0
+            self.assert_warning(data, 'currency:USD')
+
+    def test_unpublished_denominator_is_explicitly_unverified(self):
+        data, watch = self.currency()
+        data['series']['currencies']['USD'].pop(0)
+        result = self.check(data)
+        self.assertEqual(result['status'], 'PASS')
+        self.assertEqual(result['gates'][0]['details']['unverified_currency_comparisons'], {'currency:USD': ['90']})
+        watch['comparison_dates']['90'] = '2026-09-01'
+        self.assert_warning(data, 'currency:USD')
+
+    def test_threshold_uses_recomputed_unrounded_change(self):
+        data, watch = self.currency(1.04)
+        watch['change_30d_pct'] = 3.999999999
+        watch['status'] = 'no signal'
+        self.assert_warning(data, 'currency:USD')
+        watch['status'] = 'watch'
+        self.assertEqual(self.check(data)['status'], 'PASS')
+
+    def test_extreme_denominator_is_bounded_warning(self):
+        data, watch = self.currency()
+        data['series']['currencies']['USD'][1]['value'] = 1e-320
+        self.assert_warning(data, 'currency:USD')
