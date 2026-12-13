@@ -8,6 +8,7 @@ from email.utils import parsedate_to_datetime, format_datetime
 import hashlib
 import json
 import math
+import statistics
 from pathlib import Path, PurePosixPath
 import re
 import sys
@@ -568,12 +569,24 @@ def check_macro_consistency(report, read):
                             values = dict(zip(dates, (p['value'] for p in points)))
                             window = [values.get(dates[-1] - timedelta(days=offset)) for offset in range(7)]
                             if all(value is not None for value in window):
-                                expected_mean = sum(window) / 7
+                                expected_mean = statistics.mean(window)
                         if expected_mean is None:
                             if displayed_mean is not None or watch['status'] != 'not evaluated':
                                 raise ValueError('incomplete or noncurrent weekly mean is displayed or evaluated')
                         elif not number(displayed_mean) or not math.isclose(displayed_mean, expected_mean, rel_tol=1e-8, abs_tol=1e-8):
                             raise ValueError('displayed weekly mean differs from history')
+                    if domain == 'climate':
+                        # Only recent history is published, so this validates the
+                        # declared threshold and evaluation, not the 1991–2020
+                        # percentile calculation itself. Negative anomalies are valid.
+                        threshold = watch.get('same_season_1991_2020_p95_c')
+                        if threshold is not None and not number(threshold):
+                            raise ValueError('invalid climate threshold')
+                        expected_status = 'not evaluated'
+                        if expected_mean is not None and threshold is not None:
+                            expected_status = 'watch' if expected_mean > threshold else 'no signal'
+                        if watch['status'] != expected_status:
+                            raise ValueError('climate evaluation differs from comparison evidence')
                 except (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError) as error:
                     # Keep diagnostics bounded and exclude arbitrary payload text.
                     problems[source_id] = str(error) if isinstance(error, ValueError) and str(error) in {
@@ -585,6 +598,8 @@ def check_macro_consistency(report, read):
                         'noncurrent source is displayed or evaluated as current',
                         'incomplete or noncurrent weekly mean is displayed or evaluated',
                         'displayed weekly mean differs from history',
+                        'invalid climate threshold',
+                        'climate evaluation differs from comparison evidence',
                         'invalid currency comparison evidence', 'currency comparison has no history',
                         'currency denominator date is outside comparison window',
                         'currency denominator date differs from history',
