@@ -208,6 +208,7 @@ def test_remote_reads_published_data_not_checkout():
     files['catalog.json'] = json.dumps(c).encode()
     assets = {'': b'Mosaic Income /js/app.js /styles.css id="content"',
               'js/app.js': b'effectiveObservation', 'js/model.js': b'function simulate',
+              'js/ecb-calendar.js': b'function assessPublication',
               'styles.css': b'.masthead', 'assets/plotly.min.js': b'plotly',
               'assets/mosaic-income-wordmark.png': b'\x89PNG\r\n\x1a\n'}
     def get(url):

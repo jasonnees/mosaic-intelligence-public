@@ -300,3 +300,23 @@ def test_shipping_leap_day_does_not_substitute_other_dates():
     baseline, coverage = macro_watch._seasonal_port_baseline(points, '2024-02-29')
     assert baseline is None
     assert coverage['contributing_years'] == 0
+
+
+@pytest.mark.parametrize('retrieved,now,expected', [
+    ('2026-12-13T12:00+00:00', '2026-12-13T12:00+00:00', 'current'),
+    ('2026-12-14T14:00+00:00', '2026-12-14T14:00+00:00', 'current'),
+    ('2026-12-14T17:00+00:00', '2026-12-14T17:01+00:00', 'expected_release_missing'),
+    ('2026-12-14T06:25+00:00', '2026-12-14T17:01+00:00', 'snapshot_behind'),
+])
+def test_currency_release_calendar_withholds_old_fixing_signals(retrieved, now, expected):
+    points = [{'date': '2026-09-11', 'value': 1}, {'date': '2026-11-11', 'value': 1},
+              {'date': '2026-12-11', 'value': 1.1}]
+    signal, source, _ = macro_watch._currency_watch('USD', 'US dollar',
+        {'points': points, 'url': 'https://example.test'},
+        datetime.fromisoformat(retrieved), datetime.fromisoformat(now))
+    assert source['retrieval_status'] == 'success'
+    assert source['observation_status'] == 'current'
+    assert source['publication_status'] == expected
+    assert source['status'] == signal['data_status'] == expected
+    assert signal['status'] == ('watch' if expected == 'current' else 'not evaluated')
+    assert signal['latest'] == (1.1 if expected == 'current' else None)

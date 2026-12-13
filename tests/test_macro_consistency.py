@@ -102,7 +102,7 @@ class MacroConsistency(unittest.TestCase):
         self.assert_warning(data, 'portwatch:chokepoint1')
 
     def test_degraded_sources_remain_unevaluated_with_optional_history(self):
-        for status in ('unavailable', 'late', 'invalid'):
+        for status in ('unavailable', 'late', 'invalid', 'expected_release_missing', 'snapshot_behind'):
             for retained in (True, False):
                 data = bundle()
                 source, watch = data['sources'][0], data['watches']['currencies'][0]
