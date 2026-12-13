@@ -19,6 +19,7 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'engine'))
 from ecb_calendar import assess_publication
+from macro_sources import SOURCE_REGISTRY, assess_domain_health
 EXPECTED_FEEDS = 77
 MIN_LIVE_FEEDS = 65
 MAX_SNAPSHOT_HOURS = 36
@@ -373,6 +374,10 @@ MACRO_BUDGETS = {
     **{'currency:' + code: 5 for code in ('USD', 'JPY', 'GBP', 'CHF', 'CNY', 'AUD')},
     **{'portwatch:chokepoint' + n: 14 for n in ('1', '2', '6')},
     'climate:global': 7,
+    'debt:us': 5,
+    'flows:tic': 120,
+    'trade:exports': 120,
+    'trade:imports': 120,
 }
 
 
@@ -699,6 +704,117 @@ def check_macro_consistency(report, read):
                {'problems': problems, 'unverified_currency_comparisons': unverified_comparisons,
                 'unverified_shipping_years': unverified_shipping})
 
+
+def check_macro_governance(report, read):
+    """Validate the public source contract and per-domain release quorums."""
+    problems, degraded = {}, {}
+    try:
+        payload = json.loads(read('macro-watch.json'))
+        sources = payload['sources']
+        registry = payload['source_registry']
+        advertised = payload['domain_health']
+        if not isinstance(sources, list) or not isinstance(registry, dict) or not isinstance(advertised, dict):
+            raise ValueError('invalid source-governance inventory')
+        by_id = {}
+        for source in sources:
+            if not isinstance(source, dict) or not isinstance(source.get('id'), str):
+                raise ValueError('invalid source record')
+            if source['id'] in by_id:
+                raise ValueError('duplicate source')
+            by_id[source['id']] = source
+        if set(registry) != set(SOURCE_REGISTRY) or set(by_id) != set(SOURCE_REGISTRY):
+            raise ValueError('source registry and published source inventory differ')
+        for source_id, expected in SOURCE_REGISTRY.items():
+            registered = registry.get(source_id)
+            source = by_id.get(source_id)
+            if not isinstance(registered, dict) or not isinstance(source, dict):
+                raise ValueError('source metadata missing')
+            for field in ('domain', 'publisher', 'source_url', 'cadence', 'expected_lag_days',
+                          'freshness_budget_days', 'revision_policy', 'reuse_status'):
+                if registered.get(field) != expected.get(field) or source.get(field) != expected.get(field):
+                    raise ValueError('source metadata differs from registry')
+        calculated = assess_domain_health(sources)
+        if set(advertised) != set(calculated):
+            raise ValueError('domain health inventory differs from registered domains')
+        for domain, result in calculated.items():
+            actual = advertised.get(domain)
+            if not isinstance(actual, dict) or any(actual.get(key) != value for key, value in result.items()):
+                problems[domain] = 'published quorum does not match source states'
+            elif not result['quorum_met']:
+                degraded[domain] = {'current_sources': result['current_sources'],
+                                    'source_count': result['source_count'],
+                                    'minimum_current': result['minimum_current']}
+
+        watches = payload['watches']
+        histories = payload['series']
+        context_domains = (
+            ('sovereign_debt', 'debt:us', 'sovereign_debt', ('total_public_debt', 'debt_held_by_public')),
+            ('capital_flows', 'flows:tic', 'capital_flows',
+             ('total_net_inflows_millions', 'private_net_inflows_millions', 'official_net_inflows_millions')),
+        )
+        for domain, source_id, history_key, value_keys in context_domains:
+            rows = watches.get(domain)
+            points = histories.get(history_key)
+            if not isinstance(rows, list) or len(rows) != 1 or not isinstance(points, list):
+                problems[domain] = 'context series or history missing'
+                continue
+            source, watch = by_id[source_id], rows[0]
+            dates = [datetime.strptime(point['date'], '%Y-%m-%d').date() for point in points]
+            if dates != sorted(set(dates)) or any(day > report.now.date() for day in dates):
+                problems[domain] = 'history dates are invalid'
+                continue
+            if watch.get('source_id') != source_id or watch.get('data_status') != source.get('status'):
+                problems[domain] = 'watch and source status disagree'
+            elif points and (watch.get('observed_at') != points[-1]['date']
+                             or source.get('latest_observation') != points[-1]['date']):
+                problems[domain] = 'latest observation dates disagree'
+            elif not points and (watch.get('observed_at') is not None or source.get('latest_observation') is not None):
+                problems[domain] = 'observation date has no history'
+            for key in value_keys:
+                expected_value = points[-1].get(key) if points and source.get('status') == 'current' else None
+                value = watch.get(key)
+                if expected_value is None:
+                    if value is not None:
+                        problems[domain] = 'noncurrent source is displayed as current'
+                elif not number(value) or not math.isclose(value, expected_value, rel_tol=1e-8, abs_tol=1e-8):
+                    problems[domain] = 'displayed value differs from source history'
+
+        trade_rows = watches.get('trade')
+        trade_histories = histories.get('trade')
+        if not isinstance(trade_rows, list) or not isinstance(trade_histories, dict):
+            problems['trade'] = 'trade context or history missing'
+        else:
+            if sorted(row.get('source_id') for row in trade_rows if isinstance(row, dict)) != ['trade:exports', 'trade:imports']:
+                problems['trade'] = 'missing, duplicate or unexpected trade watches'
+            for kind in ('exports', 'imports'):
+                source_id, points = f'trade:{kind}', trade_histories.get(kind)
+                matching = [row for row in trade_rows if isinstance(row, dict) and row.get('source_id') == source_id]
+                if len(matching) != 1 or not isinstance(points, list):
+                    problems['trade'] = 'trade series or history missing'
+                    continue
+                source, watch = by_id[source_id], matching[0]
+                dates = [datetime.strptime(point['date'], '%Y-%m-%d').date() for point in points]
+                if dates != sorted(set(dates)) or any(day > report.now.date() for day in dates):
+                    problems['trade'] = 'trade history dates are invalid'
+                    continue
+                if watch.get('data_status') != source.get('status'):
+                    problems['trade'] = 'trade watch and source status disagree'
+                elif points and (watch.get('observed_at') != points[-1]['date']
+                                 or source.get('latest_observation') != points[-1]['date']):
+                    problems['trade'] = 'trade observation dates disagree'
+                else:
+                    expected_value = points[-1].get('value_millions') if points and source.get('status') == 'current' else None
+                    value = watch.get('value_millions')
+                    if expected_value is None and value is not None:
+                        problems['trade'] = 'noncurrent trade source is displayed as current'
+                    elif expected_value is not None and (not number(value) or not math.isclose(value, expected_value, rel_tol=1e-8, abs_tol=1e-8)):
+                        problems['trade'] = 'trade value differs from source history'
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError):
+        problems['payload'] = 'invalid or missing source-governance payload'
+    report.add('remote.macro_watch.governance', 'FAIL' if problems else 'WARN' if degraded else 'PASS',
+               'Source registry and domain-specific release quorums are internally consistent',
+               {'problems': problems, 'domains_below_quorum': degraded})
+
 def check_remote(report, site_url, get=fetch, required=False, expected_manifest_sha256=None):
     if not site_url:
         report.add('remote.config', 'FAIL' if required else 'WARN',
@@ -744,6 +860,7 @@ def check_remote(report, site_url, get=fetch, required=False, expected_manifest_
                    expected_manifest_sha256=expected_manifest_sha256)
     check_macro_sources(report, read)
     check_macro_consistency(report, read)
+    check_macro_governance(report, read)
 
 
 def main(argv=None):
