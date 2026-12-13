@@ -238,14 +238,14 @@ for (const [label, now, retrieved, publication, expectedSignal, observed='2026-1
     await expect(row.getByRole('cell').nth(1)).toHaveText(expectedSignal);
     await expect(row.getByRole('cell').nth(4)).toHaveText(publication === 'expected_release_missing' ? 'Expected fixing missing' : publication === 'snapshot_behind' ? 'Snapshot predates deadline' : publication);
     const source=page.getByRole('row').filter({has:page.getByRole('cell',{name:'ECB daily euro reference rates',exact:true})});
-    await expect(source.getByRole('cell').nth(3)).toHaveText(observed);
+    await expect(source.getByRole('cell').nth(5)).toHaveText(observed);
     await expect(source.getByRole('cell',{name:'success',exact:true})).toBeVisible();
-    // Publication status is column8 (zero-based); observation status may also be 'current'.
-    await expect(source.getByRole('cell').nth(8)).toHaveText(publication);
-    await expect(source.getByRole('cell').nth(11)).toHaveText(missed || '—');
+    // Publication status is column10 (zero-based); observation status may also be 'current'.
+    await expect(source.getByRole('cell').nth(10)).toHaveText(publication);
+    await expect(source.getByRole('cell').nth(13)).toHaveText(missed || '—');
     if (label === 'retained Monday failure after Tuesday deadline') {
-      await expect(source.getByRole('cell').nth(9)).toHaveText('2026-12-15');
-      await expect(source.getByRole('cell').nth(12)).toHaveText('2026-12-14T17:00:00.000Z');
+      await expect(source.getByRole('cell').nth(11)).toHaveText('2026-12-15');
+      await expect(source.getByRole('cell').nth(14)).toHaveText('2026-12-14T17:00:00.000Z');
     }
   });
 }
