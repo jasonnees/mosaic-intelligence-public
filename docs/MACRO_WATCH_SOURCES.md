@@ -10,8 +10,8 @@ Macro Watch separates source retrieval, observation freshness, publication timin
 | Shipping | IMF PortWatch Suez, Panama, Bosporus, Bab el-Mandeb, Malacca, Hormuz, Cape of Good Hope and Taiwan Strait | Daily / about 7 days | 14 days | 5 of 8 | AIS-derived estimates may be revised; confirm IMF reuse terms. Concurrent Suez weakness and Cape strength are labeled a possible rerouting pattern, not proof of causality. |
 | Climate | Copernicus Climate Pulse global daily air-temperature anomaly | Daily / about 2 days | 7 days | 1 of 1 | Recent observations can be preliminary or revised; retain attribution. |
 | Sovereign debt | U.S. Treasury Debt to the Penny and marketable securities auction results | Business days and several auctions weekly | 5 and 7 days | 1 of 2 sources | U.S. federal debt and auction context only; public Treasury data with attribution. |
-| Capital flows | U.S. Treasury TIC total, private and official net foreign inflows | Monthly / about 45 days | 120 days | 1 of 1 | U.S. cross-border portfolio flows; excludes direct investment and can be revised. |
-| Trade | BEA balance-of-payments goods and services exports/imports via FRED (`BOPTEXP`, `BOPTIMP`) | Monthly / about 45 days | 120 days | 2 of 2 | U.S. trade only; BEA revisions replace the latest series values and FRED requests citation. |
+| Capital flows | U.S. Treasury TIC total, private and official net foreign inflows; estimated foreign Treasury holdings by reported country | Monthly / about 45 days | 75 days | 1 of 2 | Country holdings include the top reported country estimates and grand total. Custody location can differ from beneficial ownership; holdings changes are not proof of selling or intent. |
+| Trade | BEA balance-of-payments goods and services exports/imports via FRED (`BOPTEXP`, `BOPTIMP`) | Monthly / about 45 days | 75 days | 2 of 2 | U.S. trade only; BEA revisions replace the latest series values and FRED requests citation. |
 
 Publisher pages and machine-readable endpoints:
 
@@ -21,6 +21,7 @@ Publisher pages and machine-readable endpoints:
 - Treasury Debt to the Penny: <https://fiscaldata.treasury.gov/datasets/debt-to-the-penny/debt-to-the-penny/>
 - Treasury marketable securities auctions: <https://fiscaldata.treasury.gov/datasets/treasury-securities-auctions-data/>
 - Treasury TIC monthly history: <https://ticdata.treasury.gov/resource-center/data-chart-center/tic/Documents/npr_history.txt>
+- Treasury major foreign holders of Treasury securities: <https://ticdata.treasury.gov/resource-center/data-chart-center/tic/Documents/slt_table5.txt>
 - FRED / BEA exports: <https://fred.stlouisfed.org/series/BOPTEXP>
 - FRED / BEA imports: <https://fred.stlouisfed.org/series/BOPTIMP>
 
