@@ -207,3 +207,33 @@ def test_currency_comparison_allows_weekend_but_limits_gap():
     assert macro_watch._prior_point(points, 30)['date'] == '2026-11-06'
     points[0]['date'] = '2026-11-05'
     assert macro_watch._prior_point(points, 30) is None
+
+
+@pytest.mark.parametrize('has30,has90,move,expected', [
+    (True, False, 1.01, 'not evaluated'),
+    (False, True, 1.01, 'not evaluated'),
+    (True, True, 1.01, 'no signal'),
+    (True, False, 1.10, 'watch'),
+    (False, True, 1.10, 'watch'),
+    (False, False, 1.10, 'not evaluated'),
+])
+def test_currency_partial_coverage_cannot_clear_watch(has30, has90, move, expected):
+    points = []
+    if has90:
+        points.append({'date': '2026-09-11', 'value': 1.0})
+    if has30:
+        points.append({'date': '2026-11-11', 'value': 1.0})
+    points.append({'date': '2026-12-11', 'value': move})
+    now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+    signal, _, _ = macro_watch._currency_watch(
+        'USD', 'US dollar', {'points': points, 'url': 'https://example.test'}, now, now)
+    assert signal['status'] == expected
+
+
+@pytest.mark.parametrize('value,expected', [
+    (-7, []), (0, [0.0]), (12, [12.0]), (float('nan'), []),
+    (float('inf'), []), ('invalid', []),
+])
+def test_shipping_counts_must_be_nonnegative_finite(value, expected):
+    points = macro_watch._normalise_port_rows([{'date': '2026-12-11', 'n_total': value}])
+    assert [p['value'] for p in points] == expected

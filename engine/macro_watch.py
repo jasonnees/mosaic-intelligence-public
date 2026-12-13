@@ -141,7 +141,7 @@ def _currency_watch(currency, name, result, retrieved, now):
     current = fresh_status == "current"
     flags = [abs(changes[k]) >= (4 if "30d" in k else 8)
              for k in ("change_30d_pct", "change_90d_pct") if changes[k] is not None]
-    watch = "watch" if current and any(flags) else "no signal" if current and flags else "not evaluated"
+    watch = "watch" if current and any(flags) else "no signal" if current and len(flags) == 2 else "not evaluated"
     return {
         "id": currency, "source_id": f"currency:{currency}", "name": name, "quote": f"{currency} per EUR",
         "latest": latest["value"] if latest and current else None,
@@ -215,7 +215,7 @@ def _normalise_port_rows(rows):
             else:
                 stamp = pd.to_datetime(raw_date, utc=True, errors="coerce")
             value = float(raw_value)
-            if pd.notna(stamp) and math.isfinite(value):
+            if pd.notna(stamp) and math.isfinite(value) and value >= 0:
                 output.append({"date": stamp.date().isoformat(), "value": value})
         except (TypeError, ValueError, OverflowError):
             continue
