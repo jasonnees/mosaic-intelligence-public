@@ -317,3 +317,68 @@ def test_healthy_manifest_has_no_failure_diagnostics():
     assert result['status'] == 'PASS'
     assert result['details']['failure_details'] == []
     assert result['details']['failure_details_omitted'] == 0
+
+
+@pytest.mark.parametrize('mode', ['match', 'old_release', 'same_date_different_inventory', 'corrupt_data', 'missing_manifest'])
+def test_expected_release_preserves_independent_integrity_checks(mode):
+    files = bundle()
+    expected = hashlib.sha256(files['manifest.json']).hexdigest()
+    if mode in ('old_release', 'same_date_different_inventory'):
+        intended = json.loads(files['manifest.json'])
+        if mode == 'old_release':
+            intended['generated'] = (NOW + timedelta(minutes=1)).isoformat()
+        else:
+            intended['files']['series/S0.json'] = '0' * 64
+        expected = hashlib.sha256(json.dumps(intended).encode()).hexdigest()
+    if mode == 'corrupt_data':
+        files['history.json'] += b' '
+    if mode == 'missing_manifest':
+        del files['manifest.json']
+    reads = []
+    def read(name):
+        reads.append(name)
+        return files[name]
+    report = health.Report(NOW)
+    health.inspect_bundle(report, 'remote', read, expected_manifest_sha256=expected)
+    assert reads.count('manifest.json') == 1
+    assert gate(report, '.release.expected')['status'] == ('PASS' if mode in ('match', 'corrupt_data') else 'FAIL')
+    if mode in ('old_release', 'same_date_different_inventory'):
+        assert gate(report, '.manifest.integrity')['status'] == 'PASS'
+        assert gate(report, '.release.consistency')['status'] == 'PASS'
+    if mode == 'corrupt_data':
+        assert gate(report, '.manifest.integrity')['status'] == 'FAIL'
+    if mode != 'match':
+        assert report.payload()['alert_required']
+
+
+@pytest.mark.parametrize('content', [None, b'private malformed content', b'[]', b'{"files": {}}'])
+def test_invalid_expected_manifest_is_structured_failure(tmp_path, monkeypatch, content):
+    intended = tmp_path / 'private-path.json'
+    if content is not None:
+        intended.write_bytes(content)
+    output = tmp_path / 'report.json'
+    monkeypatch.setattr(health, 'check_remote', lambda *a, **k: None)
+    assert health.main(['--remote-only', '--expected-manifest', str(intended), '--report', str(output)]) == 1
+    report = json.loads(output.read_text())
+    assert report['alert_required']
+    assert report['gates'][0]['id'] == 'remote.release.expected_input'
+    assert 'private' not in output.read_text()
+
+
+def test_expected_manifest_cli_requires_remote_and_passes_digest(tmp_path, monkeypatch):
+    raw = bundle()['manifest.json']
+    intended = tmp_path / 'manifest.json'
+    intended.write_bytes(raw)
+    observed = {}
+    def remote(report, site_url, **kwargs):
+        observed.update(kwargs)
+        health.check_snapshot(report, 'test', catalog())
+    monkeypatch.setattr(health, 'check_remote', remote)
+    health.main(['--remote-only', '--expected-manifest', str(intended), '--report', str(tmp_path / 'report.json')])
+    assert observed == {'required': True, 'expected_manifest_sha256': hashlib.sha256(raw).hexdigest()}
+
+
+def test_normal_bundle_check_does_not_require_expected_manifest():
+    report = health.Report(NOW)
+    health.inspect_bundle(report, 'remote', bundle().__getitem__)
+    assert not any(g['id'] == 'remote.release.expected' for g in report.gates)

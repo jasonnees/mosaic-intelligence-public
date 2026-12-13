@@ -54,7 +54,7 @@ jobs:
         env:
           SITE_URL: ${{ vars.SITE_URL }}
         run: |
-          python scripts/check_health.py --remote-only --require-site --site-url "$SITE_URL" --report test-results/post-deploy-health.json
+          python scripts/check_health.py --remote-only --require-site --site-url "$SITE_URL" --expected-manifest web/data/manifest.json --report test-results/post-deploy-health.json
           python scripts/security_check.py --url "$SITE_URL" --output test-results/post-deploy-security.json
       - uses: actions/upload-artifact@v4
         if: always()

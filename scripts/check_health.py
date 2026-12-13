@@ -205,17 +205,26 @@ def safe_path(path):
             bool(re.fullmatch(r'[A-Za-z0-9._/-]+', path)))
 
 
-def inspect_bundle(report, scope, read, parallel=False):
+def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256=None):
     payloads = {}
+    observed_manifest_sha256 = None
     for name in ['manifest.json', 'catalog.json', 'macro.json']:
         try:
             raw = read(name)
+            if name == "manifest.json":
+                observed_manifest_sha256 = hashlib.sha256(raw).hexdigest()
             parsed = json.loads(raw)
             if not isinstance(parsed, dict):
                 raise ValueError('Expected object')
             payloads[name] = parsed
         except Exception:
             report.add(f'{scope}.{name}.read', 'FAIL', f'{name} is accessible valid JSON')
+    if expected_manifest_sha256 is not None:
+        report.add(scope + '.release.expected',
+                   'PASS' if observed_manifest_sha256 == expected_manifest_sha256 else 'FAIL',
+                   'Published manifest matches the intended deployment manifest',
+                   {'expected_sha256': expected_manifest_sha256,
+                    'actual_sha256': observed_manifest_sha256})
     catalog = payloads.get('catalog.json')
     ids = []
     if catalog:
@@ -554,7 +563,7 @@ def check_macro_consistency(report, read):
                'Macro Watch values, histories and source states agree',
                {'problems': problems, 'unverified_currency_comparisons': unverified_comparisons})
 
-def check_remote(report, site_url, get=fetch, required=False):
+def check_remote(report, site_url, get=fetch, required=False, expected_manifest_sha256=None):
     if not site_url:
         report.add('remote.config', 'FAIL' if required else 'WARN',
                    'Published-site monitoring is configured',
@@ -595,7 +604,8 @@ def check_remote(report, site_url, get=fetch, required=False):
         if name not in cached:
             cached[name] = get(base + '/data/' + name)
         return cached[name]
-    inspect_bundle(report, 'remote', read, parallel=True)
+    inspect_bundle(report, 'remote', read, parallel=True,
+                   expected_manifest_sha256=expected_manifest_sha256)
     check_macro_sources(report, read)
     check_macro_consistency(report, read)
 
@@ -606,12 +616,27 @@ def main(argv=None):
     parser.add_argument('--site-url', default='')
     parser.add_argument('--require-site', action='store_true')
     parser.add_argument('--remote-only', action='store_true')
+    parser.add_argument('--expected-manifest', type=Path,
+                        help='Local manifest from this deployment; require exact remote SHA-256 match')
     parser.add_argument('--report', type=Path, default=ROOT / 'test-results/health.json')
     args = parser.parse_args(argv)
     report = Report()
+    expected_digest = None
+    if args.expected_manifest is not None:
+        try:
+            raw = args.expected_manifest.read_bytes()
+            manifest = json.loads(raw)
+            if not isinstance(manifest, dict) or not isinstance(manifest.get('files'), dict) or not manifest['files']:
+                raise ValueError('Invalid intended manifest')
+            expected_digest = hashlib.sha256(raw).hexdigest()
+        except (OSError, ValueError, TypeError):
+            report.add('remote.release.expected_input', 'FAIL',
+                       'Intended deployment manifest is readable valid JSON with a nonempty file inventory')
     if not args.remote_only:
         check_local(report, args.data_dir)
-    check_remote(report, args.site_url, required=args.require_site)
+    check_remote(report, args.site_url,
+                 required=args.require_site or args.expected_manifest is not None,
+                 expected_manifest_sha256=expected_digest)
     payload = report.payload()
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(payload, indent=2) + '\n')
