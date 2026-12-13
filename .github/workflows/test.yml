@@ -16,7 +16,10 @@ jobs:
         with:
           node-version: '24'
       - run: python -m pip install -r requirements-lock.txt
-      - run: python -m pytest -q
+      - name: Run Macro Watch feed, freshness, and JSON export checks
+        run: python -m pytest tests/test_macro_watch.py -q
+      - name: Run full Python test suite
+        run: python -m pytest -q
       - run: python scripts/build_parity_fixtures.py
       - run: node --test tests/*.test.mjs
 

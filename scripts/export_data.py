@@ -36,6 +36,7 @@ def export(output, offline=False):
     from macro_components import (fetch_cpi, fetch_gdp, cpi_periods,
                                   MacroData, CPI_GROUPS, CPI_DETAIL, CPI_WEIGHTS, GDP_ROWS, GDP_STACK)
     from cpi_approximation import approximate_october_2025, current_cpi_estimate, SOURCE, METHOD
+    from macro_watch import build_macro_watch
     now = datetime.now(timezone.utc)
     generated = now.isoformat()
     service = RiskDataService()
@@ -97,8 +98,18 @@ def export(output, offline=False):
                     'periods': period_records(cpi_periods(approximated, cpi.frame)) if provenance else {}}},
         'gdp': {'source': gdp.source, 'errors': gdp.errors, 'retrieved': gdp.retrieved,
                 'rows': GDP_ROWS, 'stack': GDP_STACK, 'points': records(gdp.frame, index=True)}})
+    if offline:
+        macro_watch = {'schema': 1, 'generated': generated, 'sources': [],
+                       'watches': {'currencies': [], 'shipping': [], 'climate': []},
+                       'series': {'currencies': {}, 'shipping': {}, 'climate': {}},
+                       'method_note': 'Offline preview: live global macro sources were not fetched.'}
+    else:
+        macro_watch = build_macro_watch(now)
+    write(output / 'macro-watch.json', macro_watch)
     good = sum(row['live_ok'] is True for row in indicators)
     manifest = {'schema': 1, 'generated': generated, 'live_feeds': good, 'total_feeds': len(indicators),
+                'macro_watch_sources_current': sum(s.get('status') == 'current' for s in macro_watch['sources']),
+                'macro_watch_sources_total': len(macro_watch['sources']),
                 'files': {str(p.relative_to(output)): hashlib.sha256(p.read_bytes()).hexdigest()
                           for p in sorted(output.rglob('*.json')) if p.name != 'manifest.json'}}
     write(output / 'manifest.json', manifest)
