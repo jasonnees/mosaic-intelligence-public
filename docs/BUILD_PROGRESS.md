@@ -11,12 +11,15 @@ Public-source expansion does not authorize account or infrastructure permission 
 
 Code/preview checks, production payload checks, rendered production checks and scheduled monitoring are separate evidence scopes. A merged PR or passing preview does not establish production recovery.
 
+- PR41: partial currency comparisons cannot clear a watch; valid triggered horizons still flag it. Negative shipping transit counts are excluded; zero remains valid.
+
 ## Current work
-- Partial currency comparisons cannot clear a watch; valid triggered horizons still flag it.
-- Negative shipping transit counts are excluded; zero remains valid.
+- Independent Macro Watch consistency checks validate complete watch inventory, source mapping/status, unique ascending nonfuture finite histories, and matching source/history/card dates and values.
+- Shipping/climate displayed means must match seven complete calendar dates. Degraded or incomplete windows remain unevaluated with null displayed means.
+- Semantic issues raise a domain warning without changing the core feed quorum or blocking unrelated deployment. Historical seasonal baselines are not recomputed from truncated published histories.
 
 ## Next reliability and quality increments
-1. Validate watch/history/source consistency independently of source status metadata.
+1. Extend comparison integrity to FX denominators and evaluation rules.
 2. Publish shipping seasonal baseline years/sample counts; make insufficient seasonal coverage explicit.
 3. Show comparison coverage and preliminary climate status in the UI.
 4. Build a publisher/source registry including dataset identifier, units, attribution, rights evidence, observation cadence, publication cadence/lag, revisions and known breaks.
@@ -26,3 +29,10 @@ BIS central-bank policy rates are a candidate next domain, not sovereign bond yi
 
 ## Overnight operating boundary
 Autonomous engineering authorized through December 13, 2026 at 06:00 America/Chicago. Push and merge only after appropriate local and GitHub test/security/desktop-mobile validation. No manual workflow dispatch, infrastructure scripts, credential/permission changes or changes to other watches. Use the 06:00 run for a final evidence-based summary.
+
+
+## Verification baseline for this iteration
+- Main before changes: PR41, `e6e23731153886e48eaaad1d7baaf887e41fc7e1`.
+- Push deployment [49051690057](https://github.com/jasonnees/mosaic-intelligence-public/actions/runs/49051690057) published both production hostnames at 2026-12-13 01:35:15 UTC; same-target remote health at 01:35:19 UTC recorded 28 PASS, 0 WARN, 0 FAIL.
+- Pre-change production Macro Watch snapshot generated 01:35:04 UTC passed the initial independent consistency check at 02:00:54 UTC. This is payload evidence only.
+- The prior direct desktop Overview/Macro Watch spot check at approximately 01:48 UTC remains separate from deployed desktop/mobile scheduled battery evidence; this change does not alter the UI or establish a new browser verification.
