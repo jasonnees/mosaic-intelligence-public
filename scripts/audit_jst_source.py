@@ -110,6 +110,7 @@ def audit(path: Path, sha256: str) -> dict:
         "distinct_years": int(years.nunique()),
         "duplicate_country_year_rows": duplicate_keys,
         "numeric_series_count": len(data_cols),
+        "numeric_series_names": [str(c) for c in data_cols],
         "coverage_by_series": coverage,
     }
 
@@ -147,6 +148,7 @@ def main() -> int:
     ]
     summary_text = "\n".join(summary) + "\n"
     print(summary_text, flush=True)
+    print("Numeric series headers: " + " | ".join(report["numeric_series_names"]), flush=True)
     if args.summary:
         with args.summary.open("a", encoding="utf-8") as target:
             target.write(summary_text)
