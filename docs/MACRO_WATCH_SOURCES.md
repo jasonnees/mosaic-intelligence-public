@@ -9,7 +9,7 @@ Macro Watch separates source retrieval, observation freshness, publication timin
 | Currencies | ECB daily euro reference rates for USD, JPY, GBP, CHF, CNY, AUD, TRY, BRL, ZAR, INR, MXN and KRW; cross-calculated to USD | Working days / 1 day | 5 days | 8 of 12 | ECB publisher terms apply; rates may be revised. Cross rates divide local-currency-per-EUR by same-day USD-per-EUR; broad USD moves can affect many pairs together. |
 | Shipping | IMF PortWatch Suez, Panama, Bosporus, Bab el-Mandeb, Malacca, Hormuz, Cape of Good Hope and Taiwan Strait | Daily / about 7 days | 14 days | 5 of 8 | AIS-derived estimates may be revised; confirm IMF reuse terms. Concurrent Suez weakness and Cape strength are labeled a possible rerouting pattern, not proof of causality. |
 | Climate | Copernicus Climate Pulse global daily air-temperature anomaly | Daily / about 2 days | 7 days | 1 of 1 | Recent observations can be preliminary or revised; retain attribution. |
-| Sovereign debt | U.S. Treasury Fiscal Data, Debt to the Penny | Business days / about 1 day | 5 days | 1 of 1 | U.S. federal debt only; government source attribution is shown. |
+| Sovereign debt | U.S. Treasury Debt to the Penny and marketable securities auction results | Business days and several auctions weekly | 5 and 7 days | 1 of 2 sources | U.S. federal debt and auction context only; public Treasury data with attribution. |
 | Capital flows | U.S. Treasury TIC total, private and official net foreign inflows | Monthly / about 45 days | 120 days | 1 of 1 | U.S. cross-border portfolio flows; excludes direct investment and can be revised. |
 | Trade | BEA balance-of-payments goods and services exports/imports via FRED (`BOPTEXP`, `BOPTIMP`) | Monthly / about 45 days | 120 days | 2 of 2 | U.S. trade only; BEA revisions replace the latest series values and FRED requests citation. |
 
@@ -19,6 +19,7 @@ Publisher pages and machine-readable endpoints:
 - IMF PortWatch: <https://portwatch.imf.org/>
 - Copernicus Climate Pulse: <https://pulse.climate.copernicus.eu/>
 - Treasury Debt to the Penny: <https://fiscaldata.treasury.gov/datasets/debt-to-the-penny/debt-to-the-penny/>
+- Treasury marketable securities auctions: <https://fiscaldata.treasury.gov/datasets/treasury-securities-auctions-data/>
 - Treasury TIC monthly history: <https://ticdata.treasury.gov/resource-center/data-chart-center/tic/Documents/npr_history.txt>
 - FRED / BEA exports: <https://fred.stlouisfed.org/series/BOPTEXP>
 - FRED / BEA imports: <https://fred.stlouisfed.org/series/BOPTIMP>
@@ -38,4 +39,4 @@ Mosaic Income is noncommercial. Noncommercial status does not waive publisher te
 - Domain `degraded`: some source is current, but the domain's quorum is not met.
 - Domain `unavailable`: no source in the domain is current.
 
-These quorums indicate whether a panel has enough current inputs to remain useful. They are not crisis thresholds. Debt, flows and trade are context series with no alert threshold in this release. Revised values replace prior exports; first-published vintage storage and alert calibration remain future work.
+These quorums indicate whether a panel has enough current inputs to remain useful. They are not crisis thresholds. Debt, auction yields, bid-to-cover ratios, flows and trade are context series with no alert threshold in this release. Auction metrics vary by security type and term; do not compare unlike offerings as a single stress scale. Revised values replace prior exports; first-published vintage storage and alert calibration remain future work.

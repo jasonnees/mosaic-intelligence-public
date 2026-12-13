@@ -17,8 +17,12 @@ def sample_payload():
         "source_registry": SOURCE_REGISTRY,
         "domain_health": assess_domain_health(sources),
         "watches": {
-            "sovereign_debt": [{"source_id": "debt:us", "data_status": "current", "observed_at": observed,
-                                  "total_public_debt": 38.0, "debt_held_by_public": 30.0}],
+            "sovereign_debt": [
+                {"source_id": "debt:us", "data_status": "current", "observed_at": observed,
+                 "total_public_debt": 38.0, "debt_held_by_public": 30.0},
+                {"source_id": "debt:auctions", "data_status": "current", "observed_at": observed,
+                 "latest_high_yield_pct": 4.3, "latest_bid_to_cover_ratio": 2.8},
+            ],
             "capital_flows": [{"source_id": "flows:tic", "data_status": "current", "observed_at": observed,
                                 "total_net_inflows_millions": 100.0, "private_net_inflows_millions": 80.0,
                                 "official_net_inflows_millions": 20.0}],
@@ -29,6 +33,8 @@ def sample_payload():
         },
         "series": {
             "sovereign_debt": [{"date": observed, "total_public_debt": 38.0, "debt_held_by_public": 30.0}],
+            "treasury_auctions": [{"date": observed, "security_type": "Note", "security_term": "10-Year",
+                                   "high_yield_pct": 4.3, "bid_to_cover_ratio": 2.8}],
             "capital_flows": [{"date": observed, "total_net_inflows_millions": 100.0,
                                "private_net_inflows_millions": 80.0, "official_net_inflows_millions": 20.0}],
             "trade": {"exports": [{"date": observed, "value_millions": 300.0}],

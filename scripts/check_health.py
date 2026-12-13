@@ -375,6 +375,7 @@ MACRO_BUDGETS = {
     **{'portwatch:chokepoint' + n: 14 for n in ('1', '2', '3', '4', '5', '6', '7', '11')},
     'climate:global': 7,
     'debt:us': 5,
+    'debt:auctions': 7,
     'flows:tic': 120,
     'trade:exports': 120,
     'trade:imports': 120,
@@ -755,10 +756,11 @@ def check_macro_governance(report, read):
         for domain, source_id, history_key, value_keys in context_domains:
             rows = watches.get(domain)
             points = histories.get(history_key)
-            if not isinstance(rows, list) or len(rows) != 1 or not isinstance(points, list):
+            matching_rows = [row for row in rows if isinstance(row, dict) and row.get('source_id') == source_id] if isinstance(rows, list) else []
+            if len(matching_rows) != 1 or not isinstance(points, list):
                 problems[domain] = 'context series or history missing'
                 continue
-            source, watch = by_id[source_id], rows[0]
+            source, watch = by_id[source_id], matching_rows[0]
             dates = [datetime.strptime(point['date'], '%Y-%m-%d').date() for point in points]
             if dates != sorted(set(dates)) or any(day > report.now.date() for day in dates):
                 problems[domain] = 'history dates are invalid'
@@ -778,6 +780,33 @@ def check_macro_governance(report, read):
                         problems[domain] = 'noncurrent source is displayed as current'
                 elif not number(value) or not math.isclose(value, expected_value, rel_tol=1e-8, abs_tol=1e-8):
                     problems[domain] = 'displayed value differs from source history'
+
+        debt_rows = watches.get('sovereign_debt')
+        auction_watch = [row for row in debt_rows if isinstance(row, dict) and row.get('source_id') == 'debt:auctions'] if isinstance(debt_rows, list) else []
+        auction_history = histories.get('treasury_auctions')
+        if len(auction_watch) != 1 or not isinstance(auction_history, list):
+            problems['debt:auctions'] = 'auction results or history missing'
+        else:
+            source, watch = by_id['debt:auctions'], auction_watch[0]
+            dates = [datetime.strptime(point['date'], '%Y-%m-%d').date() for point in auction_history]
+            if dates != sorted(set(dates)) or any(day > report.now.date() for day in dates):
+                problems['debt:auctions'] = 'auction history dates are invalid'
+            elif watch.get('data_status') != source.get('status'):
+                problems['debt:auctions'] = 'auction watch and source status disagree'
+            elif auction_history and (watch.get('observed_at') != max(point['date'] for point in auction_history)
+                                      or source.get('latest_observation') != watch.get('observed_at')):
+                problems['debt:auctions'] = 'auction observation dates disagree'
+            elif not auction_history and (watch.get('observed_at') is not None or source.get('latest_observation') is not None):
+                problems['debt:auctions'] = 'auction observation date has no history'
+            elif source.get('status') != 'current' and any(watch.get(key) is not None for key in ('latest_high_yield_pct', 'latest_bid_to_cover_ratio')):
+                problems['debt:auctions'] = 'noncurrent auction source is displayed as current'
+            elif source.get('status') == 'current' and auction_history:
+                latest = max(auction_history, key=lambda point: (point['date'], point.get('security_type', ''), point.get('security_term', '')))
+                for target, field in (('latest_high_yield_pct', 'high_yield_pct'), ('latest_bid_to_cover_ratio', 'bid_to_cover_ratio')):
+                    expected = latest.get(field)
+                    value = watch.get(target)
+                    if expected is None and value is not None or expected is not None and (not number(value) or not math.isclose(value, expected, rel_tol=1e-8, abs_tol=1e-8)):
+                        problems['debt:auctions'] = 'displayed auction result differs from source history'
 
         trade_rows = watches.get('trade')
         trade_histories = histories.get('trade')

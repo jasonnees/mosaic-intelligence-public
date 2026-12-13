@@ -48,6 +48,35 @@ def test_suez_cape_joint_move_is_a_possible_pattern_not_proof():
     assert macro_watch._shipping_route_patterns(signals)[0]["status"] == "not evaluated"
 
 
+
+def test_treasury_auction_parser_uses_completed_records_and_sorts():
+    payload = {"data": [
+        {"comp_auction_close_date": "2026-12-11", "security_type": "Note", "security_term": "10-Year", "high_yield": "4.3", "bid_to_cover_ratio": "2.8"},
+        {"comp_auction_close_date": "2026-12-10", "security_type": "Bill", "security_term": "4-Week", "high_yield": None, "bid_to_cover_ratio": "3.1"},
+        {"comp_auction_close_date": "2026-12-12", "security_type": "Note", "security_term": "Upcoming", "high_yield": None, "bid_to_cover_ratio": None},
+        {"comp_auction_close_date": "bad", "security_type": "Note", "security_term": "bad", "high_yield": "4.0", "bid_to_cover_ratio": "2.0"},
+    ]}
+    rows = macro_watch.parse_auction_rows(payload, date(2026, 12, 11))
+    assert [row["date"] for row in rows] == ["2026-12-10", "2026-12-11"]
+    assert rows[-1]["high_yield_pct"] == pytest.approx(4.3)
+    assert rows[0]["high_yield_pct"] is None
+
+
+def test_treasury_auction_fetch_is_context_only(monkeypatch):
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    response = Mock()
+    response.json.return_value = {"data": [
+        {"comp_auction_close_date": "2026-12-11", "security_type": "Note", "security_term": "10-Year",
+         "high_yield": "4.3", "bid_to_cover_ratio": "2.8"}
+    ]}
+    monkeypatch.setattr(macro_watch, "_get", lambda *args, **kwargs: response)
+    watch, source, points = macro_watch._fetch_treasury_auctions(now)
+    assert source["id"] == "debt:auctions"
+    assert watch["status"] == "context"
+    assert watch["latest_bid_to_cover_ratio"] == pytest.approx(2.8)
+    assert len(points) == 1
+
+
 def test_ecb_csv_parsing_and_currency_threshold():
     response = Mock()
     response.text = (

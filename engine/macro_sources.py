@@ -39,6 +39,13 @@ SOURCE_REGISTRY = {
         "freshness_budget_days": 5, "revision_policy": "Latest official observations are used; corrections may replace values.",
         "reuse_status": "U.S. government public data; cite U.S. Treasury.",
     },
+    "debt:auctions": {
+        "domain": "sovereign_debt", "publisher": "U.S. Treasury Fiscal Data",
+        "source_url": "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/od/treasury_securities_auctions_v2",
+        "cadence": "Several auctions per week", "expected_lag_days": 1,
+        "freshness_budget_days": 7, "revision_policy": "Treasury may correct published auction records.",
+        "reuse_status": "U.S. government public data; cite U.S. Treasury.",
+    },
     "flows:tic": {
         "domain": "capital_flows", "publisher": "U.S. Treasury TIC",
         "source_url": "https://ticdata.treasury.gov/resource-center/data-chart-center/tic/Documents/npr_history.txt",
@@ -66,7 +73,7 @@ DOMAIN_QUORUMS = {
     "currencies": {"minimum_current": 8, "meaning": "At least eight of twelve USD-normalized currency series."},
     "shipping": {"minimum_current": 5, "meaning": "At least five of eight tracked chokepoints; Suez and Cape are separately required for the diversion screen."},
     "climate": {"minimum_current": 1, "meaning": "Global anomaly source is current."},
-    "sovereign_debt": {"minimum_current": 1, "meaning": "U.S. debt source is current."},
+    "sovereign_debt": {"minimum_current": 1, "meaning": "At least one of the U.S. debt-stock and auction sources is current."},
     "capital_flows": {"minimum_current": 1, "meaning": "TIC flow source is current."},
     "trade": {"minimum_current": 2, "meaning": "Exports and imports sources are both current."},
 }

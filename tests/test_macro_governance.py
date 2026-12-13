@@ -69,12 +69,14 @@ def test_published_macro_payload_contains_registry_quorums_and_all_domains(monke
     shipping = [source(f"portwatch:{port}") for port in ("chokepoint1", "chokepoint2", "chokepoint3", "chokepoint4", "chokepoint5", "chokepoint6", "chokepoint7", "chokepoint11")]
     climate = source("climate:global")
     debt = source("debt:us")
+    auctions = source("debt:auctions")
     flows = source("flows:tic")
     trade = [source("trade:exports"), source("trade:imports")]
     monkeypatch.setattr(macro_watch, "_fetch_currencies", lambda now: ([], currencies, {}))
     monkeypatch.setattr(macro_watch, "_shipping_watch", lambda now: ([], shipping, {}))
     monkeypatch.setattr(macro_watch, "_fetch_climate", lambda now: ({}, climate, []))
     monkeypatch.setattr(macro_watch, "_fetch_debt", lambda now: ({}, debt, []))
+    monkeypatch.setattr(macro_watch, "_fetch_treasury_auctions", lambda now: ({}, auctions, []))
     monkeypatch.setattr(macro_watch, "_fetch_tic", lambda now: ({}, flows, []))
     monkeypatch.setattr(macro_watch, "_fetch_trade", lambda now: ([], trade, {}))
     payload = macro_watch.build_macro_watch()
