@@ -41,10 +41,12 @@ def test_source_registry_has_policy_for_every_published_domain():
 def test_domain_quorums_isolate_source_failures():
     sources = [
         {"id": f"currency:{code}", "domain": "currencies", "status": "current"}
-        for code in ("USD", "JPY", "GBP", "AUD")
+        for code in ("USD", "JPY", "GBP", "AUD", "CHF", "CNY", "TRY", "BRL")
     ] + [
-        {"id": "currency:CHF", "domain": "currencies", "status": "unavailable"},
-        {"id": "currency:CNY", "domain": "currencies", "status": "late"},
+        {"id": "currency:ZAR", "domain": "currencies", "status": "unavailable"},
+        {"id": "currency:INR", "domain": "currencies", "status": "late"},
+        {"id": "currency:MXN", "domain": "currencies", "status": "late"},
+        {"id": "currency:KRW", "domain": "currencies", "status": "late"},
         {"id": "debt:us", "domain": "sovereign_debt", "status": "unavailable"},
         {"id": "flows:tic", "domain": "capital_flows", "status": "current"},
         {"id": "trade:exports", "domain": "trade", "status": "current"},
@@ -63,8 +65,8 @@ def test_published_macro_payload_contains_registry_quorums_and_all_domains(monke
     def source(source_id):
         return {"id": source_id, "domain": SOURCE_REGISTRY[source_id]["domain"], "status": "current"}
 
-    currencies = [source(f"currency:{code}") for code in ("USD", "JPY", "GBP", "CHF", "CNY", "AUD")]
-    shipping = [source(f"portwatch:{port}") for port in ("chokepoint1", "chokepoint2", "chokepoint6")]
+    currencies = [source(f"currency:{code}") for code in ("USD", "JPY", "GBP", "CHF", "CNY", "AUD", "TRY", "BRL", "ZAR", "INR", "MXN", "KRW")]
+    shipping = [source(f"portwatch:{port}") for port in ("chokepoint1", "chokepoint2", "chokepoint3", "chokepoint4", "chokepoint5", "chokepoint6", "chokepoint7", "chokepoint11")]
     climate = source("climate:global")
     debt = source("debt:us")
     flows = source("flows:tic")
