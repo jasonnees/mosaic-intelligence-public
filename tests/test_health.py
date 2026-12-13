@@ -382,3 +382,58 @@ def test_normal_bundle_check_does_not_require_expected_manifest():
     report = health.Report(NOW)
     health.inspect_bundle(report, 'remote', bundle().__getitem__)
     assert not any(g['id'] == 'remote.release.expected' for g in report.gates)
+
+
+@pytest.mark.parametrize('parallel', [False, True])
+def test_response_metadata_is_bound_to_first_mismatch_and_manifest(parallel):
+    files = bundle()
+    files['manifest.json'] = health.ResponseBytes(files['manifest.json'], {
+        'Date': 'Sun, 13 Dec 2026 07:04:47 GMT', 'Age': '0', 'CF-Cache-Status': 'DYNAMIC'})
+    calls = []
+    def read(path):
+        calls.append(path)
+        if path == 'history.json' and calls.count(path) == 1:
+            return health.ResponseBytes(b'changed', {
+                'Date': 'Sun, 13 Dec 2026 07:04:46 GMT', 'Age': '120',
+                'CF-Cache-Status': 'HIT', 'Set-Cookie': 'secret', 'Server': 'secret'})
+        return files[path]
+    report = health.Report(NOW)
+    health.inspect_bundle(report, 'remote', read, parallel=parallel)
+    result = gate(report, '.manifest.integrity')
+    assert result['status'] == 'FAIL' and result['alert'] is True
+    assert calls.count('history.json') == 1 and calls.count('manifest.json') == 1
+    assert result['details']['manifest_response'] == {
+        'date': 'Sun, 13 Dec 2026 07:04:47 GMT', 'age_seconds': 0, 'cf_cache_status': 'DYNAMIC'}
+    assert result['details']['failure_details'][0]['response'] == {
+        'date': 'Sun, 13 Dec 2026 07:04:46 GMT', 'age_seconds': 120, 'cf_cache_status': 'HIT'}
+    assert result['details']['failure_details'][0]['actual_sha256'] == hashlib.sha256(b'changed').hexdigest()
+    assert 'secret' not in json.dumps(report.payload())
+
+
+@pytest.mark.parametrize('headers', [
+    {}, {'Date': 'secret', 'Age': '-1', 'CF-Cache-Status': 'secret'},
+    {'Date': 'Sun, 13 Dec 2026 07:04:47 GMT\r\nsecret', 'Age': '9' * 1000, 'CF-Cache-Status': 'HIT\nsecret'},
+    {'Date': 'Sun, 99 Dec 2026 07:04:47 GMT', 'Age': '1.5', 'CF-Cache-Status': ['HIT']},
+    {'Date': None, 'Age': 123, 'CF-Cache-Status': None},
+])
+def test_invalid_response_metadata_is_omitted_without_affecting_bytes(headers):
+    raw = health.ResponseBytes(b'unchanged', headers)
+    assert raw == b'unchanged' and raw.response_metadata == {}
+
+
+def test_fetch_keeps_allowlisted_metadata_with_exact_body(monkeypatch):
+    class Response:
+        status = 200
+        url = 'https://example.test/data/history.json'
+        headers = {'Date': 'Sun, 13 Dec 2026 07:04:47 GMT', 'Age': '0012',
+                   'CF-Cache-Status': 'MISS', 'Authorization': 'secret'}
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def read(self, limit):
+            assert limit == health.MAX_FETCH_BYTES + 1
+            return b'payload'
+    monkeypatch.setattr(health, 'urlopen', lambda *args, **kwargs: Response())
+    raw = health.fetch('https://example.test/data/history.json')
+    assert isinstance(raw, bytes) and raw == b'payload'
+    assert raw.response_metadata == {'date': 'Sun, 13 Dec 2026 07:04:47 GMT',
+                                     'age_seconds': 12, 'cf_cache_status': 'MISS'}

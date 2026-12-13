@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime, format_datetime
 import hashlib
 import json
 import math
@@ -208,11 +209,13 @@ def safe_path(path):
 def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256=None):
     payloads = {}
     observed_manifest_sha256 = None
+    manifest_response = {}
     for name in ['manifest.json', 'catalog.json', 'macro.json']:
         try:
             raw = read(name)
             if name == "manifest.json":
                 observed_manifest_sha256 = hashlib.sha256(raw).hexdigest()
+                manifest_response = getattr(raw, "response_metadata", {})
             parsed = json.loads(raw)
             if not isinstance(parsed, dict):
                 raise ValueError('Expected object')
@@ -258,8 +261,11 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
             if actual == digest:
                 return None
             detail.update(reason='digest_mismatch', actual_sha256=actual, actual_bytes=len(raw))
+            metadata = getattr(raw, 'response_metadata', {})
+            if metadata:
+                detail['response'] = metadata
         except Exception:
-            # Do not include response bodies, URLs, headers or exception text.
+            # Never include response bodies, URLs, arbitrary headers or exception text.
             detail['reason'] = 'read_failed'
         return name, detail
 
@@ -273,7 +279,8 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                'Every published data file matches its manifest digest',
                {'checked_files': len(files), 'failed_files': failures,
                 'failure_details': [detail for _, detail in results[:MAX_INTEGRITY_DIAGNOSTICS]],
-                'failure_details_omitted': max(0, len(results) - MAX_INTEGRITY_DIAGNOSTICS)})
+                'failure_details_omitted': max(0, len(results) - MAX_INTEGRITY_DIAGNOSTICS),
+                **({'manifest_response': manifest_response} if failures and manifest_response else {})})
     if catalog and ids:
         malformed = []
         for item in catalog['indicators']:
@@ -320,6 +327,34 @@ def check_local(report, data_dir):
     inspect_bundle(report, 'local', read)
 
 
+def safe_response_metadata(headers):
+    """A small typed allowlist; these observations do not establish a cache cause."""
+    result = {}
+    date = headers.get('Date')
+    if isinstance(date, str) and len(date) == 29:
+        try:
+            parsed = parsedate_to_datetime(date)
+            if parsed.tzinfo is not None and format_datetime(parsed, usegmt=True) == date:
+                result['date'] = date
+        except (ValueError, TypeError, OverflowError):
+            pass
+    age = headers.get('Age')
+    if isinstance(age, str) and re.fullmatch(r'[0-9]{1,10}', age):
+        result['age_seconds'] = int(age)
+    cache_status = headers.get('CF-Cache-Status')
+    if isinstance(cache_status, str) and cache_status in {'HIT', 'MISS', 'EXPIRED', 'STALE', 'BYPASS', 'REVALIDATED', 'UPDATING', 'DYNAMIC', 'NONE', 'UNKNOWN'}:
+        result['cf_cache_status'] = cache_status
+    return result
+
+
+class ResponseBytes(bytes):
+    """Keep validated metadata with the exact bytes hashed, including cached reads."""
+    def __new__(cls, content, headers):
+        obj = super().__new__(cls, content)
+        obj.response_metadata = safe_response_metadata(headers)
+        return obj
+
+
 def fetch(url):
     request = Request(url, headers={'User-Agent': 'MosaicIncome-Health/1.0', 'Cache-Control': 'no-cache'})
     with urlopen(request, timeout=15) as response:
@@ -330,7 +365,7 @@ def fetch(url):
         content = response.read(MAX_FETCH_BYTES + 1)
         if len(content) > MAX_FETCH_BYTES:
             raise ValueError('Oversized response')
-        return content
+        return ResponseBytes(content, response.headers)
 
 
 MACRO_BUDGETS = {
