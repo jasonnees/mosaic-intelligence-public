@@ -95,7 +95,7 @@ test('Global Macro Watch renders feed freshness and all three responsive charts'
     ],
     watches: {
       currencies: [{id: 'USD', source_id: 'currency:USD', name: 'US dollar', quote: 'USD per EUR', latest: 1.08, observed_at: yesterday, status: 'watch', change_30d_pct: 4.2, change_90d_pct: 5.1, rule: 'Currency change screen'}],
-      shipping: [{id: 'chokepoint1', source_id: 'portwatch:chokepoint1', name: 'Suez Canal', seven_day_average: 18, below_baseline_pct: 27, observed_at: yesterday, status: 'watch', rule: 'Seasonal transit screen'}],
+      shipping: [{id: 'chokepoint1', source_id: 'portwatch:chokepoint1', name: 'Suez Canal', seven_day_average: 18, below_baseline_pct: 27, seasonal_coverage_years: 3, seasonal_candidate_years: 5, seasonal_minimum_years: 3, observed_at: yesterday, status: 'watch', rule: 'Seasonal transit screen'}],
       climate: [{id: 'global_surface_air_temperature', source_id: 'climate:global', name: 'Global surface-air temperature anomaly', seven_day_mean_anomaly_c: 0.8, observed_at: yesterday, status: 'no signal', rule: 'Same-season anomaly screen'}],
     },
     series: {
@@ -109,6 +109,7 @@ test('Global Macro Watch renders feed freshness and all three responsive charts'
   await openView(page, 'macro', 'Global Macro Watch');
   await expect(page.getByRole('heading', {name: 'Current watch signals', exact: true})).toBeVisible();
   await expect(page.locator('#content .chart')).toHaveCount(3);
+  await expect(page.getByText('3/5 complete historical years · minimum 3')).toBeVisible();
   const climatePanel = page.locator('#content .panel').filter({
     has: page.getByRole('heading', {name: 'Global surface-air temperature anomaly', exact: true}),
   });

@@ -237,3 +237,66 @@ def test_currency_partial_coverage_cannot_clear_watch(has30, has90, move, expect
 def test_shipping_counts_must_be_nonnegative_finite(value, expected):
     points = macro_watch._normalise_port_rows([{'date': '2026-12-11', 'n_total': value}])
     assert [p['value'] for p in points] == expected
+
+
+@pytest.mark.parametrize('current, expected_status, expected_drop', [
+    (75, 'watch', 25), (76, 'no signal', 24),
+])
+def test_shipping_requires_three_complete_matched_years(monkeypatch, current, expected_status, expected_drop):
+    from datetime import timedelta
+    end = date(2026, 12, 1)
+    rows = [{'date': (end - timedelta(days=i)).isoformat(), 'n_total': current}
+            for i in range(7)]
+    for year in (2023, 2024, 2025):
+        rows += [{'date': (end.replace(year=year) - timedelta(days=i)).isoformat(), 'n_total': 100}
+                 for i in range(7)]
+    monkeypatch.setattr(macro_watch, '_port_rows', lambda _: rows)
+    signals, _, _ = macro_watch._shipping_watch(datetime(2026, 12, 2, tzinfo=timezone.utc))
+    for signal in signals:
+        assert signal['status'] == expected_status
+        assert signal['below_baseline_pct'] == expected_drop
+        assert signal['seasonal_baseline'] == 100
+        assert signal['seasonal_coverage_years'] == 3
+        assert signal['seasonal_candidate_years'] == 5
+        assert signal['seasonal_minimum_years'] == 3
+        assert signal['seasonal_contributing_years'] == [2023, 2024, 2025]
+        assert signal['seasonal_windows'][0] == {'year': 2023, 'start': '2023-11-25',
+                                         'end': '2023-12-01', 'mean': 100}
+
+
+def test_shipping_incomplete_historical_window_is_not_evaluated(monkeypatch):
+    from datetime import timedelta
+    end = date(2026, 12, 1)
+    rows = [{'date': (end - timedelta(days=i)).isoformat(), 'n_total': 75}
+            for i in range(7)]
+    rows += [{'date': f'2025-12-{day:02}', 'n_total': 100} for day in range(1, 5)]
+    monkeypatch.setattr(macro_watch, '_port_rows', lambda _: rows)
+    signals, _, _ = macro_watch._shipping_watch(datetime(2026, 12, 2, tzinfo=timezone.utc))
+    for signal in signals:
+        assert signal['seven_day_average'] == 75
+        assert signal['status'] == 'not evaluated'
+        assert signal['seasonal_baseline'] is None
+        assert signal['below_baseline_pct'] is None
+        assert signal['seasonal_coverage_years'] == 0
+
+
+def test_shipping_two_complete_years_and_partial_third_are_insufficient():
+    from datetime import timedelta
+    points = []
+    for year, count in ((2023, 7), (2024, 7), (2025, 6)):
+        end = date(year, 1, 3)
+        points += [{'date': (end - timedelta(days=i)).isoformat(), 'value': 100}
+                   for i in range(count)]
+    baseline, coverage = macro_watch._seasonal_port_baseline(points, '2026-01-03')
+    assert baseline is None
+    assert coverage['contributing_years'] == 2
+    assert coverage['windows'][0]['start'] == '2022-12-28'
+
+
+def test_shipping_leap_day_does_not_substitute_other_dates():
+    from datetime import timedelta
+    points = [{'date': (date(2023, 2, 28) - timedelta(days=i)).isoformat(), 'value': 100}
+              for i in range(7)]
+    baseline, coverage = macro_watch._seasonal_port_baseline(points, '2024-02-29')
+    assert baseline is None
+    assert coverage['contributing_years'] == 0
