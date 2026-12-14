@@ -210,7 +210,7 @@ test('Global Macro Watch renders governed debt, flow and trade panels independen
   }}));
   await openView(page, 'macro', 'Global Macro Watch');
   await page.getByText('U.S. debt, auction, capital-flow, and trade context',{exact:true}).click();
-  for (const title of ['U.S. federal debt keeps rising', 'Recent auction demand by security type', 'U.S. portfolio inflows reached $155.3 billion', 'U.S. goods and services imports exceed exports']) {
+  for (const title of ['U.S. federal debt is $38.00 trillion', 'Recent auction demand by security type', 'U.S. portfolio inflows reached $155.3 billion', 'U.S. goods and services imports exceed exports']) {
     await expect(page.getByRole('heading', {name: title, exact: true})).toBeVisible();
   }
   await expect(page.locator('#content .chart:visible')).toHaveCount(5);
