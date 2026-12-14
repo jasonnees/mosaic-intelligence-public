@@ -50,8 +50,14 @@ test('data alerts appear before all-clear metrics on the overview', async ({page
 
 for (const [view, title] of routes) {
   test(`${title} route renders without browser errors`, async ({page}, testInfo) => {
+    if(view==='health') await page.route('**/data/macro-watch.json',route=>route.fulfill({json:{schema:1,sources:[{id:'test',name:'Test source',status:'current',latest_observation:new Date().toISOString().slice(0,10),freshness_budget_days:5}],domain_health:{trade:{status:'current',current_sources:1,source_count:1,quorum_met:true,meaning:'Test source is current.'}},watches:{currencies:[],shipping:[],climate:[],sovereign_debt:[],capital_flows:[],trade:[]},series:{}}}));
     await openView(page, view, title);
     await expect(page.getByRole('link', {name: 'Mosaic Income overview', exact: true})).toBeVisible();
+    if(view==='health'){
+      await expect(page.getByRole('heading',{name:'Global Macro Watch feeds'})).toBeVisible();
+      await page.getByText('Domain health and source coverage (1)',{exact:true}).click();
+      await expect(page.getByRole('row').filter({has:page.getByRole('cell',{name:'trade',exact:true})})).toContainText('Met');
+    }
     if (['history', 'portfolio', 'compare'].includes(view)) {
       await expect(page.locator('#content .chart').first()).toBeVisible();
     }
@@ -100,13 +106,14 @@ test('mobile navigation opens, changes route, and closes', async ({page, isMobil
   await expect(menu).toBeVisible();
   await menu.click();
   await expect(menu).toHaveAttribute('aria-expanded', 'true');
+  await page.getByText('Reference', {exact:true}).click();
   await page.locator('#sidebar').getByRole('link', {name: 'Data catalog', exact: true}).click();
   await expect(page).toHaveTitle('Data catalog · Mosaic Income');
   await expect(page.locator('main h1')).toBeVisible();
   await expect(menu).toHaveAttribute('aria-expanded', 'false');
 });
 
-test('Global Macro Watch renders feed freshness and all three responsive charts', async ({page}) => {
+test('Global Macro Watch shows ranked currency moves and responsive charts', async ({page}) => {
   const today = new Date().toISOString().slice(0, 10);
   const yesterday = assessPublication({latest_observation: '2000-01-03', retrieved: new Date().toISOString()}, new Date()).expected_observation_date;
   await page.route('**/data/catalog.json', async route => {
@@ -137,13 +144,13 @@ test('Global Macro Watch renders feed freshness and all three responsive charts'
     method_note: 'Exploratory test fixture.',
   }}));
   await openView(page, 'macro', 'Global Macro Watch');
-  await expect(page.getByRole('heading', {name: 'Current watch signals', exact: true})).toBeVisible();
-  await expect(page.locator('#content .chart')).toHaveCount(3);
-  await expect(page.getByText('3/5 complete historical years · minimum 3')).toBeVisible();
-  await expect(page.getByRole('heading', {name: 'Currency reference rates', exact: true})).toBeVisible();
-  await expect(page.getByText('currency units per U.S. dollar', {exact: false}).first()).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Current signals', exact: true})).toBeVisible();
+  await expect(page.locator('#content .chart:visible')).toHaveCount(4);
+  await expect(page.locator('.macro-signal-card[data-signal-id="chokepoint1"]')).toContainText('18 transits/day · 27.0% below the same-week average');
+  await expect(page.locator('#content .chart').first().evaluate(el=>el.layout.title.text)).resolves.toContain('Largest 30-day moves');
+  expect(await page.locator('#content .chart').first().evaluate(el=>el.data[0].type)).toBe('bar');
   const climatePanel = page.locator('#content .panel').filter({
-    has: page.getByRole('heading', {name: 'Global surface-air temperature anomaly', exact: true}),
+    has: page.getByRole('heading', {name: 'Global temperature anomaly stays within its seasonal range', exact: true}),
   });
   const climateChart = climatePanel.locator('.chart');
   await expect(climateChart.locator('svg.main-svg').first()).toBeAttached();
@@ -202,10 +209,14 @@ test('Global Macro Watch renders governed debt, flow and trade panels independen
     method_note: 'Context data are not calibrated alerts.',
   }}));
   await openView(page, 'macro', 'Global Macro Watch');
-  for (const title of ['Domain health', 'U.S. federal debt and auctions', 'Recent Treasury auctions', 'U.S. cross-border portfolio flows', 'U.S. trade in goods and services']) {
+  await page.getByText('U.S. debt, auction, capital-flow, and trade context',{exact:true}).click();
+  for (const title of ['U.S. federal debt keeps rising', 'Recent auction demand by security type', 'U.S. portfolio inflows reached $155.3 billion', 'U.S. goods and services imports exceed exports']) {
     await expect(page.getByRole('heading', {name: title, exact: true})).toBeVisible();
   }
-  await expect(page.locator('#content .chart')).toHaveCount(5);
+  await expect(page.locator('#content .chart:visible')).toHaveCount(5);
+  await expect(page.getByRole('link',{name:'Data health',exact:true})).toBeVisible();
+  await page.getByText('Source governance',{exact:true}).click();
+  await expect(page.getByText('U.S. Treasury Fiscal Data',{exact:true}).last()).toBeVisible();
   await page.getByText('Source governance', {exact: true}).click();
   await expect(page.getByText('U.S. Treasury Fiscal Data', {exact: true}).last()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
@@ -238,9 +249,10 @@ for (const [label, status, ageDays, expected] of [
       series: {currencies: {}, shipping: {}, climate: []},
     }}));
     await openView(page, 'macro', 'Global Macro Watch');
-    const row = page.getByRole('row').filter({has: page.getByRole('cell', {name: 'US dollar', exact: true})});
-    await expect(row.getByRole('cell').nth(1)).toHaveText(expected);
-    await expect(row.getByRole('cell').nth(4)).toHaveText(ageDays > 5 ? 'late' : 'current');
+    await page.locator('.all-signals summary').click();
+    const card=page.locator('.macro-signal-card[data-signal-id="USD"]');
+    await expect(card.locator('.badge')).toHaveText(expected==='watch'?'Watch active':expected==='no signal'?'No threshold crossed':'Needs an update');
+    await expect(card).toContainText(ageDays>5?'source needs an update':'source current');
   });
 }
 
@@ -268,9 +280,10 @@ for (const [label, now, retrieved, publication, expectedSignal, observed='2026-1
       series:{currencies:{},shipping:{},climate:[]},
     }}));
     await openView(page,'macro','Global Macro Watch');
-    const row=page.getByRole('row').filter({has:page.getByRole('cell',{name:'US dollar',exact:true})});
-    await expect(row.getByRole('cell').nth(1)).toHaveText(expectedSignal);
-    await expect(row.getByRole('cell').nth(4)).toHaveText(publication === 'expected_release_missing' ? 'Expected fixing missing' : publication === 'snapshot_behind' ? 'Snapshot predates deadline' : publication);
+    await page.locator('.all-signals summary').click();
+    const signal=page.locator('.macro-signal-card[data-signal-id="USD"]');
+    await expect(signal.locator('.badge')).toHaveText(expectedSignal==='watch'?'Watch active':expectedSignal==='no signal'?'No threshold crossed':'Needs an update');
+    await page.locator('#content details').filter({hasText:'Source freshness'}).locator('summary').click();
     const source=page.getByRole('row').filter({has:page.getByRole('cell',{name:'ECB daily euro reference rates',exact:true})});
     await expect(source.getByRole('cell').nth(5)).toHaveText(observed);
     await expect(source.getByRole('cell',{name:'success',exact:true})).toBeVisible();
