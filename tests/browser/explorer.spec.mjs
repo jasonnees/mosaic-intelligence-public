@@ -250,7 +250,7 @@ for (const [label, status, ageDays, expected] of [
     }}));
     await openView(page, 'macro', 'Global Macro Watch');
     await page.locator('.all-signals summary').click();
-    const card=page.locator('.macro-signal-card[data-signal-id="USD"]');
+    const card=page.locator('.all-signals .macro-signal-card[data-signal-id="USD"]');
     await expect(card.locator('.badge')).toHaveText(expected==='watch'?'Watch active':expected==='no signal'?'No threshold crossed':'Needs an update');
     await expect(card).toContainText(ageDays>5?'source needs an update':'source current');
   });
@@ -281,7 +281,7 @@ for (const [label, now, retrieved, publication, expectedSignal, observed='2026-1
     }}));
     await openView(page,'macro','Global Macro Watch');
     await page.locator('.all-signals summary').click();
-    const signal=page.locator('.macro-signal-card[data-signal-id="USD"]');
+    const signal=page.locator('.all-signals .macro-signal-card[data-signal-id="USD"]');
     await expect(signal.locator('.badge')).toHaveText(expectedSignal==='watch'?'Watch active':expectedSignal==='no signal'?'No threshold crossed':'Needs an update');
     await page.locator('#content details').filter({hasText:'Source freshness'}).locator('summary').click();
     const source=page.getByRole('row').filter({has:page.getByRole('cell',{name:'ECB daily euro reference rates',exact:true})});
