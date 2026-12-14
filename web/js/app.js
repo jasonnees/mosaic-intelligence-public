@@ -3,7 +3,7 @@ import {assessPublication} from './ecb-calendar.js';
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmt=(v,d=2)=>v==null||!Number.isFinite(Number(v))?'—':Number(v).toLocaleString('en-US',{maximumFractionDigits:d,minimumFractionDigits:d});
+const fmt=(v,d=2)=>{if(v==null||!Number.isFinite(Number(v)))return '—';const n=Number(v),rounded=Number(n.toFixed(d));return (rounded===0?0:n).toLocaleString('en-US',{maximumFractionDigits:d,minimumFractionDigits:d});};
 const pct=v=>v==null?'—':`${fmt(v*100,1)}%`;
 const money=v=>`$${fmt(v,0)}`;
 const date=v=>v?new Date(v).toLocaleDateString('en-US',{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}):'Unavailable';
@@ -50,7 +50,7 @@ function issue(i){const o=obs(i);return i.live_ok!==true || (o.status!=='fresh'&
 function movement(i){
   const o=obs(i);
   if(o.status!=='fresh')return 'Not evaluated';
-  if(i.series_id==='SP500'){
+  if(i.domain==='equity'&&i.transform==='yoy'){
     if(i.direction?.label==='Falling')return 'Growth slowed';
     if(i.direction?.label==='Rising')return 'Growth strengthened';
     return 'Growth steady';
