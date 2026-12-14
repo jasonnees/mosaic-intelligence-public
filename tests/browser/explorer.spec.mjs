@@ -219,8 +219,6 @@ test('Global Macro Watch renders governed debt, flow and trade panels independen
   const governance=page.locator('#content details').filter({hasText:'Source governance'});
   await governance.locator('summary').click();
   await expect(governance.getByText('U.S. Treasury Fiscal Data',{exact:true}).first()).toBeVisible();
-  await page.getByText('Source governance', {exact: true}).click();
-  await expect(page.getByText('U.S. Treasury Fiscal Data', {exact: true}).last()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
 });
 
