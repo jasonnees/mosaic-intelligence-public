@@ -63,7 +63,7 @@ function observationRows(items){return items.map(i=>{const o=obs(i),e=estimate(i
 function nav(){
   const link=(v,icon,cls='')=>'<a href="?view='+v+'" class="'+(state.view===v?'active ':'')+cls+'"'+(state.view===v?' aria-current="page"':'')+'>'+(icon?'<span class="nav-icon" aria-hidden="true">'+icon+'</span>':'')+esc(names[v])+'</a>';
   const group=(title,views)=>'<details class="nav-group" '+(views.includes(state.view)?'open':'')+'><summary>'+esc(title)+'</summary>'+views.map(v=>link(v,'','nav-subitem')).join('')+'</details>';
-  $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('health','◉')+group('Risk areas',['equity','growth','inflation','rates','credit','housing'])+group('Explore history',['cpi','gdp','jst','cycles','history'])+group('Portfolio tools',['portfolio','compare'])+group('Reference',['catalog','method']);
+  $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('health','◉')+link('catalog','▤')+group('Risk areas',['equity','growth','inflation','rates','credit','housing'])+group('Explore history',['cpi','gdp','jst','cycles','history'])+group('Portfolio tools',['portfolio','compare'])+group('Reference',['method']);
   $('#breadcrumb').textContent='Mosaic Income / '+(names[state.view]||'Overview');
   $('#history-control').hidden=['history','portfolio','compare','method','health'].includes(state.view);
   $('#history').value=String(state.years);
