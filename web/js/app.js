@@ -44,7 +44,16 @@ function expiry(data){return Date.now()>Date.parse(data.expires);}
 function obs(item){return effectiveObservation(item,catalog);}
 function estimate(i){return effectiveEstimate(i,catalog);}
 function issue(i){const o=obs(i);return i.live_ok!==true || (o.status!=='fresh'&&!o.known_limitation);}
-function movement(i){return obs(i).status==='fresh'?i.direction.label:'Not evaluated';}
+function movement(i){
+  const o=obs(i);
+  if(o.status!=='fresh')return 'Not evaluated';
+  if(i.series_id==='SP500'){
+    if(i.direction?.label==='Falling')return 'Growth slowed';
+    if(i.direction?.label==='Rising')return 'Growth strengthened';
+    return 'Growth steady';
+  }
+  return i.direction.label;
+}
 function observationRows(items){return items.map(i=>{const o=obs(i),e=estimate(i);return {Indicator:i.name,Series:i.series_id,Value:o.value,Units:i.unit,Observation:o.observed_at,Status:o.status,Watch:o.watch,Direction:movement(i),Source:i.provenance,Retrieved:i.retrieved,Deadline:i.timing.deadline,Notes:o.detail,'Unofficial estimate':e?.value,'Estimate adjustment':e?.adjustment,'Estimate method':e?.method,'Estimate source':e?.source};});}
 function nav(){
   const link=(v,icon,cls='')=>'<a href="?view='+v+'" class="'+(state.view===v?'active ':'')+cls+'"'+(state.view===v?' aria-current="page"':'')+'>'+(icon?'<span class="nav-icon" aria-hidden="true">'+icon+'</span>':'')+esc(names[v])+'</a>';
