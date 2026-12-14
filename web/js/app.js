@@ -78,7 +78,7 @@ function indicatorAlertPanel(items){
   }).sort((a,b)=>a.priority-b.priority||a.i.name.localeCompare(b.i.name));
   if(!alerts.length)return '<section class="panel data-alerts" aria-label="Data alerts"><h2>Data warnings</h2><p>No current feed warnings, active watch conditions, or documented comparison gaps in this selection. An untriggered watch is not a guarantee of safety.</p></section>';
   const shown=alerts.slice(0,12);
-  return '<section class="panel data-alerts" aria-label="Data alerts"><h2>Data warnings and active watch conditions</h2><p class="caption">'+alerts.length+' item(s) need attention or have an active watch. Data-quality problems appear before triggered watch rules and known gaps.</p><ul>'+
+  return '<section class="panel data-alerts" aria-label="Data alerts"><h2>Data warnings and active watch conditions</h2><p class="caption">'+(alerts.length===1?'1 item needs attention or has an active watch.':alerts.length+' items need attention or have active watches.') Data-quality problems appear before triggered watch rules and known gaps.</p><ul>'+
     shown.map(({i,o,kind,detail})=>'<li><strong>'+esc(kind)+' · '+esc(i.name)+'</strong> <span class="series-id">'+esc(i.series_id)+' · '+esc(o.observed_at||'Observation unavailable')+'</span><p>'+esc(detail||'Review the source and comparison history.')+'</p><a href="?view='+encodeURIComponent(i.domain)+'&series='+encodeURIComponent(i.series_id)+'">Review this series</a></li>').join('')+
     '</ul>'+(alerts.length>shown.length?'<p class="caption">'+(alerts.length-shown.length)+' more items appear in <a href="?view=health">Data health</a>.</p>':'')+'<a href="?view=health">Open Data health</a></section>';
 }
