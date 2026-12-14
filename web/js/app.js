@@ -229,7 +229,7 @@ async function macroView(){
     const estimatedIndexMonths=[...new Set((approximations?.indexes||[]).map(item=>month(item.date)))];
     const affectedRateMonths=[...new Set(rates.filter(row=>row['Unofficial estimate']).map(row=>month(row.date)))];
     const comparisonBasePeriods=affectedRateMonths.filter(periodMonth=>!estimatedIndexMonths.includes(periodMonth));
-    const estimateScope=estimatedIndexMonths.length?'Include unofficial estimates for the missing '+estimatedIndexMonths.join(', ')+' index'+(estimatedIndexMonths.length===1?'':'es'):'Include unofficial CPI estimates';
+    const estimateScope='Include unofficial estimates for the October 2025 gap';
     const estimateExplanation='Only the missing '+(estimatedIndexMonths.join(', ')||'October')+' index values are estimated from adjacent months. Rates and contributions that use those values are marked unofficial. '+
       (comparisonBasePeriods.length?'Rates dated '+comparisonBasePeriods.join(', ')+' are also unofficial in this '+state.months+'-month view because they use '+estimatedIndexMonths.join(', ')+' as the comparison period. The date shown belongs to the rate, not the estimated index. ':'')+
       'Diamonds mark affected rates; hatched bars mark affected contributions. Affected rates and contributions are estimates, not published BLS values. <a href="'+esc(approximations?.source||'https://www.bls.gov/cpi/factsheets/approximating-missing-data.htm')+'" target="_blank" rel="noopener noreferrer">BLS approximation method</a>.';
