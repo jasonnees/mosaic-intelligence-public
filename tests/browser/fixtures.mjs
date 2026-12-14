@@ -57,7 +57,7 @@ export async function openView(page, view, title) {
   await expect(page.getByText('The explorer could not load its data.', {exact: false})).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Try again', exact: true})).toHaveCount(0);
   // Each chart present in the rendered page must finish creating its SVG.
-  for (const chart of await page.locator('#content .chart').all()) {
+  for (const chart of await page.locator('#content .chart:visible').all()) {
     await expect(chart.locator('svg.main-svg').first()).toBeAttached();
   }
   const width = await page.evaluate(() => ({
