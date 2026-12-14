@@ -5,6 +5,7 @@ const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=(v,d=2)=>{if(v==null||!Number.isFinite(Number(v)))return '—';const n=Number(v),rounded=Number(n.toFixed(d));return (rounded===0?0:n).toLocaleString('en-US',{maximumFractionDigits:d,minimumFractionDigits:d});};
 const pct=v=>v==null?'—':`${fmt(v*100,1)}%`;
+const valueWithUnit=(v,unit,d=2)=>`${fmt(v,d)}${unit.startsWith('%')?'':' '}${unit}`;
 const money=v=>`$${fmt(v,0)}`;
 const date=v=>v?new Date(v).toLocaleDateString('en-US',{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}):'Unavailable';
 const month=v=>new Date(v).toLocaleDateString('en-US',{year:'numeric',month:'short',timeZone:'UTC'});
@@ -84,7 +85,7 @@ function indicatorAlertPanel(items){
 function riskAnswer(items,isCatalog=false){
   if(isCatalog)return 'Explore the indicators behind the site, with each source and limitation available when you need it.';
   const active=items.filter(i=>obs(i).status==='fresh'&&obs(i).watch==='Watch').sort((a,b)=>a.name.localeCompare(b.name));
-  if(active.length){const i=active[0],o=obs(i);return i.name+' has crossed its watch threshold at '+fmt(o.value)+' '+i.unit+'.';}
+  if(active.length){const i=active[0],o=obs(i);return i.name+' has crossed its watch threshold at '+valueWithUnit(o.value,i.unit)+'.';}
   const issues=items.filter(issue);
   if(issues.length)return issues.length+' readings need attention, so parts of this picture may be incomplete.';
   return 'No published watch thresholds are crossed in the latest available readings; this is not a forecast or an all-clear.';
@@ -100,7 +101,7 @@ async function overviewMetrics(){
     }
     const label=i.series_id==='PCEPI'?'PCE inflation':i.series_id==='UNRATE'?'Unemployment rate':'10-year Treasury yield';
     const note=i.series_id==='PCEPI'?(o.watch==='Watch'?'Above the 2% reference · ':'Compared with the 2% reference · ')+date(o.observed_at):date(o.observed_at)+' · '+(o.status==='fresh'?'latest reading':'reading needs an update');
-    return metric(label,o.value==null?'—':fmt(o.value,1)+' '+i.unit,note);
+    return metric(label,o.value==null?'—':valueWithUnit(o.value,i.unit,1),note);
   }));
   return '<div class="metrics overview-metrics">'+values.join('')+'</div>';
 }
@@ -120,7 +121,7 @@ async function overviewCards(){
       points=(series.points||[]).filter(p=>Number.isFinite(p[driver.series_id]));
       if(points.length){const cutoff=new Date(Date.parse(points.at(-1).date));cutoff.setUTCFullYear(cutoff.getUTCFullYear()-3);points=points.filter(p=>Date.parse(p.date)>=cutoff.getTime());}
     }catch(e){}
-    let reading=o.value==null?'—':fmt(o.value,1)+' '+driver.unit;
+    let reading=o.value==null?'—':valueWithUnit(o.value,driver.unit,1);
     let note=date(o.observed_at)+' · '+driver.name;
     let level=null;
     if(driver.series_id==='SP500'){try{level=latestSP500Level(await load('series/SP500'));}catch(e){}reading=level?fmt(level.SP500,0)+' index points':'Index level unavailable';note=(o.value==null?'12-month change unavailable':fmt(o.value,1)+'% change over 12 months')+' · '+date(level?.date||o.observed_at);}
@@ -136,7 +137,7 @@ async function domainMetrics(items){
   return '<div class="metrics">'+ranked.map(i=>{const o=obs(i);
     if(i.series_id==='SP500')return metric('S&P 500 index level',sp500Level?fmt(sp500Level.SP500,0):'—',(sp500Level?'Index points':'Index level unavailable')+(o.value==null?' · 12-month change unavailable':' · '+fmt(o.value,1)+'% change over 12 months')+' · '+date(sp500Level?.date||o.observed_at));
     const note=(o.watch==='Watch'?'Watch threshold crossed':o.status==='fresh'?(i.direction?.explanation||'Latest available reading'):'Needs an update')+' · '+date(o.observed_at);
-    return metric(i.name,o.value==null?'—':fmt(o.value,1)+' '+i.unit,note);
+    return metric(i.name,o.value==null?'—':valueWithUnit(o.value,i.unit,1),note);
   }).join('')+'</div>';
 }
 
@@ -173,7 +174,7 @@ async function riskView(){
 async function indicatorDetail(i){
   const data=await load(`series/${i.series_id}`),points=clip(data.points,state.years),o=obs(i),e=estimate(i),fresh=o.status==='fresh',isSP500=i.series_id==='SP500',sp500Level=isSP500?latestSP500Level(data):null;
   const threshold=i.rule?[{type:'line',xref:'paper',x0:0,x1:1,y0:i.rule[1],y1:i.rule[1],line:{color:'#c38b37',dash:'dot',width:1.5}}]:[];
-  const chartFinding=isSP500?'S&P 500 growth over 12 months'+(fresh&&i.direction.label==='Falling'?' slowed':fresh&&i.direction.label==='Rising'?' strengthened':''):o.status!=='fresh'?i.name+' history · '+o.status:o.watch==='Watch'?i.name+' is outside its watch condition':i.rule?i.name+' remains within its watch range':i.name+' · latest reading '+fmt(o.value??e?.value)+' '+i.unit;
+  const chartFinding=isSP500?'S&P 500 growth over 12 months'+(fresh&&i.direction.label==='Falling'?' slowed':fresh&&i.direction.label==='Rising'?' strengthened':''):o.status!=='fresh'?i.name+' history · '+o.status:o.watch==='Watch'?i.name+' is outside its watch condition':i.rule?i.name+' remains within its watch range':i.name+' · latest reading '+valueWithUnit(o.value??e?.value,i.unit);
   return `<section class="panel" id="indicator-detail"><div class="panel-heading"><div><div class="eyebrow">INDICATOR DETAIL</div><h2>${esc(i.name)}</h2><p class="caption">${esc(i.series_id)} · ${esc(i.frequency)} · ${esc(i.provenance)}</p></div>${download('Download history',points,`${i.series_id}-history.csv`)}</div>${e?notice('An unofficial estimate is available using the BLS-described geometric mean for the missing October 2025 index. Watch and direction remain unavailable.',true):''}${!fresh?notice(o.detail):o.watch==='Watch'?notice(o.detail):''}<div class="grid-two"><div>${points.some(p=>p[i.series_id]!=null)?plot([line(points,i.series_id,isSP500?'12-month growth':i.name)],{title:{text:chartFinding},yaxis:{title:{text:i.unit}},shapes:threshold}):empty('No usable observations in this history window. Missing data is never replaced with a signal.')}<p class="caption">${points.length?`Displayed coverage: ${date(points[0].date)} – ${date(points.at(-1).date)}. `:''}${i.rule?`Dotted line: watch reference at ${esc(i.rule[1])} ${esc(i.unit)}.`:'No fixed warning threshold is assigned.'}</p></div><div><div class="reading">${isSP500?(sp500Level?fmt(sp500Level.SP500,0):'—'):fmt(o.value??e?.value)}</div>${e?'<p class="caption">Unofficial estimate · seasonally adjusted · BLS-described method</p>':''}<div class="reading-unit">${esc(isSP500?'index points':i.unit)} · ${date(isSP500?(sp500Level?.date||o.observed_at):o.observed_at)}</div>${isSP500&&o.value!=null?`<p class="caption">12-month growth: ${fmt(o.value,1)}%.</p>`:''}<span class="badge ${esc(o.status)}">${esc(o.status)}</span><div class="guidance"><strong>${esc(movement(i))}</strong><p>${esc(fresh?i.direction.explanation:'Direction is withheld while current data quality is unverified.')}</p>${fresh&&i.direction.change!=null?`<span class="caption">${fmt(i.direction.change)} ${esc(i.unit.includes('%')?'percentage points':i.unit)} · ${esc(i.direction.prior_date)} to ${esc(i.direction.current_date)}</span>`:''}</div><dl class="detail-meta"><div><dt>Observation age</dt><dd>${o.age_days==null?'Unknown':`${o.age_days} days`}</dd></div><div><dt>Source class</dt><dd>${esc(i.reliability)}</dd></div><div><dt>Retrieved</dt><dd>${date(i.retrieved)}</dd></div><div><dt>Publication / age budget</dt><dd>${i.timing.deadline?esc(i.timing.deadline):`${i.max_age_days} days`}</dd></div></dl><a href="${esc(i.source_url)}" target="_blank" rel="noopener noreferrer">View source & definition</a>${e?`<p class="caption">Estimated October 2025 index: √(${fmt(e.base.previous_value,3)} × ${fmt(e.base.next_value,3)}) = ${fmt(e.base.value,3)}. This history chart and its download retain observed data only. <a href="${esc(e.source)}" target="_blank" rel="noopener noreferrer">BLS approximation method</a></p>`:''}</div></div><details><summary>Rules, sources and interpretation</summary><div class="grid-equal source-notes"><div><strong>If rising</strong><p>${esc(i.guide.rising)}.</p><strong>If falling</strong><p>${esc(i.guide.falling)}.</p></div><div><strong>Use with care</strong><p>${esc(i.guide.caution)}</p>${i.rule?`<p>Watch condition: unrounded value ${i.rule[0]==='gt'?'greater than':'less than'} ${esc(i.rule[1])} ${esc(i.unit)}.</p><a href="${esc(i.rule_source[1])}" target="_blank" rel="noopener noreferrer">${esc(i.rule_source[0])}</a><p>${esc(i.rule_source[2])}</p>`:''}</div></div>${i.error?notice(i.error):''}${i.warnings.map(v=>notice(v)).join('')}</details></section>`;
 }
 
