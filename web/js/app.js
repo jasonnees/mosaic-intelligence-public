@@ -182,19 +182,28 @@ function cpiCoverageNotice(data){
   const series={...(data.groups||{}),...(data.detail||{})};
   const gaps=Object.entries(series).flatMap(([id,label])=>{
     const observed=windowRows.filter(row=>Number.isFinite(row[id]));
-    if(!observed.length)return [label+': no readings in the selected 20-year window'];
+    if(!observed.length)return [{label,empty:true}];
     const first=new Date(observed[0].date),last=new Date(observed.at(-1).date);
     const present=new Set(observed.map(row=>new Date(row.date).toISOString().slice(0,7)));
-    let missing=0;
+    const missingMonths=[];
     for(let cursor=new Date(Date.UTC(first.getUTCFullYear(),first.getUTCMonth(),1)),end=new Date(Date.UTC(last.getUTCFullYear(),last.getUTCMonth(),1));cursor<=end;cursor.setUTCMonth(cursor.getUTCMonth()+1)){
-      if(!present.has(cursor.toISOString().slice(0,7)))missing++;
+      if(!present.has(cursor.toISOString().slice(0,7)))missingMonths.push(new Date(cursor));
     }
-    return missing?[label+': '+missing+' missing month(s) between '+month(first)+' and '+month(last)]:[];
+    return missingMonths.length?[{label,missingMonths,first,last}]:[];
   });
+  const affected=gaps.filter(gap=>gap.missingMonths);
+  const empty=gaps.filter(gap=>gap.empty);
+  const gapCount=Object.keys(series).length;
   const text=gaps.length
-    ?'The 20-year CPI history is retained. Source gaps remain blank; one missing or skipped component does not shorten the other series. Component gaps: '+gaps.join('; ')+'.'
+    ?'The full 20-year CPI history is retained. '+affected.length+' of '+gapCount+' series have missing months; other series and months remain available, and missing values stay blank.'
     :'The CPI page opens to a 20-year window. Available component histories are shown independently; missing source observations remain blank.';
-  return '<div class="notice'+(gaps.length?'':' info')+'" data-cpi-coverage>'+esc(text)+'</div>';
+  const detail=gaps.length?'<details class="coverage-details"><summary>See affected CPI series ('+gaps.length+')</summary><ul>'+gaps.map(gap=>{
+    if(gap.empty)return '<li><strong>'+esc(gap.label)+'</strong>: no readings in the selected 20-year window.</li>';
+    const months=gap.missingMonths;
+    const span=months.length<=4?months.map(month).join(', '):months.length+' missing months, '+month(months[0])+'–'+month(months.at(-1));
+    return '<li><strong>'+esc(gap.label)+'</strong>: '+esc(span)+(months.length===1?' is missing.':' are missing.')+'</li>';
+  }).join('')+'</ul></details>':'';
+  return '<div class="notice'+(gaps.length?'':' info')+'" data-cpi-coverage><p>'+esc(text)+'</p>'+detail+'</div>';
 }
 
 async function macroView(){
