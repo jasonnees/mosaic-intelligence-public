@@ -194,10 +194,12 @@ function cpiCoverageNotice(data){
   const affected=gaps.filter(gap=>gap.missingMonths);
   const empty=gaps.filter(gap=>gap.empty);
   const gapCount=Object.keys(series).length;
+  const missingSummary=affected.length?affected.length+' of '+gapCount+' series have missing months.':'No series have missing months.';
+  const emptySummary=empty.length?empty.length+' series have no readings in the selected window.':'';
   const text=gaps.length
-    ?'The full 20-year CPI history is retained. '+affected.length+' of '+gapCount+' series have missing months; other series and months remain available, and missing values stay blank.'
+    ?'The full 20-year CPI history is retained. '+missingSummary+' '+emptySummary+' Other series and months remain available; missing values stay blank.'
     :'The CPI page opens to a 20-year window. Available component histories are shown independently; missing source observations remain blank.';
-  const detail=gaps.length?'<details class="coverage-details"><summary>See affected CPI series ('+gaps.length+')</summary><ul>'+gaps.map(gap=>{
+  const detail=gaps.length?'<details><summary>See affected CPI series ('+gaps.length+')</summary><ul>'+gaps.map(gap=>{
     if(gap.empty)return '<li><strong>'+esc(gap.label)+'</strong>: no readings in the selected 20-year window.</li>';
     const months=gap.missingMonths;
     const span=months.length<=4?months.map(month).join(', '):months.length+' missing months, '+month(months[0])+'–'+month(months.at(-1));
