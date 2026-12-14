@@ -23,7 +23,10 @@ async function load(name){if(cache.has(name))return cache.get(name);const r=awai
 function metric(label,value,note=''){return `<div class="metric"><div class="metric-label">${esc(label)}</div><div class="metric-value">${esc(value)}</div><div class="metric-note">${esc(note)}</div></div>`;}
 function latestSP500Level(data){return (data?.raw_points||[]).filter(p=>Number.isFinite(p.SP500)).at(-1)||null;}
 function intro(kicker,title,copy,badge=''){return `<div class="hero"><div><div class="eyebrow">${esc(kicker)}</div><h1>${esc(title)}</h1><p class="intro">${esc(copy)}</p></div>${badge?`<span class="hero-badge">${esc(badge)}</span>`:''}</div>`;}
-function answerPanel(text,asOf=''){return '<section class="answer-panel" aria-label="What matters now"><p>'+esc(text)+'</p>'+(asOf?'<span>Latest relevant reading: '+esc(date(asOf))+'</span>':'')+'</section>';}
+function answerPanel(text,asOf=''){
+  const dateNote=asOf?(typeof asOf==='number'&&Number.isInteger(asOf)?'Period ends: '+asOf:'Latest relevant reading: '+date(asOf)):'';
+  return '<section class="answer-panel" aria-label="What matters now"><p>'+esc(text)+'</p>'+(dateNote?'<span>'+esc(dateNote)+'</span>':'')+'</section>';
+}
 function notice(text,info=false){return `<div class="notice${info?' info':''}">${esc(text)}</div>`;}
 function empty(text){return `<div class="empty">${esc(text)}</div>`;}
 function download(label,rows,name){const id=`d${downloads.size}`;downloads.set(id,{rows,name});return `<button data-download="${id}">${esc(label)}</button>`;}
