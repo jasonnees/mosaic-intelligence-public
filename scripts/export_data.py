@@ -57,9 +57,12 @@ def export(output, offline=False):
                'rule': WATCH_RULES.get(item.series_id), 'rule_source': RULE_SOURCES.get(item.series_id),
                'estimate': current_cpi_estimate(result.frame, item, observation) if result.live_ok is True else None}
         indicators.append(row)
-        write(output / 'series' / f'{item.series_id}.json',
-              {'series_id': item.series_id, 'generated': generated,
-               'points': records(transform_frame(result.frame, item))})
+        series_data = {'series_id': item.series_id, 'generated': generated,
+                       'points': records(transform_frame(result.frame, item))}
+        # Preserve the observed index level alongside the 12-month growth history.
+        if item.series_id == 'SP500':
+            series_data['raw_points'] = records(result.frame)
+        write(output / 'series' / f'{item.series_id}.json', series_data)
         if not offline and (n + 1) % 10 == 0:
             print(f'Prepared {n + 1}/{len(INDICATORS)} indicators', flush=True)
     write(output / 'catalog.json', {'schema': 1, 'generated': generated,
