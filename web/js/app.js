@@ -69,7 +69,7 @@ function nav(){
   $('#history').value=String(state.years);
   document.title=(names[state.view]||'Overview')+' · Mosaic Income';
 }
-function indicatorAlertPanel(items){
+function indicatorAlertPanel(items,showAll=false){
   const alerts=items.flatMap(i=>{
     const o=obs(i),problem=issue(i),watch=o.status==='fresh'&&o.watch==='Watch',gap=Boolean(o.known_limitation);
     if(!problem&&!watch&&!gap)return [];
@@ -77,10 +77,10 @@ function indicatorAlertPanel(items){
       priority:problem?0:watch?1:2,detail:problem?(o.detail||'This observation is unavailable or outside its expected update window.'):watch?(i.rule?.[2]||'The published watch condition is active.'):o.detail}];
   }).sort((a,b)=>a.priority-b.priority||a.i.name.localeCompare(b.i.name));
   if(!alerts.length)return '<section class="panel data-alerts" aria-label="Data alerts"><h2>Data warnings</h2><p>No current feed warnings, active watch conditions, or documented comparison gaps in this selection. An untriggered watch is not a guarantee of safety.</p></section>';
-  const shown=alerts.slice(0,12);
+  const shown=alerts.slice(0,showAll?alerts.length:12);
   return '<section class="panel data-alerts" aria-label="Data alerts"><h2>Data warnings and active watch conditions</h2><p class="caption">'+(alerts.length===1?'1 item needs attention or has an active watch.':alerts.length+' items need attention or have active watches.')+' Data-quality problems appear before triggered watch rules and known gaps.</p><ul>'+
     shown.map(({i,o,kind,detail})=>'<li><strong>'+esc(kind)+' · '+esc(i.name)+'</strong> <span class="series-id">'+esc(i.series_id)+' · '+esc(o.observed_at||'Observation unavailable')+'</span><p>'+esc(detail||'Review the source and comparison history.')+'</p><a href="?view='+encodeURIComponent(i.domain)+'&series='+encodeURIComponent(i.series_id)+'">Review this series</a></li>').join('')+
-    '</ul>'+(alerts.length>shown.length?'<p class="caption">'+(alerts.length-shown.length)+' more items appear in <a href="?view=health">Data health</a>.</p>':'')+'<a href="?view=health">Open Data health</a></section>';
+    '</ul>'+(!showAll&&alerts.length>shown.length?'<p class="caption">'+(alerts.length-shown.length)+' more items appear in <a href="?view=health">Data health</a>.</p>':'')+(!showAll?'<a href="?view=health">Open Data health</a>':'')+'</section>';
 }
 
 function riskAnswer(items,isCatalog=false){
@@ -324,7 +324,7 @@ async function healthView(){
   try{const macro=await load('macro-watch');const sources=(macro.sources||[]).map(s=>{const age=s.latest_observation?Math.floor((Date.now()-Date.parse(s.latest_observation+'T00:00:00Z'))/86400000):null;const observationStatus=s.status==='unavailable'||s.status==='invalid'?s.status:expiry(catalog)||age==null||!Number.isFinite(age)?'late':age<0?'invalid':age>s.freshness_budget_days?'late':'current';const publication=s.id?.startsWith('currency:')?assessPublication(s):{};const status=observationStatus==='current'&&publication.publication_status?publication.publication_status:observationStatus;return {...s,...publication,age,observationStatus,status};});const bad=sources.filter(s=>s.status!=='current');const rank={unavailable:0,invalid:1,late:2};bad.sort((x,y)=>(rank[x.status]??3)-(rank[y.status]??3));macroHealth='<section class="panel"><h2>Global Macro Watch feeds</h2>'+(bad.length?'<div class="health-card-grid">'+bad.map(s=>'<article class="health-card"><strong>'+esc(statusLabel(s.status))+' · '+esc(s.name)+'</strong><p>'+esc(s.latest_observation||'Observation unavailable')+' · '+(s.age==null?'last seen at unknown age':'last seen '+s.age+' days ago')+' · expected within '+esc(String(s.freshness_budget_days))+' days</p><p class="caption">'+esc(s.note||s.error||'Review source availability and publication timing.')+'</p></article>').join('')+'</div>':'<p>No Global Macro Watch source warnings.</p>')+'<details><summary>Domain health and source coverage ('+Object.keys(macro.domain_health||{}).length+')</summary>'+table(Object.entries(macro.domain_health||{}).map(([domain,h])=>({Domain:domain,Status:h.status,'Current sources':h.current_sources,'Sources checked':h.source_count,Quorum:h.quorum_met?'Met':'Not met',Meaning:h.meaning})))+'</details><details><summary>All source retrieval and freshness details ('+sources.length+')</summary>'+table(sources.map(s=>({Source:s.name,Publisher:s.publisher,Status:s.status,Observation:s.latest_observation,Age:s.age==null?'—':s.age+' days',Budget:s.freshness_budget_days+' days',Retrieved:s.retrieved,Notes:s.error||s.note})))+'</details></section>';}catch(e){macroHealth='<section class="panel"><h2>Global Macro Watch feeds</h2><p>Source health is unavailable because the snapshot could not be loaded.</p></section>';}
   return intro('DATA HEALTH','Know when the picture is complete.','See warnings first, then review source age, feed availability, known gaps, and published snapshot coverage.')+
     (expiry(catalog)?notice('This snapshot has expired. Current watch and direction assessments are withheld until a successful update is published.'): '')+
-    indicatorAlertPanel(catalog.indicators)+
+    indicatorAlertPanel(catalog.indicators,true)+
     macroHealth+
     (!expiry(catalog)?notice(`Published ${date(catalog.generated)}. Current-data verification expires ${new Date(catalog.expires).toLocaleString()}.`,true):'')+
     `<div class="metrics">${metric('Feeds verified',`${verified.length} / 77`,'At the most recent retrieval')}${metric('Up-to-date readings',fresh.length,'Within each measure’s update window')}${metric('Needs attention',attention.length,'Feed or observation quality issues')}${metric('Documented gaps',gaps.length,'Missing comparisons remain unavailable')}</div>`+
