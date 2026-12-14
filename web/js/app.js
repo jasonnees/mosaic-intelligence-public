@@ -202,8 +202,9 @@ function cpiCoverageNotice(data){
   const detail=gaps.length?'<details><summary>See affected CPI series ('+gaps.length+')</summary><ul>'+gaps.map(gap=>{
     if(gap.empty)return '<li><strong>'+esc(gap.label)+'</strong>: no readings in the selected 20-year window.</li>';
     const months=gap.missingMonths;
-    const span=months.length<=4?months.map(month).join(', '):months.length+' missing months, '+month(months[0])+'–'+month(months.at(-1));
-    return '<li><strong>'+esc(gap.label)+'</strong>: '+esc(span)+(months.length===1?' is missing.':' are missing.')+'</li>';
+    const span=months.length+' missing month(s) between '+month(gap.first)+' and '+month(gap.last);
+    const exact=months.length<=4?' ('+months.map(month).join(', ')+')':'';
+    return '<li><strong>'+esc(gap.label)+'</strong>: '+esc(span+exact)+'.</li>';
   }).join('')+'</ul></details>':'';
   return '<div class="notice'+(gaps.length?'':' info')+'" data-cpi-coverage><p>'+esc(text)+'</p>'+detail+'</div>';
 }
