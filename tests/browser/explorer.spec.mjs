@@ -389,3 +389,49 @@ for(const [view,title] of [['inflation','Inflation risk'],['cpi','CPI & componen
     await control.selectOption('2');await control.selectOption('20');await check(5);
   });
 }
+
+for (const scenario of ['current', 'late', 'unavailable', 'expired']) {
+  test(`TIC holdings displays ${scenario} positions safely`, async ({page}, testInfo) => {
+    // Synthetic data, including noncurrent payloads that still contain old values.
+    const now = new Date();
+    const observed = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (scenario==='late'?4:0), 0)).toISOString().slice(0,10);
+    const previous = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (scenario==='late'?5:1), 0)).toISOString().slice(0,10);
+    const positions = [{country:'Example A', holdings_billions:600}, {country:'Example B', holdings_billions:200}];
+    const point = {date:observed, grand_total_billions:1000, all_other_billions:200, foreign_official_billions:300, countries:positions};
+    await page.route('**/data/catalog.json', async route => {
+      const response = await route.fetch(), catalog = await response.json();
+      catalog.expires = new Date(Date.now() + (scenario==='expired'?-1:1)*86400000).toISOString();
+      await route.fulfill({response, json:catalog});
+    });
+    await page.route('**/data/macro-watch.json', route => route.fulfill({json:{
+      schema:2, generated:now.toISOString(),
+      sources:[{id:'flows:tic_holdings',name:'Treasury TIC major foreign holdings',domain:'capital_flows',
+        status:scenario==='unavailable'?'unavailable':'current',retrieved:now.toISOString(),
+        latest_observation:observed,freshness_budget_days:85}],
+      watches:{capital_flows:[{id:'us_tic_country_holdings',source_id:'flows:tic_holdings',
+        name:'Foreign holdings of U.S. Treasury securities',status:'context',data_status:'current',
+        observed_at:observed,grand_total_billions:1000,all_other_billions:200,foreign_official_billions:300,top_country_holdings:positions}]},
+      series:{treasury_holdings:[{...point,date:previous}, point]},
+    }}));
+    await openView(page,'macro','Global Macro Watch');
+    const panel=page.locator('[data-tic-holdings]');
+    await expect(panel.getByRole('heading',{name:'Who holds U.S. Treasury securities abroad?'})).toBeVisible();
+    if(scenario==='current'){
+      await expect(panel.getByText('$1.00T',{exact:true})).toBeVisible();
+      await expect(panel.getByRole('cell',{name:'Example A',exact:true})).toBeVisible();
+      await expect(panel.getByText('Changes in positions are not net purchases or sales.',{exact:false})).toBeVisible();
+      await expect(panel.locator('svg.main-svg').first()).toBeAttached();
+      // The rolling Table 5 chart must not be compressed into the page’s five-year history window.
+      await expect.poll(()=>panel.locator('.chart').evaluate(el=>el.layout?.xaxis?.autorange)).toBe(true);
+      const path=testInfo.outputPath('tic-holdings-visual-review.png');
+      await page.screenshot({path,fullPage:true,animations:'disabled'});
+      await testInfo.attach('TIC holdings visual review',{path,contentType:'image/png'});
+    }else{
+      await expect(panel.getByText('No current total or ranking is shown.',{exact:false})).toBeVisible();
+      await expect(panel.getByText('Historical foreign holdings (not a current reading)',{exact:true})).toBeVisible();
+      await expect(panel.getByText('Example A',{exact:true})).toHaveCount(0);
+      await expect(page.locator('[data-signal-id="us_tic_country_holdings"]').first()).toContainText('Current holdings unavailable');
+    }
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+  });
+}
