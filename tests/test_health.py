@@ -437,3 +437,18 @@ def test_fetch_keeps_allowlisted_metadata_with_exact_body(monkeypatch):
     assert isinstance(raw, bytes) and raw == b'payload'
     assert raw.response_metadata == {'date': 'Sun, 13 Dec 2026 07:04:47 GMT',
                                      'age_seconds': 12, 'cf_cache_status': 'MISS'}
+
+
+def test_intended_manifest_mismatch_retains_safe_response_metadata_without_file_errors():
+    files = bundle()
+    files['manifest.json'] = health.ResponseBytes(files['manifest.json'], {
+        'Date': 'Sun, 13 Dec 2026 07:04:47 GMT', 'Age': '61', 'CF-Cache-Status': 'HIT',
+        'Set-Cookie': 'private-cookie', 'Authorization': 'private-token'})
+    report = health.Report(NOW)
+    health.inspect_bundle(report, 'remote', files.__getitem__, expected_manifest_sha256='a'*64)
+    expected = gate(report, '.release.expected')
+    assert expected['status'] == 'FAIL'
+    assert expected['details']['manifest_response'] == {
+        'date': 'Sun, 13 Dec 2026 07:04:47 GMT', 'age_seconds': 61, 'cf_cache_status': 'HIT'}
+    assert gate(report, '.manifest.integrity')['status'] == 'PASS'
+    assert 'private-cookie' not in json.dumps(expected) and 'private-token' not in json.dumps(expected)
