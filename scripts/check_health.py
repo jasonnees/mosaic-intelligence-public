@@ -382,10 +382,26 @@ MACRO_BUDGETS = {
 }
 
 
+def macro_source_error_summary(value):
+    """Only publish fixed diagnostic categories, never upstream response text."""
+    if not value:
+        return None
+    if isinstance(value, str) and (value in {
+        'Source request timed out', 'Source returned an HTTP error',
+        'Could not connect to source', 'Source response could not be read',
+        'PortWatch response did not match the expected format',
+        'PortWatch API returned an error', 'PortWatch response has no feature list',
+        'PortWatch page limit exceeded', 'PortWatch returned no usable observations',
+    } or re.fullmatch(r'Source returned HTTP [1-5][0-9]{2}', value)):
+        return value
+    return 'Unclassified source error (details withheld)'
+
+
 def check_macro_sources(report, read):
     """Surface domain degradation without blocking unrelated deployments."""
     problems = {}
     publication = {}
+    source_errors = {}
     try:
         rows = json.loads(read('macro-watch.json'))['sources']
         if not isinstance(rows, list):
@@ -400,6 +416,10 @@ def check_macro_sources(report, read):
             if source in problems:
                 continue
             row = indexed.get(source)
+            if row is not None:
+                diagnostic = macro_source_error_summary(row.get('error'))
+                if diagnostic:
+                    source_errors[source] = diagnostic
             if row is None:
                 problems[source] = 'missing'
             elif row.get('status') not in ({'current', 'expected_release_missing', 'snapshot_behind'}
@@ -439,7 +459,7 @@ def check_macro_sources(report, read):
         problems['payload'] = 'missing or unreadable source inventory'
     report.add('remote.macro_watch.sources', 'WARN' if problems else 'PASS',
                'Macro Watch source availability and publication evidence assessed',
-               {'problems': problems, 'publication': publication,
+               {'problems': problems, 'publication': publication, 'source_errors': source_errors,
                 'snapshot_behind_note': 'Pre-deadline retrieval leaves publisher status unknown; existing snapshot budgets apply.'})
 
 
