@@ -37,6 +37,7 @@ def export(output, offline=False):
                                   MacroData, CPI_GROUPS, CPI_DETAIL, CPI_WEIGHTS, GDP_ROWS, GDP_STACK)
     from cpi_approximation import approximate_october_2025, current_cpi_estimate, SOURCE, METHOD
     from macro_watch import build_macro_watch
+    from research_context import household_context, sovereign_context, validate_context, HOUSEHOLD_METRICS, BIS_METRICS
     now = datetime.now(timezone.utc)
     generated = now.isoformat()
     service = RiskDataService()
@@ -67,7 +68,7 @@ def export(output, offline=False):
             print(f'Prepared {n + 1}/{len(INDICATORS)} indicators', flush=True)
     write(output / 'catalog.json', {'schema': 1, 'generated': generated,
           'expires': (now + timedelta(hours=36)).isoformat(),
-          'mode': 'offline' if offline else 'scheduled', 'domains': DOMAINS, 'indicators': indicators})
+          'mode': 'offline' if offline else 'scheduled', 'research_context_schema': 1, 'domains': DOMAINS, 'indicators': indicators})
     data = history.load_history()
     cases = []
     for regime in REGIMES:
@@ -109,8 +110,15 @@ def export(output, offline=False):
     else:
         macro_watch = build_macro_watch(now)
     write(output / 'macro-watch.json', macro_watch)
+    household = household_context(now, offline=offline)
+    validate_context(household, HOUSEHOLD_METRICS, datetime.now(timezone.utc), generated)
+    write(output / 'household-stress.json', household)
+    sovereign = sovereign_context(now, offline=offline)
+    validate_context(sovereign, BIS_METRICS, datetime.now(timezone.utc), generated)
+    write(output / 'global-sovereign.json', sovereign)
     good = sum(row['live_ok'] is True for row in indicators)
     manifest = {'schema': 1, 'generated': generated, 'live_feeds': good, 'total_feeds': len(indicators),
+                'research_context_schema': 1,
                 'macro_watch_sources_current': sum(s.get('status') == 'current' for s in macro_watch['sources']),
                 'macro_watch_sources_total': len(macro_watch['sources']),
                 'files': {str(p.relative_to(output)): hashlib.sha256(p.read_bytes()).hexdigest()

@@ -1,0 +1,311 @@
+"""Public context panels. Source failures are explicit and never become watch signals."""
+from __future__ import annotations
+
+import calendar
+import csv
+from datetime import date, datetime, timezone, timedelta
+import hashlib
+import io
+import math
+import re
+from zipfile import ZipFile, BadZipFile
+
+
+FHFA = 'https://www.fhfa.gov/data/nmdb'
+FHFA_BASE = 'https://www.fhfa.gov/document/d/nmdb/'
+FHFA_DICT = FHFA_BASE + 'nmdb-aggregate-statistics-data-dictionary-technical-notes-2026q1.pdf'
+CFPB = 'https://www.consumerfinance.gov/data-research/mortgage-performance-trends/download-the-data/'
+CFPB_BASE = 'https://files.consumerfinance.gov/data/mortgage-performance/downloads/'
+MAX_DOWNLOAD = 32 * 1024 * 1024
+MAX_UNZIP = 400 * 1024 * 1024
+
+# id, label, unit, denominator, source series (count-weighted unless otherwise noted)
+OUTSTANDING = {
+    'arm_count_share': ('Outstanding ARM share', '%', 'Outstanding loan count', ('PCT_TERM_ARM_1_4', 'PCT_TERM_ARM_5PL'), 'VALUE1'),
+    'arm_balance_share': ('Outstanding ARM balance share', '%', 'Unpaid principal balance', ('PCT_TERM_ARM_1_4', 'PCT_TERM_ARM_5PL'), 'VALUE2'),
+    'arm_recent': ('ARM originated within four years', '%', 'Outstanding loan count', ('PCT_TERM_ARM_1_4',), 'VALUE1'),
+    'arm_older': ('ARM originated more than four years ago', '%', 'Outstanding loan count', ('PCT_TERM_ARM_5PL',), 'VALUE1'),
+    'coupon_under4': ('Origination coupon below 4%', '%', 'Outstanding loan count', ('PCT_INTRATE_LT_3', 'PCT_INTRATE_3_4'), 'VALUE1'),
+    'outstanding_loans': ('Outstanding mortgages', 'thousands of loans', 'Estimated national loan count', ('TOT_LOANS',), 'VALUE1'),
+}
+ORIGINATIONS = {
+    'arm_origination_share': ('ARM share of new originations', '%', 'New loan count', ('PCT_ARM',), 'VALUE1'),
+    'refinance_share': ('Refinance share of new originations', '%', 'New loan count', ('PCT_REFI',), 'VALUE1'),
+}
+CFPB_METRICS = {
+    'delinquency_30_89': ('Mortgages 30–89 days delinquent', '%', 'National closed-end first-lien mortgage sample', '30-89DaysLate'),
+    'delinquency_90_plus': ('Mortgages 90+ days delinquent', '%', 'National closed-end first-lien mortgage sample', '90-plusDaysLate'),
+}
+
+def fetch_bytes(url, limit=MAX_DOWNLOAD):
+    # The scheduled health checker imports the pure validators without installing deps.
+    import requests
+    with requests.get(url, timeout=(10, 40), stream=True) as response:
+        response.raise_for_status()
+        result = bytearray()
+        for data in response.iter_content(65536):
+            result.extend(data)
+            if len(result) > limit:
+                raise ValueError('Source exceeds bounded download size')
+        return bytes(result)
+
+
+def period_end(period):
+    q = re.fullmatch(r'(\d{4})-?Q([1-4])', period)
+    m = re.fullmatch(r'(\d{4})-(0[1-9]|1[0-2])', period)
+    if q:
+        year, month = int(q[1]), int(q[2]) * 3
+    elif m:
+        year, month = int(m[1]), int(m[2])
+    else:
+        raise ValueError('Invalid source period')
+    return date(year, month, calendar.monthrange(year, month)[1])
+
+
+def numeric(value, unit):
+    if value is None or str(value).strip() in ('', '.', 'NA', 'N/A', 'null', '*'):
+        return None
+    result = float(value)
+    if not math.isfinite(result) or result < 0 or (unit == '%' and result > 100):
+        raise ValueError('Invalid mortgage value')
+    return result
+
+
+def regular_points(values, step):
+    if not values:
+        return []
+    first, last = min(values), max(values)
+    points = []
+    year, month = first.year, first.month
+    while (year, month) <= (last.year, last.month):
+        d = date(year, month, calendar.monthrange(year, month)[1])
+        points.append({'date': d.isoformat(), 'value': values.get(d)})
+        year, month = year + (month + step - 1) // 12, (month + step - 1) % 12 + 1
+    return points
+
+
+def parse_fhfa(raw, expected_file, metrics, today):
+    needed = {code for spec in metrics.values() for code in spec[3]}
+    cells, periods = {}, set()
+    with ZipFile(io.BytesIO(raw)) as archive:
+        members = [i for i in archive.infolist() if not i.is_dir()]
+        if len(members) != 1 or members[0].filename != expected_file or members[0].file_size > MAX_UNZIP:
+            raise ValueError('Unexpected FHFA archive inventory')
+        with archive.open(members[0]) as member:
+            reader = csv.DictReader(io.TextIOWrapper(member, encoding='utf-8-sig', newline=''))
+            required = {'SOURCE','FREQUENCY','GEOLEVEL','GEOID','GEONAME','MARKET','PERIOD','YEAR','QUARTER','MONTH','SUPPRESSED','SERIESID','VALUE1','VALUE2'}
+            if not required <= set(reader.fieldnames or []) or len(set(reader.fieldnames)) != len(reader.fieldnames):
+                raise ValueError('FHFA schema mismatch')
+            for row in reader:
+                if (row['GEOLEVEL'], row['GEOID'], row['GEONAME'], row['MARKET']) != ('National','USA','United States','All Mortgages'):
+                    continue
+                if row['SERIESID'] not in needed:
+                    continue
+                d = period_end(row['PERIOD'])
+                if row['SOURCE'] != 'NMDB' or row['FREQUENCY'] != 'Quarterly' or d > today or int(row['YEAR']) != d.year or int(row['MONTH']) != d.month or int(row['QUARTER']) != d.month // 3:
+                    raise ValueError('Invalid FHFA reference period')
+                key = (d, row['SERIESID'])
+                if key in cells or row['SUPPRESSED'] not in ('0','1'):
+                    raise ValueError('Duplicate or malformed FHFA observation')
+                cells[key] = row if row['SUPPRESSED'] == '0' else {}
+                periods.add(d)
+    if not periods:
+        raise ValueError('No national FHFA observations')
+    result = {}
+    for sid, (label, unit, denominator, codes, column) in metrics.items():
+        points = {}
+        for d in periods:
+            pieces = [numeric(cells.get((d, c), {}).get(column), unit) for c in codes]
+            value = round(sum(pieces), 8) if all(x is not None for x in pieces) else None
+            if value is not None and unit == '%' and value > 100:
+                raise ValueError('Invalid FHFA percentage sum')
+            points[d] = value
+        result[sid] = regular_points(points, 3)
+    return result
+
+
+def cfpb_urls(page):
+    # Stable publisher page, exact filename format, HTTPS government-owned host only.
+    found = {}
+    for key, (_, _, _, suffix) in CFPB_METRICS.items():
+        dates = re.findall(re.escape(CFPB_BASE + 'StateMortgagesPercent-' + suffix + '-thru-') + r'(\d{4}-\d{2})\.csv', page)
+        if not dates:
+            raise ValueError('CFPB download link unavailable')
+        latest = max(dates)
+        period_end(latest)
+        found[key] = CFPB_BASE + 'StateMortgagesPercent-' + suffix + '-thru-' + latest + '.csv'
+    return found
+
+
+def parse_cfpb(raw, today):
+    reader = csv.DictReader(io.StringIO(raw.decode('utf-8-sig')))
+    if not {'RegionType','Name','FIPSCode'} <= set(reader.fieldnames or []) or len(set(reader.fieldnames)) != len(reader.fieldnames):
+        raise ValueError('CFPB schema mismatch')
+    national = [r for r in reader if (r['RegionType'], r['Name']) == ('National','United States')]
+    if len(national) != 1:
+        raise ValueError('CFPB national row missing or ambiguous')
+    dates = {}
+    for key, value in national[0].items():
+        if key in ('RegionType','Name','FIPSCode'):
+            continue
+        d = period_end(key)
+        if d > today:
+            raise ValueError('Future CFPB reference period')
+        dates[d] = numeric(value, '%')
+    if not dates:
+        raise ValueError('CFPB history empty')
+    return regular_points(dates, 1)
+
+
+def utc_now():
+    return datetime.now(timezone.utc)
+
+
+def make_metric(sid, spec, points, source, generated, budget, digest=None, error=None, url=None, retrieved_at=None):
+    latest = next((p for p in reversed(points) if p['value'] is not None), None)
+    age = (generated.date() - date.fromisoformat(latest['date'])).days if latest else None
+    # A suppressed latest period is not silently substituted as current.
+    status = 'unavailable' if error or not latest else 'late' if age > budget or points[-1]['value'] is None else 'current'
+    return {'id':sid, 'name':spec[0], 'unit':spec[1], 'denominator':spec[2],
+            'publisher':source, 'source_url':url, 'retrieved':retrieved_at.isoformat() if digest and retrieved_at else None,
+            'publication_date':None, 'cadence':'Monthly' if source=='CFPB' else 'Quarterly',
+            'revision_policy':'Latest published vintage may revise prior observations.',
+            'reuse':'Published public aggregates; cite publisher.' if source!='Bank for International Settlements (BIS)' else 'BIS Statistics permitted-use terms: cite BIS; no endorsement.',
+            'source_sha256':digest, 'freshness_budget_days':budget, 'status':status, 'latest_observation':latest['date'] if latest else None,
+            'error':error, 'points':points}
+
+
+def household_context(now, get=fetch_bytes, offline=False):
+    metrics = []
+    for name, specs in [('outstanding',OUTSTANDING),('new',ORIGINATIONS)]:
+        stem = f'nmdb-{name}-mortgage-statistics-national-census-areas-quarterly'
+        url = FHFA_BASE + stem + '.zip'
+        digest, parsed, error, retrieved = None, {}, None, None
+        try:
+            if offline:
+                raise ValueError('Offline preview')
+            raw = get(url)
+            parsed = parse_fhfa(raw, stem + '.csv', specs, now.date())
+            digest = hashlib.sha256(raw).hexdigest()
+            retrieved = utc_now()
+        except (ValueError, KeyError, TypeError, UnicodeError, BadZipFile, OSError, csv.Error):
+            error = 'Offline preview; source not requested.' if offline else 'FHFA download or schema could not be verified.'
+        for sid,spec in specs.items():
+            metrics.append(make_metric(sid,spec,parsed.get(sid,[]),'FHFA NMDB',now,210,digest,error,url,retrieved))
+    links = {}
+    if not offline:
+        try:
+            links = cfpb_urls(get(CFPB).decode('utf-8'))
+        except (ValueError, UnicodeError, OSError):
+            pass
+    for sid,spec in CFPB_METRICS.items():
+        url = links.get(sid,CFPB)
+        digest, points, error, retrieved = None, [], None, None
+        try:
+            if sid not in links:
+                raise ValueError('No verified download link')
+            raw = get(url)
+            points = parse_cfpb(raw,now.date())
+            if points[-1]['date'] != period_end(re.search(r'thru-(\d{4}-\d{2})',url)[1]).isoformat():
+                raise ValueError('CFPB filename/reference period mismatch')
+            digest = hashlib.sha256(raw).hexdigest()
+            retrieved = utc_now()
+        except (ValueError, TypeError, KeyError, UnicodeError, OSError, csv.Error):
+            error = 'Offline preview; source not requested.' if offline else 'CFPB download or schema could not be verified.'
+        metrics.append(make_metric(sid,spec,points,'CFPB',now,180,digest,error,url,retrieved))
+    return {'schema':1,'generated':now.isoformat(),'metrics':metrics,
+            'method':'National aggregate data only. ARM age bands do not reveal actual reset dates. Origination coupon is not current contract rate. No measured reset schedule or crisis probability is supplied.'}
+
+def validate_context(payload, expected, now, generated):
+    """Reject corrupt or inconsistent context; an honestly unavailable series is valid."""
+    if payload.get('schema') != 1 or payload.get('generated') != generated or not isinstance(payload.get('metrics'), list):
+        raise ValueError('Invalid context release')
+    rows = payload['metrics']
+    if len(rows) != len(expected) or {r['id'] for r in rows} != set(expected):
+        raise ValueError('Context metric inventory mismatch')
+    captured = datetime.fromisoformat(generated)
+    if captured.tzinfo is None or captured > now + timedelta(minutes=5):
+        raise ValueError('Context generation invalid')
+    for metric in rows:
+        spec = expected[metric['id']]
+        if (metric['name'], metric['unit'], metric['denominator']) != tuple(spec[:3]):
+            raise ValueError('Context metric definition mismatch')
+        points = metric['points']
+        dates = [date.fromisoformat(p['date']) for p in points]
+        if dates != sorted(set(dates)) or any(d > captured.date() or d.day != calendar.monthrange(d.year,d.month)[1] for d in dates):
+            raise ValueError('Context dates invalid')
+        for point in points:
+            value = point['value']
+            if value is not None and (isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or value < 0 or (metric['unit']=='%' and value>100)):
+                raise ValueError('Context value invalid')
+        digest = metric.get('source_sha256')
+        if digest and not re.fullmatch('[a-f0-9]{64}',digest):
+            raise ValueError('Context digest invalid')
+        latest = next((p for p in reversed(points) if p['value'] is not None),None)
+        if metric['latest_observation'] != (latest['date'] if latest else None):
+            raise ValueError('Context latest date mismatch')
+        if digest:
+            retrieved = datetime.fromisoformat(metric['retrieved'])
+            if retrieved.tzinfo is None or retrieved < captured or retrieved > now + timedelta(minutes=5):
+                raise ValueError('Context retrieval date invalid')
+        elif metric.get('retrieved') is not None:
+            raise ValueError('Unverified context has a retrieval time')
+        if points and not digest:
+            raise ValueError('Context points lack source evidence')
+        if metric['status'] not in ('unavailable','current','late'):
+            raise ValueError('Context status invalid')
+        # At release generation time (not viewing time) derive status, including suppressed last period.
+        budget = metric['freshness_budget_days']
+        if not isinstance(budget,int) or isinstance(budget,bool) or budget != (180 if metric['id'] in CFPB_METRICS else 210):
+            raise ValueError('Context budget invalid')
+        status = 'unavailable' if metric['error'] or not latest else 'late' if (captured.date()-date.fromisoformat(latest['date'])).days>budget or points[-1]['value'] is None else 'current'
+        if status != metric['status'] or (metric['error'] and points):
+            raise ValueError('Context status inconsistent')
+    return True
+
+HOUSEHOLD_METRICS = {**OUTSTANDING,**ORIGINATIONS,**CFPB_METRICS}
+
+# Nominal (not market) value, percentage of GDP; all sources; general government;
+# break-adjusted core gross debt. Use a single explicit comparable definition.
+BIS_COUNTRIES = {'US':'United States','JP':'Japan','GB':'United Kingdom','DE':'Germany',
+                 'FR':'France','CA':'Canada','CN':'China','AU':'Australia'}
+BIS_URL = ('https://stats.bis.org/api/v1/data/BIS,WS_TC,2.0/Q.'
+           + '+'.join(BIS_COUNTRIES) + '.G.A.N.770.A?format=csv')
+BIS_SOURCE = 'https://data.bis.org/topics/TOTAL_CREDIT'
+BIS_METRICS = {code:(name,'% of GDP','General government gross core debt / GDP') for code,name in BIS_COUNTRIES.items()}
+
+def parse_bis(raw,today):
+    reader=csv.DictReader(io.StringIO(raw.decode('utf-8-sig')))
+    required={'FREQ','BORROWERS_CTY','TC_BORROWERS','TC_LENDERS','VALUATION','UNIT_TYPE','TC_ADJUST','UNIT_MULT','TIME_PERIOD','OBS_VALUE','OBS_STATUS','OBS_CONF'}
+    if not required<=set(reader.fieldnames or []) or len(set(reader.fieldnames))!=len(reader.fieldnames):
+        raise ValueError('BIS schema mismatch')
+    rows={c:{} for c in BIS_COUNTRIES}
+    for row in reader:
+        code=row['BORROWERS_CTY']
+        if code not in rows or tuple(row[k] for k in ('FREQ','TC_BORROWERS','TC_LENDERS','VALUATION','UNIT_TYPE','TC_ADJUST','UNIT_MULT'))!=('Q','G','A','N','770','A','0'):
+            raise ValueError('BIS series definition mismatch')
+        d=period_end(row['TIME_PERIOD'])
+        if d>today or d in rows[code]:
+            raise ValueError('BIS date invalid or duplicate')
+        val=numeric(row['OBS_VALUE'],'% of GDP') if row['OBS_STATUS'] == 'A' and row['OBS_CONF']=='F' else None
+        rows[code][d]=val
+    if not any(rows.values()):
+        raise ValueError('No BIS observations')
+    return {code:regular_points(values,3) for code,values in rows.items()}
+
+def sovereign_context(now,get=fetch_bytes,offline=False):
+    data,digest,error,retrieved={},None,None,None
+    try:
+        if offline:
+            raise ValueError('Offline')
+        raw=get(BIS_URL)
+        data=parse_bis(raw,now.date())
+        digest=hashlib.sha256(raw).hexdigest()
+        retrieved=utc_now()
+    except (ValueError,TypeError,KeyError,UnicodeError,OSError,csv.Error):
+        error='Offline preview; source not requested.' if offline else 'BIS download or definition could not be verified.'
+    return {'schema':1,'generated':now.isoformat(),'metrics':[
+        make_metric(code,spec,data.get(code,[]),'Bank for International Settlements (BIS)',now,210,digest,error,
+                    f'https://data.bis.org/topics/TOTAL_CREDIT/BIS%2CWS_TC%2C2.0/Q.{code}.G.A.N.770.A',retrieved)
+        for code,spec in BIS_METRICS.items()],
+        'method':'BIS WS_TC 2.0: nominal-value, break-adjusted consolidated gross core debt of general government, percentage of GDP. Not an auction calendar, debt service forecast, or default probability. Country definitions and coverage can differ.'}

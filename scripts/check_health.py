@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'engine'))
 from ecb_calendar import assess_publication
 from macro_sources import SOURCE_REGISTRY, assess_domain_health
+from research_context import validate_context, HOUSEHOLD_METRICS, BIS_METRICS
 EXPECTED_FEEDS = 77
 MIN_LIVE_FEEDS = 65
 MAX_SNAPSHOT_HOURS = 36
@@ -248,6 +249,8 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
     manifest = payloads.get('manifest.json', {})
     files = manifest.get('files', {})
     expected = {'catalog.json', 'macro.json', 'history.json', 'portfolio.json', *[f'series/{sid}.json' for sid in ids]}
+    if manifest.get('research_context_schema') == 1 or (catalog or {}).get('research_context_schema') == 1:
+        expected.update({'household-stress.json','global-sovereign.json'})
     valid = isinstance(files, dict) and len(files) <= 200 and all(safe_path(p) and isinstance(h, str) and re.fullmatch(r'[0-9a-f]{64}', h) for p, h in files.items())
     valid = valid and expected <= set(files)
     report.add(scope + '.manifest.coverage', 'PASS' if valid else 'FAIL',
@@ -286,6 +289,32 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                 'failure_details': [detail for _, detail in results[:MAX_INTEGRITY_DIAGNOSTICS]],
                 'failure_details_omitted': max(0, len(results) - MAX_INTEGRITY_DIAGNOSTICS),
                 **({'manifest_response': manifest_response} if failures and manifest_response else {})})
+    # Existing releases predate this optional context file. New exporter always
+    # includes it and its digest; reject malformed content when listed.
+    for filename, definitions in [('household-stress.json', HOUSEHOLD_METRICS), ('global-sovereign.json', BIS_METRICS)]:
+        if filename in files:
+            try:
+                raw = read(filename)
+                if hashlib.sha256(raw).hexdigest() != files[filename]:
+                    raise ValueError('Context changed during integrity validation')
+                payload = json.loads(raw)
+                validate_context(payload, definitions, report.now, manifest['generated'])
+                report.add(scope + '.context.' + filename.removesuffix('.json'), 'PASS',
+                           'Published context matches its release and source schema')
+                attention = []
+                for metric in payload['metrics']:
+                    observed = metric['latest_observation']
+                    if (metric['status'] != 'current' or not observed
+                        or (report.now.date() - timestamp(observed).date()).days > metric['freshness_budget_days']):
+                        attention.append({'id':metric['id'],'status':'late' if metric['status']=='current' else metric['status'],
+                                          'latest_observation':observed})
+                report.add(scope + '.context_freshness.' + filename.removesuffix('.json'),
+                           'WARN' if attention else 'PASS',
+                           'Research context freshness is separate from core indicator gates',
+                           {'noncurrent':attention}, alert=bool(attention and any(x['status']=='unavailable' for x in attention)))
+            except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
+                report.add(scope + '.context.' + filename.removesuffix('.json'), 'FAIL',
+                           'Published context matches its release and source schema')
     if catalog and ids:
         malformed = []
         for item in catalog['indicators']:

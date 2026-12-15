@@ -1,5 +1,6 @@
 import {simulate, PRESETS, effectiveObservation, clip, toCSV, latestAvailableReading, effectiveEstimate} from './model.js';
 import {assessPublication} from './ecb-calendar.js';
+import {mortgageReset, contextMetricStatus} from './household.js';
 import {JST_SHA256, verifiedJstAudit} from './jst-audit.js';
 
 const $=s=>document.querySelector(s);
@@ -20,7 +21,8 @@ const initialView=aliases[params.get('view')]||params.get('view')||'overview';
 const state={view:initialView,years:Number(params.get('years')??(initialView==='cpi'?20:5)),yearsCustomized:params.has('years'),filter:'All',search:'',series:params.get('series'),details:false,
   regime:params.get('regime')||'gfc',pre:false,months:12,macroRecent:true,cpiApproximate:true,cpiSeries:['Headline CPI','Core CPI','Shelter','Energy'],
   weights:{stocks:60,treasuries:30,cash:10},balance:100000,real:false,scenario:4,start:1928,end:2025,highlight:'60/40',log:true};
-const names={overview:'Overview',equity:'Equity risk',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
+const resetInputs={balance:250000,months:300,current:3.5,index:4,margin:2.5,periodicCap:2,lifetimeCap:5,initial:3.5,floor:0};
+const names={overview:'Overview',equity:'Equity risk',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',household:'Household financial stress',sovereign:'Global sovereign debt',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
 const overview=new Set(['SP500','VIXCLS','UNRATE','IC4WSA','A191RL1Q225SBEA','CPIAUCSL','GASREGW','DGS10','T10Y2Y','STLFSI4','NFCI','MORTGAGE30US','HOUST']);
 async function load(name){if(cache.has(name))return cache.get(name);const r=await fetch(`/data/${name}.json`,{cache:'no-cache'});if(!r.ok)throw new Error('The data file could not be loaded. Please try again.');const v=await r.json();cache.set(name,v);return v;}
 function metric(label,value,note=''){return `<div class="metric"><div class="metric-label">${esc(label)}</div><div class="metric-value">${esc(value)}</div><div class="metric-note">${esc(note)}</div></div>`;}
@@ -39,7 +41,7 @@ function table(rows,{heat=false,markEstimates=false}={}){
   return `<div class="table-wrap"><table><thead><tr>${keys.map(k=>`<th scope="col">${esc(k)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${keys.map(k=>{const v=r[k],num=typeof v==='number';return `<td class="${num?'number':k==='Period'?'date':''} ${heat&&num?(v<0?'heat-neg':'heat-pos'):''}">${num?(/^(Year|Worst year|Recovery|Peak year|Trough year)$/i.test(k)?String(v):fmt(v)):esc(k==='Status'?statusLabel(v):typeof v==='string'?v.replace(/(\d)\s+%/g,'$1%'):v??'—')}${markEstimates&&estimateText(r,k)?'<span class="series-id">Unofficial estimate</span>':''}</td>`;}).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 function historyAxis(){if(!state.years)return {autorange:true};const end=new Date(),start=new Date(end);start.setUTCFullYear(start.getUTCFullYear()-state.years);return {type:'date',autorange:false,range:[start.toISOString(),end.toISOString()]};}
-function plot(traces,layout={},small=false,respectHistory=true){if(respectHistory&&!['history','portfolio','compare','method','health'].includes(state.view)&&(layout.xaxis?.autorange!==true||(state.view==='macro'&&layout.xaxis?.type==='date')))layout={...layout,xaxis:{...layout.xaxis,...historyAxis()}};const id=`chart-${plots.length}`;plots.push({id,traces,layout});return `<div id="${id}" class="chart${small?' small':''}" role="img" aria-label="${esc(layout.title?.text||layout.title||'Interactive data chart')}"></div>`;}
+function plot(traces,layout={},small=false,respectHistory=true,ariaLabel=null){if(respectHistory&&!['history','portfolio','compare','method','health'].includes(state.view)&&(layout.xaxis?.autorange!==true||(state.view==='macro'&&layout.xaxis?.type==='date')))layout={...layout,xaxis:{...layout.xaxis,...historyAxis()}};const id=`chart-${plots.length}`;plots.push({id,traces,layout});return `<div id="${id}" class="chart${small?' small':''}" role="img" aria-label="${esc(ariaLabel||layout.title?.text||layout.title||'Interactive data chart')}"></div>`;}
 async function mountPlot(p){const el=document.getElementById(p.id);if(!el||el.dataset.plotReady||el.closest('details:not([open])'))return;el.dataset.plotReady='true';await Plotly.newPlot(p.id,p.traces,{autosize:true,height:350,showlegend:false,paper_bgcolor:'#ffffff',plot_bgcolor:'#ffffff',font:{family:'-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif',size:12,color:'#5c7085'},margin:{t:18,r:18,b:45,l:65},hovermode:'x unified',...p.layout,xaxis:{gridcolor:'#edf1f5',zerolinecolor:'#d6dfe8',automargin:true,...p.layout.xaxis},yaxis:{gridcolor:'#e9eff4',zerolinecolor:'#cbd9e5',automargin:true,...p.layout.yaxis}},{responsive:true,displaylogo:false,modeBarButtonsToRemove:['lasso2d','select2d'],toImageButtonOptions:{format:'png',filename:'mosaic-income-chart',scale:2}});}
 function line(points,key,label,color=palette[0],extra={}){return {x:points.map(p=>p.date??p.year),y:points.map(p=>p[key]),name:label,type:'scatter',mode:'lines',connectgaps:false,line:{color,width:2.5},...extra};}
 function estimateText(row,key){return (row?.['Unofficial estimate']||'').split('; ').includes(key)?'Unofficial estimate · approximated October 2025 index':'';}
@@ -64,7 +66,7 @@ function observationRows(items){return items.map(i=>{const o=obs(i),e=estimate(i
 function nav(){
   const link=(v,icon,cls='')=>'<a href="?view='+v+'" class="'+(state.view===v?'active ':'')+cls+'"'+(state.view===v?' aria-current="page"':'')+'>'+(icon?'<span class="nav-icon" aria-hidden="true">'+icon+'</span>':'')+esc(names[v])+'</a>';
   const group=(title,views)=>'<details class="nav-group" '+(views.includes(state.view)?'open':'')+'><summary>'+esc(title)+'</summary>'+views.map(v=>link(v,'','nav-subitem')).join('')+'</details>';
-  $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('health','◉')+link('catalog','▤')+group('Risk areas',['equity','growth','inflation','rates','credit','housing'])+group('Explore history',['cpi','gdp','jst','cycles','history'])+group('Portfolio tools',['portfolio','compare'])+group('Reference',['method']);
+  $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('sovereign','')+link('health','◉')+link('catalog','▤')+group('Risk areas',['equity','growth','inflation','rates','credit','housing','household'])+group('Explore history',['cpi','gdp','jst','cycles','history'])+group('Portfolio tools',['portfolio','compare'])+group('Reference',['method']);
   $('#breadcrumb').textContent='Mosaic Income / '+(names[state.view]||'Overview');
   $('#history-control').hidden=['history','portfolio','compare','method','health','jst','cycles'].includes(state.view);
   $('#history').value=String(state.years);
@@ -340,10 +342,20 @@ async function healthView(){
   const verified=catalog.indicators.filter(i=>i.live_ok===true),fresh=catalog.indicators.filter(i=>obs(i).status==='fresh'),gaps=catalog.indicators.filter(i=>obs(i).known_limitation),attention=catalog.indicators.filter(issue);
   let macroHealth='';
   try{const macro=await load('macro-watch');const sources=(macro.sources||[]).map(s=>{const age=s.latest_observation?Math.floor((Date.now()-Date.parse(s.latest_observation+'T00:00:00Z'))/86400000):null;const observationStatus=s.status==='unavailable'||s.status==='invalid'?s.status:expiry(catalog)||age==null||!Number.isFinite(age)?'late':age<0?'invalid':age>s.freshness_budget_days?'late':'current';const publication=s.id?.startsWith('currency:')?assessPublication(s):{};const status=observationStatus==='current'&&publication.publication_status?publication.publication_status:observationStatus;return {...s,...publication,age,observationStatus,status};});const bad=sources.filter(s=>s.status!=='current');const rank={unavailable:0,invalid:1,late:2};bad.sort((x,y)=>(rank[x.status]??3)-(rank[y.status]??3));macroHealth='<section class="panel"><h2>Global Macro Watch feeds</h2>'+(bad.length?'<div class="health-card-grid">'+bad.map(s=>'<article class="health-card"><strong>'+esc(statusLabel(s.status))+' · '+esc(s.name)+'</strong><p>'+esc(s.latest_observation||'Observation unavailable')+' · '+(s.age==null?'last seen at unknown age':'last seen '+s.age+' days ago')+' · expected within '+esc(String(s.freshness_budget_days))+' days</p><p class="caption">'+esc(s.note||s.error||'Review source availability and publication timing.')+'</p></article>').join('')+'</div>':'<p>No Global Macro Watch source warnings.</p>')+'<details><summary>Domain health and source coverage ('+Object.keys(macro.domain_health||{}).length+')</summary>'+table(Object.entries(macro.domain_health||{}).map(([domain,h])=>({Domain:domain,Status:h.status,'Current sources':h.current_sources,'Sources checked':h.source_count,Quorum:h.quorum_met?'Met':'Not met',Meaning:h.meaning})))+'</details><details><summary>All source retrieval and freshness details ('+sources.length+')</summary>'+table(sources.map(s=>({Source:s.name,Publisher:s.publisher,Status:s.status,Observation:s.latest_observation,Age:s.age==null?'—':s.age+' days',Budget:s.freshness_budget_days+' days',Retrieved:s.retrieved,Notes:s.error||s.note})))+'</details></section>';}catch(e){macroHealth='<section class="panel"><h2>Global Macro Watch feeds</h2><p>Source health is unavailable because the snapshot could not be loaded.</p></section>';}
+  let researchHealth='';
+  if(catalog.research_context_schema===1){
+    for(const [key,view,title] of [['household-stress','household','Household financial stress'],['global-sovereign','sovereign','Global sovereign debt']]){
+      try{
+        const data=await load(key);
+        if(data.generated!==catalog.generated)throw new Error('Release mismatch');
+        researchHealth+='<section class="panel"><h2>'+esc(title)+'</h2>'+contextWarnings(data)+'<p><a href="?view='+view+'">Open source context and limitations</a></p></section>';
+      }catch(e){researchHealth+='<section class="panel"><h2>'+esc(title)+'</h2>'+notice('Source context unavailable or belongs to another release.')+'</section>';}
+    }
+  }
   return intro('DATA HEALTH','Know when the picture is complete.','See warnings first, then review source age, feed availability, known gaps, and published snapshot coverage.')+
     (expiry(catalog)?notice('This snapshot has expired. Current watch and direction assessments are withheld until a successful update is published.'): '')+
     indicatorAlertPanel(catalog.indicators,true)+
-    macroHealth+
+    macroHealth+researchHealth+
     (!expiry(catalog)?notice(`Published ${date(catalog.generated)}. Current-data verification expires ${new Date(catalog.expires).toLocaleString()}.`,true):'')+
     `<div class="metrics">${metric('Feeds verified',`${verified.length} / 77`,'At the most recent retrieval')}${metric('Up-to-date readings',fresh.length,'Within each measure’s update window')}${metric('Needs attention',attention.length,'Feed or observation quality issues')}${metric('Documented gaps',gaps.length,'Missing comparisons remain unavailable')}</div>`+
     `<section class="panel"><h2>Items needing attention</h2>${attention.length?table(attention.map(i=>({Indicator:i.name,Series:i.series_id,Status:obs(i).status,Observation:obs(i).observed_at,Deadline:i.timing.deadline||`${i.max_age_days} days`,Reason:i.error||obs(i).detail}))):empty('No feed or observation quality issues in this snapshot.')}<div class="download-row">${download('Download data health',observationRows(catalog.indicators),'mosaic-data-health.csv')}</div></section>`+
@@ -570,12 +582,65 @@ async function macroWatchView(){
   return html;
 }
 
+function contextWarnings(data){
+  const bad=data.metrics.filter(m=>contextMetricStatus(m,data.generated)!=='current');
+  return bad.length?notice(bad.map(m=>m.name+': '+statusLabel(contextMetricStatus(m,data.generated))+(m.latest_observation?' (last '+date(m.latest_observation)+')':'')).join(' · ')):'';
+}
+function contextTile(m,data){
+  const current=contextMetricStatus(m,data.generated)==='current';
+  const latest=m?.points?.filter(p=>Number.isFinite(p.value)).at(-1);
+  return metric(m?.name||'Unavailable',latest?valueWithUnit(latest.value,m.unit,1):'—',(current?'':'Historical / not current · ')+(latest?date(latest.date):'Unavailable'));
+}
+function contextChart(data,ids,title,unit){
+  const ms=ids.map(id=>data.metrics.find(m=>m.id===id)).filter(Boolean);
+  const series=ms.map((m,i)=>({metric:m,color:palette[i],points:clip(m.points||[],state.years)})).filter(m=>m.points.some(p=>Number.isFinite(p.value)));
+  return '<section class="panel"><h2>'+esc(title)+'</h2>'+keysHtml(series.map(x=>x.metric.name),series.map(x=>x.color))+(series.length?plot(series.map(x=>line(x.points,'value',x.metric.name,x.color,{mode:'lines+markers',marker:{size:5}})),{yaxis:{title:{text:unit}}},false,true,title):empty('No source observations in this history window.'))+'</section>';
+}
+async function householdView(){
+  let data;
+  let html=intro('HOUSEHOLD CONDITIONS','Household financial stress','Mortgage exposure, observed delinquency and a transparent adjustable-rate payment scenario.');
+  try{data=await load('household-stress');if(data.generated!==catalog.generated)throw new Error('Release mismatch');}catch(e){data={generated:null,metrics:[]};html+=notice('Mortgage context data could not be loaded.');}
+  const get=id=>data.metrics.find(m=>m.id===id);
+  html+=contextWarnings(data);
+  const arm=get('arm_count_share'),balance=get('arm_balance_share');
+  const count=arm?.points?.at(-1),bal=balance?.points?.at(-1);
+  html+=answerPanel(contextMetricStatus(arm,data.generated)==='current'&&contextMetricStatus(balance,data.generated)==='current'&&Number.isFinite(count?.value)&&Number.isFinite(bal?.value)&&count.date===bal.date
+    ?fmt(count.value,1)+'% of outstanding loans were adjustable-rate, representing '+fmt(bal.value,1)+'% of unpaid principal balances. Actual reset dates are not observed.'
+    :'Current national ARM exposure cannot be verified. Historical readings are shown where available.',arm?.latest_observation);
+  html+='<div class="metrics">'+['arm_count_share','arm_balance_share','coupon_under4','arm_origination_share'].map(id=>contextTile(get(id),data)).join('')+'</div>';
+  html+=contextChart(data,['arm_count_share','arm_balance_share'],'How much mortgage exposure is adjustable-rate?','% of separate denominators');
+  html+=contextChart(data,['arm_recent','arm_older'],'When were outstanding adjustable-rate loans originated?','% of outstanding loan count');
+  html+=contextChart(data,['arm_origination_share','refinance_share'],'How are new mortgage originations changing?','% of new loan count');
+  html+=contextChart(data,['delinquency_30_89','delinquency_90_plus'],'Are mortgage delinquencies rising?','% of mortgage sample');
+  const baseline=['MORTGAGE30US','MORTGAGE15US','SOFR','TDSP','DRSFRMACBS','DRCLACBS','DRCCLACBS','HOUST','MSACSR','CSUSHPINSA'].map(id=>catalog.indicators.find(i=>i.series_id===id)).filter(Boolean);
+  html+='<section class="panel"><h2>Household borrowing and housing conditions</h2>'+table(baseline.map(i=>({Indicator:i.name,Value:obs(i).value,Units:i.unit,Date:obs(i).observed_at,Status:obs(i).status})))+'</section>';
+  const fields=[['balance','Remaining balance ($)'],['months','Remaining months'],['current','Current rate (%)'],['index','Index at next reset (%)'],['margin','Margin (percentage points)'],['periodicCap','Periodic cap (percentage points)'],['initial','Initial rate (%)'],['lifetimeCap','Lifetime increase cap (percentage points)'],['floor','Rate floor (%)']];
+  const result=mortgageReset(resetInputs);
+  html+='<section class="panel"><h2>Illustrative next payment reset</h2><p>These are user-editable assumptions, not measured national exposure. Fully amortizing principal and interest only. First-reset and subsequent-reset terms may differ: enter the applicable periodic cap. Taxes, insurance, fees, negative amortization and payment caps are excluded.</p><div class="reset-fields">'+fields.map(([key,label])=>'<label>'+esc(label)+' <input type="number" data-reset="'+key+'" value="'+(Number.isFinite(resetInputs[key])?resetInputs[key]:'')+'" step="'+(['balance','months'].includes(key)?'1':'0.01')+'" min="0"></label>').join('')+'</div>'+(result?'<div class="metrics">'+metric('Next illustrative rate',fmt(result.reset,2)+'%')+metric('Current monthly P&I',money(result.before))+metric('New monthly P&I',money(result.after))+metric('Monthly change',money(result.change))+'</div>':notice('Enter valid nonnegative rates, a positive balance and 1–480 remaining months; rate cap and floor must be consistent.'))+'</section>';
+  html+='<section class="panel"><details><summary>Source dates, interpretation and coverage</summary><p>FHFA NMDB national estimates: age of ARM origination is not a reset schedule. Coupon is the rate at origination. No future reset calendar or already-adjusted share is available from these aggregates. CFPB delinquency uses its published national row, not a mean of state rates. Source vintages may be revised.</p>'+table(data.metrics.map(m=>({Measure:m.name,Publisher:m.publisher,Denominator:m.denominator,Observation:m.latest_observation,Status:contextMetricStatus(m,data.generated),Retrieved:m.retrieved,Cadence:m.cadence,Source:m.source_url,Reason:m.error})))+'<p><a href="https://www.fhfa.gov/data/nmdb">FHFA national mortgage statistics</a> · <a href="https://www.consumerfinance.gov/data-research/mortgage-performance-trends/download-the-data/">CFPB published data</a></p></details></section>';
+  return html;
+}
+
+async function sovereignView(){
+  let data;
+  let html=intro('SOVEREIGN CONDITIONS','Global sovereign debt','Compare general-government core debt relative to GDP using a consistent BIS definition.');
+  try{data=await load('global-sovereign');if(data.generated!==catalog.generated)throw new Error('Release mismatch');}catch(e){return html+notice('The sovereign debt snapshot could not be loaded.');}
+  html+=contextWarnings(data);
+  const current=data.metrics.filter(m=>contextMetricStatus(m,data.generated)==='current');
+  // Do not compare asynchronous quarter observations as if they were contemporaneous.
+  const dates=new Set(current.map(m=>m.latest_observation));
+  html+=answerPanel(current.length&&dates.size===1?current.length+' of '+data.metrics.length+' economies have current, same-quarter BIS debt readings. Debt ratios do not measure immediate refinancing needs.':'Coverage is incomplete or dates differ. Compare each economy on its own observation date.',dates.size===1?[...dates][0]:'');
+  html+='<div class="metrics">'+data.metrics.map(m=>contextTile(m,data)).join('')+'</div>';
+  html+=contextChart(data,['US','JP','GB','DE','FR','CA','CN','AU'],'How have national government debt ratios changed?','% of GDP');
+  html+='<section class="panel"><h2>Latest reported observations</h2>'+table(data.metrics.map(m=>({Economy:m.name,'Debt / GDP (%)':m.points.filter(p=>Number.isFinite(p.value)).at(-1)?.value,Observation:m.latest_observation,Status:contextMetricStatus(m,data.generated)})))+'<details><summary>Source, definitions and limitations</summary><p>'+esc(data.method)+'</p><p>Source: Bank for International Settlements (BIS), Credit to the non-financial sector, series WS_TC 2.0. Nominal debt values; excludes liabilities outside core debt instruments. No inference of reset dates, maturity schedules, or default risk. U.S. federal Treasury stock/auctions on Global Macro Watch use a different scope.</p><p><a href="https://data.bis.org/topics/TOTAL_CREDIT">BIS data and methodology</a> · <a href="https://data.bis.org/help/legal">BIS statistical reuse terms</a></p>'+table(data.metrics.map(m=>({Economy:m.name,Publisher:m.publisher,Source:m.source_url,Retrieved:m.retrieved,Reason:m.error})))+'</details></section>';
+  return html;
+}
 async function render(){
   if(rendering){rerender=true;task++;return;}
   rendering=true;
   const current=++task;plots=[];downloads=new Map();nav();
   try{
-    let html=state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='cycles'?await cyclesView():state.view==='health'?await healthView():state.view==='macro'?await macroWatchView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():['cpi','gdp'].includes(state.view)?await macroView():await riskView();
+    let html=state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='cycles'?await cyclesView():state.view==='health'?await healthView():state.view==='sovereign'?await sovereignView():state.view==='household'?await householdView():state.view==='macro'?await macroWatchView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():['cpi','gdp'].includes(state.view)?await macroView():await riskView();
     if(current!==task)return;
     $('#content').innerHTML=html;
     $('#snapshot-status').innerHTML=['history','portfolio','compare','method','health','jst','cycles'].includes(state.view)?'':expiry(catalog)?notice('The current-data snapshot is overdue. Previously retrieved readings remain visible; watch conditions and direction are withheld. Historical tools still work.'):catalog.mode==='offline'?notice('Current feeds are not connected yet. Historical cases and portfolio tools use verified bundled data.'): `<div class="snapshot">Data snapshot retrieved ${esc(date(catalog.generated))} <button id="reload" style="margin-left:10px;font-size:.75rem;min-height:30px;padding:3px 9px">Check for update</button></div>`;
@@ -604,6 +669,7 @@ document.addEventListener('change',e=>{
   else if(t.id==='cpi-approximate')state.cpiApproximate=t.checked;
   else if(t.id==='macro-recent')state.macroRecent=t.checked;
   else if(t.dataset.cpiSeries){state.cpiSeries=t.checked?[...state.cpiSeries,t.dataset.cpiSeries]:state.cpiSeries.filter(s=>s!==t.dataset.cpiSeries);}
+  else if(t.dataset.reset){resetInputs[t.dataset.reset]=t.value.trim()===''?NaN:Number(t.value);}
   else if(t.dataset.weight)state.weights[t.dataset.weight]=Number(t.value);
   else if(['balance','start','end'].includes(t.id))state[t.id]=Number(t.value);
   else if(['real','log'].includes(t.id))state[t.id]=t.checked;

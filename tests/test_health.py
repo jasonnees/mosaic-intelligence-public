@@ -452,3 +452,32 @@ def test_intended_manifest_mismatch_retains_safe_response_metadata_without_file_
         'date': 'Sun, 13 Dec 2026 07:04:47 GMT', 'age_seconds': 61, 'cf_cache_status': 'HIT'}
     assert gate(report, '.manifest.integrity')['status'] == 'PASS'
     assert 'private-cookie' not in json.dumps(expected) and 'private-token' not in json.dumps(expected)
+
+def test_new_context_manifest_is_required_and_validated():
+    from research_context import household_context, sovereign_context
+    files=bundle()
+    m=json.loads(files['manifest.json'])
+    m['research_context_schema']=1
+    files['manifest.json']=json.dumps(m).encode()
+    r=health.Report(NOW)
+    health.inspect_bundle(r,'test',files.__getitem__)
+    assert gate(r,'.manifest.coverage')['status']=='FAIL'
+    for name,context in [('household-stress.json',household_context(NOW,offline=True)),
+                         ('global-sovereign.json',sovereign_context(NOW,offline=True))]:
+        files[name]=json.dumps(context).encode()
+        m['files'][name]=hashlib.sha256(files[name]).hexdigest()
+    files['manifest.json']=json.dumps(m).encode()
+    r=health.Report(NOW)
+    health.inspect_bundle(r,'test',files.__getitem__)
+    assert gate(r,'.manifest.integrity')['status']=='PASS'
+    assert gate(r,'.context.household-stress')['status']=='PASS'
+    assert gate(r,'.context_freshness.household-stress')['status']=='WARN'
+    invalid=json.loads(files['global-sovereign.json'])
+    invalid['metrics'][0]['status']='current'
+    files['global-sovereign.json']=json.dumps(invalid).encode()
+    m['files']['global-sovereign.json']=hashlib.sha256(files['global-sovereign.json']).hexdigest()
+    files['manifest.json']=json.dumps(m).encode()
+    r=health.Report(NOW)
+    health.inspect_bundle(r,'test',files.__getitem__)
+    assert gate(r,'.manifest.integrity')['status']=='PASS'
+    assert gate(r,'.context.global-sovereign')['status']=='FAIL'
