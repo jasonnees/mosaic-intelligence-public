@@ -1,0 +1,65 @@
+name: PortWatch incident probe
+on:
+  push:
+    branches: [fix/macro-source-health-diagnostics]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Compare public observation request shapes
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.parse, urllib.error
+          url = "https://services9.arcgis.com/weJ1QsnbMYJlCHdG/arcgis/rest/services/Daily_Chokepoints_Data/FeatureServer/0/query"
+          for label, extra in [
+              ("current", {"orderByFields":"date ASC","resultRecordCount":1000,"resultOffset":0}),
+              ("documented", {"maxRecordCountFactor":5,"outSR":4326}),
+          ]:
+              params = {"where":"portid='chokepoint1'","outFields":"*","returnGeometry":"false","f":"json",**extra}
+              report = {"request":label}
+              try:
+                  req = urllib.request.Request(url+"?"+urllib.parse.urlencode(params), headers={"User-Agent":"MosaicIncomeMacroWatch/0.1 (https://mosaicincome.com)","Accept":"application/json,text/csv,*/*"})
+                  try:
+                      response = urllib.request.urlopen(req, timeout=25)
+                  except urllib.error.HTTPError as exc:
+                      response = exc
+                  with response:
+                      report["http_status"] = response.code
+                      report["content_type"] = response.headers.get_content_type()
+                      raw = response.read(16_000_001)
+                  if len(raw)>16_000_000:
+                      report["shape"]="size_limit"
+                  else:
+                      try:
+                          payload=json.loads(raw)
+                      except (ValueError, UnicodeError):
+                          payload=None
+                      report["shape"]=type(payload).__name__
+                      if isinstance(payload,dict):
+                          error=payload.get("error")
+                          if isinstance(error,dict) and type(error.get("code")) is int:
+                              report["arcgis_error_code"]=error["code"]
+                          features=payload.get("features")
+                          if isinstance(features,list):
+                              report["feature_count"]=len(features)
+                              dates=set()
+                              for feature in features:
+                                  attrs=feature.get("attributes",{}) if isinstance(feature,dict) else {}
+                                  d=attrs.get("date") if isinstance(attrs,dict) else None
+                                  if type(d) in (int,float):
+                                      dates.add(d)
+                                  elif isinstance(d,str):
+                                      import re
+                                      if re.fullmatch(r"\d{4}-\d{2}-\d{2}",d):
+                                          dates.add(d)
+                              report["unique_dates"]=len(dates)
+                              if dates and len({type(d) for d in dates})==1:
+                                  report["date_bounds"]=[min(dates),max(dates)]
+                          report["exceeded_transfer_limit"]=payload.get("exceededTransferLimit") is True
+              except Exception as exc:
+                  report["exception_type"]=type(exc).__name__
+              print(json.dumps(report,sort_keys=True))
+          PY
