@@ -12,6 +12,10 @@ def sample_payload():
     for source_id, metadata in SOURCE_REGISTRY.items():
         sources.append({"id": source_id, **metadata, "status": "current",
                         "latest_observation": observed, "retrieved": "2026-12-13T00:00:00Z"})
+    holdings_day = "2026-10-31"
+    holdings_countries = [{"country": "Example A", "holdings_billions": 60.0}, {"country": "Example B", "holdings_billions": 20.0}]
+    next(s for s in sources if s["id"] == "flows:tic_holdings")["latest_observation"] = holdings_day
+    holdings_point = {"date": holdings_day, "grand_total_billions": 100.0, "all_other_billions": 20.0, "foreign_official_billions": 30.0, "countries": holdings_countries}
     payload = {
         "sources": sources,
         "source_registry": SOURCE_REGISTRY,
@@ -25,7 +29,10 @@ def sample_payload():
             ],
             "capital_flows": [{"source_id": "flows:tic", "data_status": "current", "observed_at": observed,
                                 "total_net_inflows_millions": 100.0, "private_net_inflows_millions": 80.0,
-                                "official_net_inflows_millions": 20.0}],
+                                "official_net_inflows_millions": 20.0},
+                              {"source_id": "flows:tic_holdings", "data_status": "current", "observed_at": holdings_day,
+                               "grand_total_billions": 100.0, "all_other_billions": 20.0, "foreign_official_billions": 30.0,
+                               "top_country_holdings": holdings_countries}],
             "trade": [
                 {"source_id": "trade:exports", "data_status": "current", "observed_at": observed, "value_millions": 300.0},
                 {"source_id": "trade:imports", "data_status": "current", "observed_at": observed, "value_millions": 320.0},
@@ -37,6 +44,7 @@ def sample_payload():
                                    "high_yield_pct": 4.3, "bid_to_cover_ratio": 2.8}],
             "capital_flows": [{"date": observed, "total_net_inflows_millions": 100.0,
                                "private_net_inflows_millions": 80.0, "official_net_inflows_millions": 20.0}],
+            "treasury_holdings": [holdings_point],
             "trade": {"exports": [{"date": observed, "value_millions": 300.0}],
                       "imports": [{"date": observed, "value_millions": 320.0}]},
         },
@@ -83,3 +91,30 @@ def test_governance_check_rejects_duplicate_treasury_security_key():
     gate = run(payload)
     assert gate["status"] == "FAIL"
     assert gate["details"]["problems"]["debt:auctions"] == "auction history dates are invalid"
+
+
+def test_governance_rejects_holdings_values_or_rank_diverging_from_history():
+    for key, value in (("grand_total_billions", 101.0), ("top_country_holdings", [])):
+        payload = sample_payload()
+        payload["watches"]["capital_flows"][1][key] = value
+        gate = run(payload)
+        assert gate["status"] == "FAIL"
+        assert "flows:tic_holdings" in gate["details"]["problems"]
+
+
+def test_governance_rejects_non_reconciling_holdings():
+    payload = sample_payload()
+    payload["series"]["treasury_holdings"][0]["all_other_billions"] = 0.0
+    assert run(payload)["status"] == "FAIL"
+
+
+def test_governance_allows_late_holdings_without_current_values():
+    payload = sample_payload()
+    source = next(s for s in payload["sources"] if s["id"] == "flows:tic_holdings")
+    source["status"] = "late"
+    watch = payload["watches"]["capital_flows"][1]
+    watch.update(data_status="late", grand_total_billions=None, all_other_billions=None, foreign_official_billions=None, top_country_holdings=[])
+    payload["domain_health"] = assess_domain_health(payload["sources"])
+    assert run(payload)["status"] == "PASS"
+    watch["grand_total_billions"] = 100.0
+    assert run(payload)["status"] == "FAIL"

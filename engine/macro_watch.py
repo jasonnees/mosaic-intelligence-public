@@ -5,9 +5,11 @@ retrieval status separate from the age and meaning of the latest observation.
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
+import calendar
 import csv
 import io
 import math
+import re
 import statistics
 
 import pandas as pd
@@ -27,6 +29,7 @@ PORTWATCH_LAYER = (
 CLIMATE_CSV = "https://sites.ecmwf.int/data/climatepulse/data/series/era5_daily_series_2t_global.csv"
 TREASURY_DEBT_API = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny"
 TIC_HISTORY = "https://ticdata.treasury.gov/resource-center/data-chart-center/tic/Documents/npr_history.txt"
+TIC_HOLDINGS = SOURCE_REGISTRY["flows:tic_holdings"]["source_url"]
 FRED_GRAPH_CSV = "https://fred.stlouisfed.org/graph/fredgraph.csv"
 TREASURY_AUCTIONS_API = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/od/treasury_securities_auctions_v2"
 TRADE_SERIES = {"exports": "BOPTEXP", "imports": "BOPTIMP"}
@@ -628,6 +631,93 @@ def _fetch_tic(now):
     return watch, source, points[-240:]
 
 
+def parse_tic_holdings(text):
+    """Parse Treasury Table 5 as coherent month-end stock snapshots.
+
+    Fail closed if a month/row is incomplete, inconsistent or duplicated.
+    The residual and official subtotal are not individual country positions.
+    """
+    rows = [[cell.strip() for cell in row] for row in csv.reader(io.StringIO(text.lstrip("\ufeff")), delimiter="\t")]
+    headers = [i for i, row in enumerate(rows) if row and row[0] == "Country"]
+    if len(headers) != 1 or not any(row and row[0] == "Billions of dollars" for row in rows[:headers[0]]):
+        raise ValueError("Unexpected TIC holdings table header or unit")
+    start = headers[0]
+    months = rows[start][1:]
+    while months and not months[-1]:
+        months.pop()
+    if not months or any(not re.fullmatch(r"\d{4}-\d{2}", month) for month in months):
+        raise ValueError("Invalid TIC holdings dates")
+    dates = [date(int(m[:4]), int(m[5:]), calendar.monthrange(int(m[:4]), int(m[5:]))[1]) for m in months]
+    ordinals = sorted(day.year * 12 + day.month for day in dates)
+    if ordinals != list(range(ordinals[0], ordinals[-1] + 1)):
+        raise ValueError("Duplicate or missing TIC holdings month")
+    values = {}
+    for row in rows[start + 1:]:
+        if not row or not row[0] or row[0] == "Notes:":
+            break
+        name = row[0]
+        if name in values or len(row) < len(months) + 1 or any(row[len(months) + 1:]):
+            raise ValueError("Duplicate or malformed TIC holdings row")
+        raw = row[1:len(months) + 1]
+        if any(not re.fullmatch(r"\d+(?:\.\d+)?", cell) for cell in raw):
+            raise ValueError("Missing or invalid TIC holdings value")
+        positions = [float(cell) for cell in raw]
+        if not all(math.isfinite(value) for value in positions):
+            raise ValueError("Nonfinite TIC holdings value")
+        values[name] = positions
+    required = {"Grand Total", "All Other", "Of Which: Foreign Official"}
+    if not required.issubset(values):
+        raise ValueError("Required TIC holdings aggregates missing")
+    countries = [name for name in values if name not in required and not name.startswith("Of Which:")]
+    if not countries:
+        raise ValueError("No individual TIC holdings rows")
+    points = []
+    for i, day in enumerate(dates):
+        total = values["Grand Total"][i]
+        residual = values["All Other"][i]
+        official = values["Of Which: Foreign Official"][i]
+        positions = [{"country": country, "holdings_billions": values[country][i]} for country in countries]
+        # Each published number is rounded to one decimal billion.
+        tolerance = 0.05 * (len(countries) + 2) + 1e-8
+        if total <= 0 or official > total or residual > total or abs(sum(p["holdings_billions"] for p in positions) + residual - total) > tolerance:
+            raise ValueError("TIC holdings totals do not reconcile")
+        points.append({
+            "date": day.isoformat(), "grand_total_billions": total,
+            "all_other_billions": residual, "foreign_official_billions": official,
+            "countries": sorted(positions, key=lambda p: (-p["holdings_billions"], p["country"])),
+        })
+    return sorted(points, key=lambda p: p["date"])
+
+
+def _fetch_tic_holdings(now):
+    retrieved = datetime.now(timezone.utc)
+    points, error = [], None
+    try:
+        points = parse_tic_holdings(_get(TIC_HOLDINGS).text)
+        if date.fromisoformat(points[-1]["date"]) > now.date():
+            points = []
+            raise ValueError("Future TIC holdings date")
+    except (requests.RequestException, ValueError, OverflowError, csv.Error) as exception:
+        error = _safe_error(exception) if isinstance(exception, requests.RequestException) else "Treasury TIC holdings table is incomplete or invalid"
+    latest = points[-1] if points else None
+    observed = date.fromisoformat(latest["date"]) if latest else None
+    budget = SOURCE_REGISTRY["flows:tic_holdings"]["freshness_budget_days"]
+    source = _source("Treasury TIC major foreign holdings", TIC_HOLDINGS, "Monthly; month-end positions", budget,
+                     retrieved, observed, now,
+                     "Table 5: month-end holdings in billions of U.S. dollars; custody location may differ from beneficial ownership.", error, "flows:tic_holdings")
+    current = source["status"] == "current"
+    watch = {
+        "id": "us_tic_country_holdings", "source_id": "flows:tic_holdings",
+        "name": "Foreign holdings of U.S. Treasury securities",
+        "observed_at": latest["date"] if latest else None, "data_status": source["status"], "status": "context",
+        **{key: latest[key] if current else None for key in ("grand_total_billions", "all_other_billions", "foreign_official_billions")},
+        "top_country_holdings": latest["countries"][:10] if current else [],
+        "rule": "Month-end positions, not purchases or sales. No stress threshold is assigned.",
+        "rule_type": "Reported by country or jurisdiction of custody/residence; not necessarily ultimate beneficial ownership.",
+    }
+    return watch, source, points
+
+
 def _fetch_trade_series(kind, series_id, now):
     url = f"https://fred.stlouisfed.org/series/{series_id}"
     response = _get(FRED_GRAPH_CSV, params={
@@ -694,16 +784,18 @@ def build_macro_watch(now=None):
     currencies, currency_sources, currency_series = _fetch_currencies(now)
     shipping, shipping_sources, shipping_series = _shipping_watch(now)
     climate, climate_source, climate_series = _fetch_climate(now)
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=5) as pool:
         debt_future = pool.submit(_fetch_debt, now)
         auctions_future = pool.submit(_fetch_treasury_auctions, now)
         flows_future = pool.submit(_fetch_tic, now)
+        holdings_future = pool.submit(_fetch_tic_holdings, now)
         trade_future = pool.submit(_fetch_trade, now)
         debt, debt_source, debt_series = debt_future.result()
         auctions, auctions_source, auctions_series = auctions_future.result()
         flows, flows_source, flows_series = flows_future.result()
+        holdings, holdings_source, holdings_series = holdings_future.result()
         trade, trade_sources, trade_series = trade_future.result()
-    sources = currency_sources + shipping_sources + [climate_source, debt_source, auctions_source, flows_source] + trade_sources
+    sources = currency_sources + shipping_sources + [climate_source, debt_source, auctions_source, flows_source, holdings_source] + trade_sources
     domain_health = assess_domain_health(sources)
     return {
         "schema": 2, "generated": datetime.now(timezone.utc).isoformat(),
@@ -711,8 +803,8 @@ def build_macro_watch(now=None):
         "source_registry": SOURCE_REGISTRY,
         "domain_health": domain_health,
         "watches": {"currencies": currencies, "shipping": shipping, "shipping_patterns": _shipping_route_patterns(shipping), "climate": [climate],
-                    "sovereign_debt": [debt, auctions], "capital_flows": [flows], "trade": trade},
+                    "sovereign_debt": [debt, auctions], "capital_flows": [flows, holdings], "trade": trade},
         "series": {"currencies": currency_series, "shipping": shipping_series, "climate": climate_series,
-                   "sovereign_debt": debt_series, "treasury_auctions": auctions_series, "capital_flows": flows_series, "trade": trade_series},
-        "method_note": "Exploratory watches surface unusual observations. Debt stocks, Treasury auction results, flows and trade are context, not calibrated crisis probabilities or forecasts. They are not investment advice or evidence of local insurance losses.",
+                   "sovereign_debt": debt_series, "treasury_auctions": auctions_series, "capital_flows": flows_series, "treasury_holdings": holdings_series, "trade": trade_series},
+        "method_note": "Exploratory watches surface unusual observations. Debt stocks, Treasury auction results, flows, foreign Treasury holdings and trade are context, not calibrated crisis probabilities or forecasts. They are not investment advice or evidence of local insurance losses.",
     }

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import calendar
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime, format_datetime
@@ -377,6 +378,7 @@ MACRO_BUDGETS = {
     'debt:us': 5,
     'debt:auctions': 7,
     'flows:tic': 120,
+    'flows:tic_holdings': 85,
     'trade:exports': 120,
     'trade:imports': 120,
 }
@@ -780,6 +782,54 @@ def check_macro_governance(report, read):
                         problems[domain] = 'noncurrent source is displayed as current'
                 elif not number(value) or not math.isclose(value, expected_value, rel_tol=1e-8, abs_tol=1e-8):
                     problems[domain] = 'displayed value differs from source history'
+
+        holdings_id = 'flows:tic_holdings'
+        holdings_rows = watches.get('capital_flows', [])
+        holdings_watches = [row for row in holdings_rows if isinstance(row, dict) and row.get('source_id') == holdings_id]
+        holdings_points = histories.get('treasury_holdings')
+        if len(holdings_watches) != 1 or not isinstance(holdings_points, list):
+            problems[holdings_id] = 'holdings watch or history missing'
+        else:
+            source, watch = by_id[holdings_id], holdings_watches[0]
+            fields = ('grand_total_billions', 'all_other_billions', 'foreign_official_billions')
+            dates = [datetime.strptime(point['date'], '%Y-%m-%d').date() for point in holdings_points]
+            ordinals = [day.year * 12 + day.month for day in dates]
+            if (dates != sorted(set(dates))
+                    or any(day > report.now.date() or day.day != calendar.monthrange(day.year, day.month)[1] for day in dates)
+                    or (ordinals and ordinals != list(range(ordinals[0], ordinals[-1] + 1)))):
+                problems[holdings_id] = 'holdings history dates are invalid'
+            for point in holdings_points:
+                countries = point.get('countries')
+                if (not isinstance(countries, list) or not countries
+                        or any(not isinstance(p, dict) or not isinstance(p.get('country'), str)
+                               or not p['country'] or p['country'] in ('Grand Total', 'All Other')
+                               or p['country'].startswith('Of Which:') or not number(p.get('holdings_billions'))
+                               or p['holdings_billions'] < 0 for p in countries)
+                        or len({p['country'] for p in countries}) != len(countries)
+                        or countries != sorted(countries, key=lambda p: (-p['holdings_billions'], p['country']))
+                        or any(not number(point.get(key)) or point[key] < 0 for key in fields)):
+                    problems[holdings_id] = 'holdings history values are invalid'
+                    break
+                total, other, official = (point[key] for key in fields)
+                if (total <= 0 or not 0 <= official <= total or not 0 <= other <= total
+                        or abs(sum(p['holdings_billions'] for p in countries) + other - total) > 0.05 * (len(countries) + 2) + 1e-8):
+                    problems[holdings_id] = 'holdings totals do not reconcile'
+                    break
+            latest = holdings_points[-1] if holdings_points else None
+            expected_date = latest['date'] if latest else None
+            current = source.get('status') == 'current'
+            if (watch.get('data_status') != source.get('status') or watch.get('observed_at') != expected_date
+                    or source.get('latest_observation') != expected_date or (current and not latest)):
+                problems[holdings_id] = 'holdings source, watch and history disagree'
+            elif holdings_id not in problems:
+                expected_rank = latest['countries'][:10] if current else []
+                if watch.get('top_country_holdings') != expected_rank:
+                    problems[holdings_id] = 'holdings ranking differs from current source history'
+                for key in fields:
+                    expected = latest[key] if current else None
+                    value = watch.get(key)
+                    if expected is None and value is not None or expected is not None and (not number(value) or value != expected):
+                        problems[holdings_id] = 'holdings summary differs from current source history'
 
         debt_rows = watches.get('sovereign_debt')
         auction_watch = [row for row in debt_rows if isinstance(row, dict) and row.get('source_id') == 'debt:auctions'] if isinstance(debt_rows, list) else []

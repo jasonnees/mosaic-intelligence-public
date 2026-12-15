@@ -71,6 +71,7 @@ def test_published_macro_payload_contains_registry_quorums_and_all_domains(monke
     debt = source("debt:us")
     auctions = source("debt:auctions")
     flows = source("flows:tic")
+    holdings = source("flows:tic_holdings")
     trade = [source("trade:exports"), source("trade:imports")]
     monkeypatch.setattr(macro_watch, "_fetch_currencies", lambda now: ([], currencies, {}))
     monkeypatch.setattr(macro_watch, "_shipping_watch", lambda now: ([], shipping, {}))
@@ -78,6 +79,7 @@ def test_published_macro_payload_contains_registry_quorums_and_all_domains(monke
     monkeypatch.setattr(macro_watch, "_fetch_debt", lambda now: ({}, debt, []))
     monkeypatch.setattr(macro_watch, "_fetch_treasury_auctions", lambda now: ({}, auctions, []))
     monkeypatch.setattr(macro_watch, "_fetch_tic", lambda now: ({}, flows, []))
+    monkeypatch.setattr(macro_watch, "_fetch_tic_holdings", lambda now: ({}, holdings, []))
     monkeypatch.setattr(macro_watch, "_fetch_trade", lambda now: ([], trade, {}))
     payload = macro_watch.build_macro_watch()
     encoded = __import__("json").dumps(payload, allow_nan=False)
@@ -85,3 +87,13 @@ def test_published_macro_payload_contains_registry_quorums_and_all_domains(monke
     assert set(payload["domain_health"]) == set(DOMAIN_QUORUMS)
     assert set(payload["source_registry"]) == set(SOURCE_REGISTRY)
     assert all(state["quorum_met"] for state in payload["domain_health"].values())
+
+
+def test_tic_holdings_never_satisfy_flow_quorum():
+    holdings = {"id": "flows:tic_holdings", "domain": "capital_flows", "status": "current"}
+    flow = {"id": "flows:tic", "domain": "capital_flows", "status": "unavailable"}
+    health = assess_domain_health([holdings, flow])["capital_flows"]
+    assert health["quorum_met"] is False and health["status"] == "degraded"
+    holdings["status"], flow["status"] = "late", "current"
+    health = assess_domain_health([holdings, flow])["capital_flows"]
+    assert health["quorum_met"] is True and health["status"] == "partial"
