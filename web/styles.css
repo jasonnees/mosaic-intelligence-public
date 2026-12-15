@@ -42,3 +42,7 @@ nav a.nav-subitem{font-size:.81rem;padding:7px 10px 7px 26px;margin:1px 0}
 .data-alerts li p{margin:3px 0 0}
 .table-wrap{max-width:100%;overflow-x:auto}
 .chart{min-width:0}
+
+/* Long source digests must wrap without widening the historical research page. */
+.jst-digest{overflow-wrap:anywhere}
+.cycles-summary .metric-value{font-size:clamp(1rem,12cqi,1.7rem)}
