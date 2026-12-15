@@ -48,7 +48,7 @@ jobs:
       - name: Capture validated public research vintage
         run: python scripts/capture_vintage.py capture --data-dir web/data --archive-dir research-vintage
       - name: Retain public research vintage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: public-research-vintage
           path: research-vintage/
@@ -66,7 +66,7 @@ jobs:
         run: |
           python scripts/verify_deployment.py --site-url "$SITE_URL" --expected-manifest web/data/manifest.json --report-dir test-results
           python scripts/security_check.py --url "$SITE_URL" --output test-results/post-deploy-security.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: deployment-evidence
