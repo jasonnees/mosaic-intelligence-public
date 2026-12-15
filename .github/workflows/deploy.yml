@@ -45,6 +45,15 @@ jobs:
           python scripts/audit_jst_source.py --output web/data/cycles-source-audit.json
           python scripts/check_health.py --data-dir web/data --report test-results/release-health.json
           python scripts/security_check.py --output test-results/release-security.json
+      - name: Capture validated public research vintage
+        run: python scripts/capture_vintage.py capture --data-dir web/data --archive-dir research-vintage
+      - name: Retain public research vintage
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-research-vintage
+          path: research-vintage/
+          if-no-files-found: error
+          retention-days: 90
       - name: Publish static site to Cloudflare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

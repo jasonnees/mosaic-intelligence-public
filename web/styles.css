@@ -46,3 +46,8 @@ nav a.nav-subitem{font-size:.81rem;padding:7px 10px 7px 26px;margin:1px 0}
 /* Long source digests must wrap without widening the historical research page. */
 .jst-digest{overflow-wrap:anywhere}
 .cycles-summary .metric-value{font-size:clamp(1rem,12cqi,1.7rem)}
+
+/* Mortgage illustration: labels and inputs remain readable on narrow screens. */
+.reset-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:12px;margin:18px 0}
+.reset-fields label{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:.85rem;font-weight:600}
+.reset-fields input{width:100%;min-width:0}
