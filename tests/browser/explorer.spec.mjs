@@ -156,6 +156,17 @@ test('Global Macro Watch shows ranked currency moves and responsive charts', asy
   await expect(climateChart.locator('svg.main-svg').first()).toBeAttached();
   const climateTrace = await climateChart.evaluate(el => ({x: el.data[0].x, y: el.data[0].y}));
   expect(climateTrace).toEqual({x: [yesterday, today], y: [0.8, 0.9]});
+  for (const years of [1, 10, 0]) {
+    await page.getByLabel('History', {exact:true}).selectOption(String(years));
+    await expect.poll(async()=>page.locator('#content .chart:visible').evaluateAll((els,years)=>{
+      const dates=els.filter(el=>el.data?.[0]?.type==='scatter');
+      const bars=els.filter(el=>el.data?.[0]?.type==='bar');
+      return dates.length===2 && bars.length===2 && bars.every(el=>el.layout.xaxis.autorange===true) &&
+        dates.every(el=>years===0 ? el.layout.xaxis.autorange===true :
+          el.layout.xaxis.autorange===false &&
+          Math.abs((Date.parse(el.layout.xaxis.range[1])-Date.parse(el.layout.xaxis.range[0]))/86400000-years*365.25)<2);
+    },years)).toBe(true);
+  }
   await expect(page.locator('#content').getByText('Suez Canal', {exact: true}).first()).toBeVisible();
   for (const chart of await page.locator('#content .chart').all()) {
     await expect(chart.locator('svg.main-svg').first()).toBeAttached();
@@ -214,6 +225,13 @@ test('Global Macro Watch renders governed debt, flow and trade panels independen
     await expect(page.getByRole('heading', {name: title, exact: true})).toBeVisible();
   }
   await expect(page.locator('#content .chart:visible')).toHaveCount(5);
+  await page.getByLabel('History',{exact:true}).selectOption('1');
+  await expect.poll(async()=>page.locator('.macro-us-context').evaluate(el=>el.querySelectorAll('.chart').length)).toBe(5);
+  const context=page.locator('.macro-us-context');
+  if(!await context.evaluate(el=>el.open))await context.locator('summary').click();
+  await expect.poll(async()=>context.locator('.chart').evaluateAll(els=>els.length===5&&els.every(el=>
+    el.layout?.xaxis?.autorange===false &&
+    Math.abs((Date.parse(el.layout.xaxis.range[1])-Date.parse(el.layout.xaxis.range[0]))/86400000-365.25)<2))).toBe(true);
   for(const chart of await page.locator('#content .chart:visible').all()) await expect(chart.locator('svg.main-svg').first()).toBeAttached();
   await expect(page.locator('.status-line a').filter({hasText:'Data health'})).toBeVisible();
   const governance=page.locator('#content details').filter({hasText:'Source governance'});
