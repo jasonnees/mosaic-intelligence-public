@@ -60,3 +60,9 @@ No email service, external alert destination, or ongoing AI-agent execution is a
 - **TLS or site unavailable:** verify Cloudflare service status, domain activation, and GoDaddy nameserver delegation. Escalate before DNS changes that could affect existing mail or other hosts.
 
 These checks establish data and delivery health, not a guarantee against every cybersecurity threat. Security monitoring is maintained separately.
+
+### Post-deployment retry evidence
+
+After Cloudflare publication, the release workflow invokes the same production health checker with the intended deployment manifest. It allows up to five attempts with 15 seconds between unsuccessful attempts; it does not relax release, data-integrity, freshness or other health gates. A valid report must confirm the expected manifest and file integrity, and the checker must exit successfully. A nonblocking health WARN is still reported rather than silently relabeled PASS.
+
+The `deployment-evidence` artifact retains each `post-deploy-health-attempt-NN.json` (when produced), `post-deploy-retries.json` (attempt times, exits, counts, failed gate IDs and bounded manifest diagnostics), and the final `post-deploy-health.json` when the last report was accepted or explicitly failed. A rejected PASS/WARN remains in the per-attempt evidence only. The job log and Actions summary identify unsuccessful attempts, even if the final attempt passes. Repeated failures before recovery produce an explicit workflow warning; this does not claim a cache root cause and does not trigger a separate incident email for a recovered release. Compare the expected and observed SHA-256 values, affected files and available allowlisted response metadata. Missing/unparseable reports and nonzero exits are not verified success. Artifacts retain the existing seven-day retention.

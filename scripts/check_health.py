@@ -230,7 +230,9 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                    'PASS' if observed_manifest_sha256 == expected_manifest_sha256 else 'FAIL',
                    'Published manifest matches the intended deployment manifest',
                    {'expected_sha256': expected_manifest_sha256,
-                    'actual_sha256': observed_manifest_sha256})
+                    'actual_sha256': observed_manifest_sha256,
+                    **({'manifest_response': manifest_response}
+                       if manifest_response and observed_manifest_sha256 != expected_manifest_sha256 else {})})
     catalog = payloads.get('catalog.json')
     ids = []
     if catalog:
