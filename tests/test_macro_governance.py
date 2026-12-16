@@ -1,4 +1,6 @@
 """Parsing and per-domain release quorum tests for Macro Watch sources."""
+from datetime import datetime, timezone
+
 import macro_watch
 from macro_sources import DOMAIN_QUORUMS, SOURCE_REGISTRY, assess_domain_health
 
@@ -81,7 +83,9 @@ def test_published_macro_payload_contains_registry_quorums_and_all_domains(monke
     monkeypatch.setattr(macro_watch, "_fetch_tic", lambda now: ({}, flows, []))
     monkeypatch.setattr(macro_watch, "_fetch_tic_holdings", lambda now: ({}, holdings, []))
     monkeypatch.setattr(macro_watch, "_fetch_trade", lambda now: ([], trade, {}))
-    payload = macro_watch.build_macro_watch()
+    release_start = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+    payload = macro_watch.build_macro_watch(release_start)
+    assert payload["generated"] == release_start.isoformat()
     encoded = __import__("json").dumps(payload, allow_nan=False)
     assert '"schema": 2' in encoded
     assert set(payload["domain_health"]) == set(DOMAIN_QUORUMS)
