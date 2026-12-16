@@ -25,6 +25,7 @@ from research_context import validate_context, HOUSEHOLD_METRICS, HOUSEHOLD_V1_M
 from treasury_curve import validate_curve_context, assess_curve_context, SPECS
 from corporate_valuation import validate_valuation
 from release_paths import release_companions, release_id_for
+from twse_valuation import validate_twse, assess_twse
 EXPECTED_FEEDS = 77
 MIN_LIVE_FEEDS = 65
 MAX_SNAPSHOT_HOURS = 36
@@ -269,8 +270,13 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                        all(type(marker) is int and marker == 1 for marker in valuation_markers))
     if valuation_markers:
         expected.add('corporate-valuation.json')
+    twse_markers = [obj.get('twse_valuation_schema') for obj in (manifest, catalog or {}) if 'twse_valuation_schema' in obj]
+    twse_valid = (not twse_markers and (not isinstance(files, dict) or 'twse-valuation.json' not in files)) or (
+        len(twse_markers) == 2 and all(type(v) is int and v == 1 for v in twse_markers))
+    if twse_markers:
+        expected.add('twse-valuation.json')
     valid = isinstance(files, dict) and len(files) <= 200 and all(safe_path(p) and isinstance(h, str) and re.fullmatch(r'[0-9a-f]{64}', h) for p, h in files.items())
-    valid = valid and version_valid and curve_version_valid and valuation_valid and expected <= set(files)
+    valid = valid and version_valid and curve_version_valid and valuation_valid and twse_valid and expected <= set(files)
     report.add(scope + '.manifest.coverage', 'PASS' if valid else 'FAIL',
                'Manifest lists every required data file with a SHA-256 digest',
                {'expected_files': len(expected), 'listed_files': len(files) if isinstance(files, dict) else 0})
@@ -381,6 +387,21 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                        states, alert=any(s['status'] == 'unavailable' for s in states.values()))
         except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
             report.add(scope + '.context.treasury-curve', 'FAIL', 'Treasury par curves match release and source schema')
+    if 'twse-valuation.json' in files:
+        try:
+            raw = read('twse-valuation.json')
+            if hashlib.sha256(raw).hexdigest() != files['twse-valuation.json']:
+                raise ValueError('TWSE valuation changed during validation')
+            payload = json.loads(raw)
+            validate_twse(payload, report.now, manifest['generated'])
+            report.add(scope + '.context.twse-valuation', 'PASS', 'TWSE local listings match release and official source schema')
+            state = assess_twse(payload, report.now)
+            report.add(scope + '.context_freshness.twse-valuation',
+                       'PASS' if state['status'] == 'within_window' else 'WARN',
+                       'TWSE valuation age and coverage, not a verified latest trading session',
+                       state, alert=state['status'] in ('unavailable','late') or bool(state['missing_listings']))
+        except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
+            report.add(scope + '.context.twse-valuation', 'FAIL', 'TWSE local listings match release and official source schema')
     if catalog and ids:
         malformed = []
         for item in catalog['indicators']:

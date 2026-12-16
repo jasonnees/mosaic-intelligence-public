@@ -652,6 +652,7 @@ from corporate_valuation import validate_valuation
 @pytest.mark.parametrize('filename,marker', [
     ('treasury-curve.json', 'treasury_curve_schema'),
     ('corporate-valuation.json', 'corporate_valuation_schema'),
+    ('twse-valuation.json', 'twse_valuation_schema'),
 ])
 @pytest.mark.parametrize('catalog_marker,manifest_marker,listed,expected', [
     (None,None,False,'PASS'), # genuinely legacy bundle
@@ -702,3 +703,32 @@ def test_release_gate_requires_consistent_macro_watch_even_with_valid_manifest_d
     if scenario != 'omitted':
         assert gate(report, '.manifest.integrity')['status'] == 'PASS'
         assert gate(report, '.release.consistency')['status'] == ('PASS' if scenario == 'match' else 'FAIL')
+@pytest.mark.parametrize('addressed', [False, True])
+@pytest.mark.parametrize('corrupt', [False, True])
+def test_twse_independent_context_health_offline_or_invalid(corrupt, addressed):
+    from twse_valuation import build_twse
+    files=addressed_bundle()[0] if addressed else bundle()
+    c=json.loads(files['catalog.json'])
+    m=json.loads(files['manifest.json'])
+    c['twse_valuation_schema']=m['twse_valuation_schema']=1
+    payload=build_twse(NOW,offline=True)
+    if corrupt:
+        payload['listings'][0]['pe']=42
+    files['catalog.json']=json.dumps(c).encode()
+    files['twse-valuation.json']=json.dumps(payload).encode()
+    for name in ['catalog.json','twse-valuation.json']:
+        m['files'][name]=hashlib.sha256(files[name]).hexdigest()
+    if addressed:
+        alias='releases/'+m['release_id']+'/twse-valuation.json'
+        files[alias]=files['twse-valuation.json']
+        m['files'][alias]=m['files']['twse-valuation.json']
+    files['manifest.json']=json.dumps(m).encode()
+    r=health.Report(NOW)
+    health.inspect_bundle(r,'test',files.__getitem__)
+    assert gate(r,'.manifest.coverage')['status']=='PASS'
+    if addressed:
+        assert gate(r,'.release.companions')['status']=='PASS'
+    assert gate(r,'.context.twse-valuation')['status']==('FAIL' if corrupt else 'PASS')
+    if not corrupt:
+        assert gate(r,'.context_freshness.twse-valuation')['status']=='WARN'
+    assert gate(r,'.availability')['status']=='PASS'

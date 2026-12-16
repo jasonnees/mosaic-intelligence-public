@@ -8,6 +8,7 @@ import {inflationBreadth,breadthStatus} from './inflation-breadth.js';
 import {MATURITIES, curveSummary} from './treasury-curve.js';
 import {equityHistoryReference} from './equity-history.js';
 import {treasuryHistory} from './treasury-history.js';
+import {twseStatus,twseProvenance,TWSE_METADATA,TWSE_LISTINGS} from './twse-valuation.js';
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -22,7 +23,7 @@ const quarter=v=>`${new Date(v).getUTCFullYear()} Q${Math.floor(new Date(v).getU
 const palette=['#315e8e','#5995b0','#8164a3','#d79b45','#3a8c7b','#bd6379','#7797bc','#a58c63','#64856e'];
 const cache=new Map();let catalog,task=0,plots=[],downloads=new Map(),rendering=false,rerender=false,refreshEpoch=0;
 const aliases={'Overview':'overview','CPI & components':'cpi','GDP & components':'gdp','Market history':'history','Portfolio Stress Lab':'portfolio','Portfolio implications':'portfolio','Data catalog':'catalog','Equity risk':'equity','Recession & growth risk':'growth','Inflation risk':'inflation','Interest-rate risk':'rates','Credit stress':'credit','Housing conditions':'housing'};
-const names={overview:'Overview',equity:'Equity risk',valuation:'Corporate valuation',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',household:'Household financial stress',sovereign:'Global sovereign debt',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
+const names={overview:'Overview',equity:'Equity risk',valuation:'Corporate valuation',stocks:'Listed-stock valuation',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',household:'Household financial stress',sovereign:'Global sovereign debt',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
 const initialRoute=readRoute(location.search,names,aliases);
 const state={...initialRoute,filter:'All',search:'',details:false,
   pre:false,months:12,macroRecent:true,cpiApproximate:true,cpiSeries:['Headline CPI','Core CPI','Shelter','Energy'],
@@ -102,11 +103,11 @@ function nav(){
   const openGroups=new Set([...$('#navigation').querySelectorAll('.nav-group[open]')].map(g=>g.dataset.group));
   const group=(title,views)=>'<details class="nav-group" data-group="'+esc(title)+'" '+(views.includes(state.view)||openGroups.has(title)?'open':'')+'><summary>'+esc(title)+'</summary>'+views.map(v=>link(v,'','nav-subitem')).join('')+'</details>';
   if(navigationView!==state.view){
-    $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('sovereign','¤')+link('health','◉')+link('catalog','▤')+group('Risk areas',['equity','valuation','growth','inflation','rates','credit','housing','household'])+group('Explore history',['cpi','gdp','jst','cycles','history'])+group('Portfolio tools',['portfolio','compare'])+group('Reference',['method']);
+    $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('sovereign','¤')+link('health','◉')+link('catalog','▤')+group('Risk areas',['equity','valuation','stocks','growth','inflation','rates','credit','housing','household'])+group('Explore history',['cpi','gdp','jst','cycles','history'])+group('Portfolio tools',['portfolio','compare'])+group('Reference',['method']);
     navigationView=state.view;
   }
   $('#breadcrumb').textContent='Mosaic Income / '+(names[state.view]||'Overview');
-  $('#history-control').hidden=['history','portfolio','compare','method','health','jst','cycles'].includes(state.view);
+  $('#history-control').hidden=['stocks','history','portfolio','compare','method','health','jst','cycles'].includes(state.view);
   $('#history').value=String(state.years);
   document.title=(names[state.view]||'Overview')+' · Mosaic Income';
 }
@@ -261,7 +262,7 @@ async function riskView(){
   if(state.view==='rates')html+=await treasuryHistoryPanel();
   if(!domain&&!isCatalog)html+=await overviewMetrics();
   else if(domain)html+=await domainMetrics(all);
-  if(state.view==='equity')html+='<p><a href="?view=valuation">Explore corporate valuation and leverage</a></p>';
+  if(state.view==='equity')html+='<p><a href="?view=valuation">Explore corporate valuation and leverage</a> · <a href="?view=stocks">Explore selected Taiwan-listed stock valuations</a></p>';
   if(!domain&&!isCatalog)html+=await overviewCards();
   html+=`<section class="panel"><div class="panel-heading"><div><h2>${isCatalog?'Indicator catalog':domain?'Domain indicators':'At a glance'}</h2><p class="caption">Select an indicator to explore its history and interpretation.</p></div>${download('Export readings',observationRows(all),'mosaic-observations.csv')}</div><div class="toolbar"><input type="search" id="search" placeholder="Search indicators or series IDs" aria-label="Search indicators" value="${esc(state.search)}"><label><input type="checkbox" id="details" ${state.details?'checked':''}> Detailed columns</label></div><div class="toolbar filters">${['All','Fresh','Needs attention','Known gaps','Watch'].map(v=>`<button data-filter="${v}" class="${state.filter===v?'active':''}" aria-pressed="${state.filter===v}">${v==='Fresh'?'Up to date':v}</button>`).join('')}</div>`;
   let sp500Level=null;
@@ -492,6 +493,14 @@ async function healthView(){
       if(data.generated!==catalog.generated||data.schema!==1||data.metrics?.length!==3)throw new Error('Release mismatch');
       researchHealth+='<section class="panel"><h2>Corporate valuation</h2>'+contextWarnings(data)+'<p><a href="?view=valuation">Open source context and limitations</a></p></section>';
     }catch(e){researchHealth+='<section class="panel"><h2>Corporate valuation</h2>'+notice('Source context unavailable or belongs to another release.')+'</section>';}
+  }
+  if(catalog.twse_valuation_schema===1){
+    const heading='<section class="panel"><h2>Taiwan-listed stock valuation</h2>';
+    try{
+      const data=await load('twse-valuation'),state=twseStatus(data,Date.now(),catalog.expires);
+      const proof=twseProvenance(data,state);
+      researchHealth+=heading+twseWarning(state)+table([{'Trading date':proof.tradingDate??'Unavailable','Status':twseLabel(state.status),'Age (Taipei days)':proof.age??'Unavailable','Expected session':'Not calendar-assessed'}])+'<p><a href="?view=stocks">Open selected Taiwan-listed valuations and methodology</a></p></section>';
+    }catch(e){researchHealth+=heading+notice('TWSE source context unavailable or belongs to another release.')+'</section>';}
   }
   return intro('DATA HEALTH','Know when the picture is complete.','See warnings first, then review source age, feed availability, known gaps, and published snapshot coverage.')+
     (expiry(catalog)?notice('This snapshot has expired. Current watch and direction assessments are withheld until a successful update is published.'): '')+
@@ -764,6 +773,26 @@ async function valuationView(){
   html+='<section class="panel"><details><summary>Source dates, definitions and limitations</summary><p>'+esc(data.method)+'</p><p><a href="https://www.federalreserve.gov/releases/Z1/current/html/S11_1_b.htm">Federal Reserve Z.1 table S11.1.b</a> · <a href="https://fred.stlouisfed.org/series/NCBCEPNW">Market equity / net worth</a> · <a href="https://fred.stlouisfed.org/series/NCBCMDPNWMV">Debt / net worth</a> · <a href="https://fred.stlouisfed.org/series/NCBCMDPMVCE">Debt / market equity</a></p>'+table(data.metrics.map(m=>({Measure:m.name,Publisher:m.publisher,Denominator:m.denominator,Observation:m.latest_observation,Status:contextMetricStatus(m,data.generated),Retrieved:m.retrieved,Reason:m.error})))+'</details></section>';
   return html;
 }
+function twseLabel(status){
+  return ({within_window:'Within age window; latest session not verified',partial:'Some selected fields unavailable',late:'Past age or snapshot window',unavailable:'Unavailable'})[status];
+}
+function twseWarning(state){
+  return state.status==='within_window'?'':notice(state.status==='late'?'Past age or snapshot window. Previously retrieved observations remain visible with their date.':state.status==='partial'?'Some selected listings or measures are unavailable. Blank readings do not mean zero.':'The TWSE snapshot is unavailable or could not be verified.');
+}
+async function stockValuationView(){
+  let html=intro('LISTED EQUITIES','Listed-stock valuation','Official Taiwan Stock Exchange after-hours readings for three selected local listings. Not U.S. ADRs or a market-wide valuation measure.');
+  if(catalog.twse_valuation_schema!==1)return html+notice('Taiwan-listed valuation data are not included in this snapshot.');
+  let data,state;
+  try{data=await load('twse-valuation');state=twseStatus(data,Date.now(),catalog.expires);}
+  catch(e){return html+notice('The TWSE valuation snapshot could not be verified or belongs to a different release.');}
+  const proof=twseProvenance(data,state);
+  html+=twseWarning(state);
+  html+=answerPanel(state.status==='within_window'||state.status==='partial'?'Latest downloaded trading-day observations. The exact latest exchange session is not calendar-verified.':state.status==='late'?'The latest exchange session cannot be verified; prior readings remain visible.':'No trading-day observations are available.',proof.tradingDate);
+  const reading=(row,key,suffix='',places=2)=>state.status!=='unavailable'&&row.listed&&Number.isFinite(row[key])?fmt(row[key],places)+suffix:'Unavailable';
+  html+='<section class="panel"><h2>Selected Taiwan Stock Exchange local listings</h2><p class="caption">Same trading date; company-specific accounting periods. Reported close in TWD per share may be a rule-determined substitute, not a closing trade. P/E and P/B in times. These companies are illustrative, not representative of the Taiwan or global stock market.</p>'+table(data.listings.map((r,i)=>({Listing:TWSE_LISTINGS[i].name+' (TWSE:'+TWSE_LISTINGS[i].code+')','Reported close (TWD)':reading(r,'close_twd'),'P/E (×)':reading(r,'pe'),'P/B (×)':reading(r,'pb'),'Dividend yield':reading(r,'yield_pct','%'),'Financial report':state.status!=='unavailable'&&r.listed?r.report_quarter??'Unavailable':'Unavailable','Dividend year':state.status!=='unavailable'&&r.listed?r.dividend_year??'Unavailable':'Unavailable'})))+'</section>';
+  html+='<section class="panel"><h2>Source and methodology</h2><p>'+esc(TWSE_METADATA.method)+'</p><p>'+esc(TWSE_METADATA.freshness_note)+'</p><p>'+esc(TWSE_METADATA.attribution)+'</p><p><a href="https://data.gov.tw/en/datasets/11764">Official government open dataset</a> · <a href="https://www.twse.com.tw/en/trading/historical/bwibbu.html">TWSE methodology</a> · <a href="https://data.gov.tw/en/license">Open Government Data License v1.0</a></p>'+table([{Cadence:TWSE_METADATA.cadence,'Trading date':proof.tradingDate??'Unavailable',Retrieved:proof.retrieved??'Unavailable','Market time zone':'Asia/Taipei','Age (days)':proof.age??'Unavailable',Status:twseLabel(state.status),'Source rows':proof.sourceRows??'Unavailable'}])+'</section>';
+  return html;
+}
 async function householdView(){
   let data;
   let html=intro('HOUSEHOLD CONDITIONS','Household financial stress','Mortgage exposure, observed delinquency and a transparent adjustable-rate payment scenario.');
@@ -813,7 +842,7 @@ async function render(){
   rendering=true;
   const current=++task;plots=[];downloads=new Map();nav();
   try{
-    let html=state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='cycles'?await cyclesView():state.view==='health'?await healthView():state.view==='sovereign'?await sovereignView():state.view==='valuation'?await valuationView():state.view==='household'?await householdView():state.view==='macro'?await macroWatchView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():['cpi','gdp'].includes(state.view)?await macroView():await riskView();
+    let html=state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='cycles'?await cyclesView():state.view==='health'?await healthView():state.view==='sovereign'?await sovereignView():state.view==='valuation'?await valuationView():state.view==='stocks'?await stockValuationView():state.view==='household'?await householdView():state.view==='macro'?await macroWatchView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():['cpi','gdp'].includes(state.view)?await macroView():await riskView();
     if(current!==task)return;
     $('#content').innerHTML=html;
     $('#snapshot-status').innerHTML=['history','portfolio','compare','method','health','jst','cycles'].includes(state.view)?'':expiry(catalog)?notice('The current-data snapshot is overdue. Previously retrieved readings remain visible; watch conditions and direction are withheld. Historical tools still work.'):catalog.mode==='offline'?notice('Current feeds are not connected yet. Historical cases and portfolio tools use verified bundled data.'): `<div class="snapshot">Data snapshot retrieved ${esc(date(catalog.generated))} <button id="reload" style="margin-left:10px;font-size:.75rem;min-height:30px;padding:3px 9px">Check for update</button></div>`;
