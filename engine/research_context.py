@@ -10,6 +10,8 @@ import math
 import re
 from zipfile import ZipFile, BadZipFile
 
+from publication_evidence import read_publisher_page, release_evidence, validate_release_evidence
+
 
 FHFA = 'https://www.fhfa.gov/data/nmdb'
 FHFA_BASE = 'https://www.fhfa.gov/document/d/nmdb/'
@@ -31,6 +33,10 @@ OUTSTANDING = {
 ORIGINATIONS = {
     'arm_origination_share': ('ARM share of new originations', '%', 'New loan count', ('PCT_ARM',), 'VALUE1'),
     'refinance_share': ('Refinance share of new originations', '%', 'New loan count', ('PCT_REFI',), 'VALUE1'),
+}
+PERFORMANCE = {
+    'fhfa_past_due_30_89': ('FHFA mortgages 30–89 days past due', '%', 'Active loans at quarter-end (FHFA stale-account rule)', ('P3089DL',), 'VALUE1'),
+    'fhfa_past_due_90_plus': ('FHFA mortgages 90+ days past due', '%', 'Active loans at quarter-end (FHFA stale-account rule)', ('P90DL',), 'VALUE1'),
 }
 CFPB_METRICS = {
     'delinquency_30_89': ('Mortgages 30–89 days delinquent', '%', 'National closed-end first-lien mortgage sample', '30-89DaysLate'),
@@ -93,7 +99,9 @@ def parse_fhfa(raw, expected_file, metrics, today):
             raise ValueError('Unexpected FHFA archive inventory')
         with archive.open(members[0]) as member:
             reader = csv.DictReader(io.TextIOWrapper(member, encoding='utf-8-sig', newline=''))
-            required = {'SOURCE','FREQUENCY','GEOLEVEL','GEOID','GEONAME','MARKET','PERIOD','YEAR','QUARTER','MONTH','SUPPRESSED','SERIESID','VALUE1','VALUE2'}
+            required = {'SOURCE','FREQUENCY','GEOLEVEL','GEOID','GEONAME','MARKET','PERIOD','YEAR','QUARTER','MONTH','SUPPRESSED','SERIESID','VALUE1'}
+            # Performance statistics publish count-weighted VALUE1 only.
+            required.update(spec[4] for spec in metrics.values())
             if not required <= set(reader.fieldnames or []) or len(set(reader.fieldnames)) != len(reader.fieldnames):
                 raise ValueError('FHFA schema mismatch')
             for row in reader:
@@ -177,8 +185,10 @@ def make_metric(sid, spec, points, source, generated, budget, digest=None, error
 
 def household_context(now, get=fetch_bytes, offline=False):
     metrics = []
-    for name, specs in [('outstanding',OUTSTANDING),('new',ORIGINATIONS)]:
-        stem = f'nmdb-{name}-mortgage-statistics-national-census-areas-quarterly'
+    fhfa_page, fhfa_state, _ = read_publisher_page(FHFA, get, utc_now, offline)
+    for stem, specs in [('nmdb-outstanding-mortgage-statistics-national-census-areas-quarterly',OUTSTANDING),
+                        ('nmdb-new-mortgage-statistics-national-census-areas-quarterly',ORIGINATIONS),
+                        ('nmdb-mortgage-performance-statistics-national-census-areas-quarterly',PERFORMANCE)]:
         url = FHFA_BASE + stem + '.zip'
         digest, parsed, error, retrieved = None, {}, None, None
         try:
@@ -191,11 +201,14 @@ def household_context(now, get=fetch_bytes, offline=False):
         except (ValueError, KeyError, TypeError, UnicodeError, BadZipFile, OSError, csv.Error):
             error = 'Offline preview; source not requested.' if offline else 'FHFA download or schema could not be verified.'
         for sid,spec in specs.items():
-            metrics.append(make_metric(sid,spec,parsed.get(sid,[]),'FHFA NMDB',now,210,digest,error,url,retrieved))
+            metric=make_metric(sid,spec,parsed.get(sid,[]),'FHFA NMDB',now,210,digest,error,url,retrieved)
+            metric['release_evidence']=release_evidence(fhfa_page,fhfa_state,url,metric['points'],now.date())
+            metrics.append(metric)
     links = {}
-    if not offline:
+    cfpb_page, cfpb_state, page_raw = read_publisher_page(CFPB, get, utc_now, offline)
+    if page_raw is not None:
         try:
-            links = cfpb_urls(get(CFPB).decode('utf-8'))
+            links = cfpb_urls(page_raw.decode('utf-8'))
         except (ValueError, UnicodeError, OSError):
             pass
     for sid,spec in CFPB_METRICS.items():
@@ -211,8 +224,12 @@ def household_context(now, get=fetch_bytes, offline=False):
             digest = hashlib.sha256(raw).hexdigest()
             retrieved = utc_now()
         except (ValueError, TypeError, KeyError, UnicodeError, OSError, csv.Error):
+            # A rejected archive must never retain apparently usable observations.
+            points=[]
             error = 'Offline preview; source not requested.' if offline else 'CFPB download or schema could not be verified.'
-        metrics.append(make_metric(sid,spec,points,'CFPB',now,180,digest,error,url,retrieved))
+        metric=make_metric(sid,spec,points,'CFPB',now,180,digest,error,url,retrieved)
+        metric['release_evidence']=release_evidence(cfpb_page,cfpb_state,url,metric['points'],now.date())
+        metrics.append(metric)
     return {'schema':1,'generated':now.isoformat(),'metrics':metrics,
             'method':'National aggregate data only. ARM age bands do not reveal actual reset dates. Origination coupon is not current contract rate. No measured reset schedule or crisis probability is supplied.'}
 
@@ -250,6 +267,10 @@ def validate_context(payload, expected, now, generated):
                 raise ValueError('Context retrieval date invalid')
         elif metric.get('retrieved') is not None:
             raise ValueError('Unverified context has a retrieval time')
+        if 'release_evidence' in metric:
+            if metric['id'] in BIS_COUNTRIES:
+                raise ValueError('Unqualified publication evidence for BIS series')
+            validate_release_evidence(metric['release_evidence'],points,CFPB if metric['id'] in CFPB_METRICS else FHFA,captured,now)
         if points and not digest:
             raise ValueError('Context points lack source evidence')
         if metric['status'] not in ('unavailable','current','late'):
@@ -263,7 +284,8 @@ def validate_context(payload, expected, now, generated):
             raise ValueError('Context status inconsistent')
     return True
 
-HOUSEHOLD_METRICS = {**OUTSTANDING,**ORIGINATIONS,**CFPB_METRICS}
+HOUSEHOLD_V1_METRICS = {**OUTSTANDING,**ORIGINATIONS,**CFPB_METRICS}
+HOUSEHOLD_METRICS = {**HOUSEHOLD_V1_METRICS,**PERFORMANCE}
 
 # Nominal (not market) value, percentage of GDP; all sources; general government;
 # break-adjusted core gross debt. Use a single explicit comparable definition.

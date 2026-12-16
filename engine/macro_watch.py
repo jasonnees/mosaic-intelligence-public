@@ -240,8 +240,14 @@ def _port_rows(chokepoint):
     return rows
 
 
+class ConflictingPortWatchDate(ValueError):
+    """The upstream response contains contradictory valid values for a date."""
+
+
 def _normalise_port_rows(rows):
-    output = []
+    # ArcGIS pages can overlap. Identical duplicates add no information, but
+    # last-row-wins for different observations makes the signal order-dependent.
+    output = {}
     for row in rows:
         lower = {str(k).lower(): v for k, v in row.items()}
         raw_date = lower.get("date")
@@ -256,12 +262,15 @@ def _normalise_port_rows(rows):
             else:
                 stamp = pd.to_datetime(raw_date, utc=True, errors="coerce")
             value = float(raw_value)
-            if pd.notna(stamp) and math.isfinite(value) and value >= 0:
-                output.append({"date": stamp.date().isoformat(), "value": value})
+            if pd.isna(stamp) or not math.isfinite(value) or value < 0:
+                continue
         except (TypeError, ValueError, OverflowError):
             continue
-    dedup = {point["date"]: point for point in output}
-    return sorted(dedup.values(), key=lambda item: item["date"])
+        day = stamp.date().isoformat()
+        if day in output and output[day]["value"] != value:
+            raise ConflictingPortWatchDate("Conflicting PortWatch observations for a single date")
+        output[day] = {"date": day, "value": value}
+    return sorted(output.values(), key=lambda item: item["date"])
 
 
 def _seven_day_mean(points, end):
@@ -307,7 +316,10 @@ def _shipping_watch(now):
                 raise ValueError("No usable observations returned")
         except Exception as exception:
             points = []
-            error = _safe_error(exception) if isinstance(exception, requests.RequestException) else "PortWatch response did not match the expected format"
+            if isinstance(exception, ConflictingPortWatchDate):
+                error = "PortWatch returned conflicting transit counts for the same date"
+            else:
+                error = _safe_error(exception) if isinstance(exception, requests.RequestException) else "PortWatch response did not match the expected format"
         latest = points[-1] if points else None
         observed = date.fromisoformat(latest["date"]) if latest else None
         source = _source("IMF PortWatch daily chokepoint activity", url, "Daily; latest points may be revised", 14,

@@ -19,3 +19,15 @@ export function contextMetricStatus(metric, generated, now=new Date()){
   if(!Number.isFinite(age)||!Number.isFinite(hours)||age<0||hours< -5/60)return 'invalid';
   return metric.status==='late'||age>=metric.freshness_budget_days+1||hours>36?'late':'current';
 }
+
+
+// Coverage against a captured publisher listing is independent of age and
+// cannot establish a new release, or that the listing itself is complete.
+export function publicationCoverageLabel(metric){
+  switch(metric?.release_evidence?.coverage_status){
+    case 'matched': return 'Matched publisher-listed period at retrieval';
+    case 'mismatch': return 'Publisher/file period mismatch';
+    case 'unverified_archive': return 'Publisher listing found; archive unverified';
+    default: return 'Publisher listing unverified';
+  }
+}

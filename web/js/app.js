@@ -1,7 +1,8 @@
 import {simulate, PRESETS, effectiveObservation, clip, toCSV, latestAvailableReading, effectiveEstimate} from './model.js';
 import {assessPublication} from './ecb-calendar.js';
-import {mortgageReset, contextMetricStatus} from './household.js';
+import {mortgageReset, contextMetricStatus, publicationCoverageLabel} from './household.js';
 import {JST_SHA256, verifiedJstAudit} from './jst-audit.js';
+import {ReleaseMismatch, verifySnapshot} from './release-data.js';
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -14,7 +15,7 @@ const date=v=>v?new Date(v).toLocaleDateString('en-US',{year:'numeric',month:'sh
 const month=v=>new Date(v).toLocaleDateString('en-US',{year:'numeric',month:'short',timeZone:'UTC'});
 const quarter=v=>`${new Date(v).getUTCFullYear()} Q${Math.floor(new Date(v).getUTCMonth()/3)+1}`;
 const palette=['#315e8e','#5995b0','#8164a3','#d79b45','#3a8c7b','#bd6379','#7797bc','#a58c63','#64856e'];
-const cache=new Map();let catalog,task=0,plots=[],downloads=new Map(),rendering=false,rerender=false;
+const cache=new Map();let catalog,task=0,plots=[],downloads=new Map(),rendering=false,rerender=false,refreshEpoch=0;
 const params=new URLSearchParams(location.search);
 const aliases={'Overview':'overview','CPI & components':'cpi','GDP & components':'gdp','Market history':'history','Portfolio Stress Lab':'portfolio','Portfolio implications':'portfolio','Data catalog':'catalog','Equity risk':'equity','Recession & growth risk':'growth','Inflation risk':'inflation','Interest-rate risk':'rates','Credit stress':'credit','Housing conditions':'housing'};
 const initialView=aliases[params.get('view')]||params.get('view')||'overview';
@@ -24,7 +25,32 @@ const state={view:initialView,years:Number(params.get('years')??(initialView==='
 const resetInputs={balance:250000,months:300,current:3.5,index:4,margin:2.5,periodicCap:2,lifetimeCap:5,initial:3.5,floor:0};
 const names={overview:'Overview',equity:'Equity risk',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',household:'Household financial stress',sovereign:'Global sovereign debt',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
 const overview=new Set(['SP500','VIXCLS','UNRATE','IC4WSA','A191RL1Q225SBEA','CPIAUCSL','GASREGW','DGS10','T10Y2Y','STLFSI4','NFCI','MORTGAGE30US','HOUST']);
-async function load(name){if(cache.has(name))return cache.get(name);const r=await fetch(`/data/${name}.json`,{cache:'no-cache'});if(!r.ok)throw new Error('The data file could not be loaded. Please try again.');const v=await r.json();cache.set(name,v);return v;}
+async function load(name){
+  const expected=catalog?.generated, epoch=refreshEpoch;
+  if(cache.has(name)){
+    try{return verifySnapshot(name,cache.get(name),expected);}
+    catch(e){cache.delete(name);throw e;}
+  }
+  const r=await fetch(`/data/${name}.json`,{cache:'no-cache'});
+  if(!r.ok)throw new Error('The data file could not be loaded. Please try again.');
+  const v=verifySnapshot(name,await r.json(),expected);
+  // A refresh may finish while a previous request is still in flight.
+  if(epoch!==refreshEpoch||(name!=='catalog'&&expected!==catalog?.generated))throw new ReleaseMismatch();
+  cache.set(name,v);return v;
+}
+async function refreshSnapshot(){
+  const epoch=++refreshEpoch;
+  task++; cache.clear();
+  try {
+    const next=await load('catalog');
+    if(epoch!==refreshEpoch)return;
+    catalog=next; cache.clear(); cache.set('catalog',next); render();
+  }catch(e){
+    if(epoch!==refreshEpoch)return;
+    if(!catalog){$('#content').innerHTML=notice('The explorer could not load its data. Please try again.')+'<button id="retry">Try again</button>';return;}
+    render();
+  }
+}
 function metric(label,value,note=''){return `<div class="metric"><div class="metric-label">${esc(label)}</div><div class="metric-value">${esc(value)}</div><div class="metric-note">${esc(note)}</div></div>`;}
 function latestSP500Level(data){return (data?.raw_points||[]).filter(p=>Number.isFinite(p.SP500)).at(-1)||null;}
 function intro(kicker,title,copy,badge=''){return `<div class="hero"><div><div class="eyebrow">${esc(kicker)}</div><h1>${esc(title)}</h1><p class="intro">${esc(copy)}</p></div>${badge?`<span class="hero-badge">${esc(badge)}</span>`:''}</div>`;}
@@ -343,7 +369,7 @@ async function healthView(){
   let macroHealth='';
   try{const macro=await load('macro-watch');const sources=(macro.sources||[]).map(s=>{const age=s.latest_observation?Math.floor((Date.now()-Date.parse(s.latest_observation+'T00:00:00Z'))/86400000):null;const observationStatus=s.status==='unavailable'||s.status==='invalid'?s.status:expiry(catalog)||age==null||!Number.isFinite(age)?'late':age<0?'invalid':age>s.freshness_budget_days?'late':'current';const publication=s.id?.startsWith('currency:')?assessPublication(s):{};const status=observationStatus==='current'&&publication.publication_status?publication.publication_status:observationStatus;return {...s,...publication,age,observationStatus,status};});const bad=sources.filter(s=>s.status!=='current');const rank={unavailable:0,invalid:1,late:2};bad.sort((x,y)=>(rank[x.status]??3)-(rank[y.status]??3));macroHealth='<section class="panel"><h2>Global Macro Watch feeds</h2>'+(bad.length?'<div class="health-card-grid">'+bad.map(s=>'<article class="health-card"><strong>'+esc(statusLabel(s.status))+' · '+esc(s.name)+'</strong><p>'+esc(s.latest_observation||'Observation unavailable')+' · '+(s.age==null?'last seen at unknown age':'last seen '+s.age+' days ago')+' · expected within '+esc(String(s.freshness_budget_days))+' days</p><p class="caption">'+esc(s.note||s.error||'Review source availability and publication timing.')+'</p></article>').join('')+'</div>':'<p>No Global Macro Watch source warnings.</p>')+'<details><summary>Domain health and source coverage ('+Object.keys(macro.domain_health||{}).length+')</summary>'+table(Object.entries(macro.domain_health||{}).map(([domain,h])=>({Domain:domain,Status:h.status,'Current sources':h.current_sources,'Sources checked':h.source_count,Quorum:h.quorum_met?'Met':'Not met',Meaning:h.meaning})))+'</details><details><summary>All source retrieval and freshness details ('+sources.length+')</summary>'+table(sources.map(s=>({Source:s.name,Publisher:s.publisher,Status:s.status,Observation:s.latest_observation,Age:s.age==null?'—':s.age+' days',Budget:s.freshness_budget_days+' days',Retrieved:s.retrieved,Notes:s.error||s.note})))+'</details></section>';}catch(e){macroHealth='<section class="panel"><h2>Global Macro Watch feeds</h2><p>Source health is unavailable because the snapshot could not be loaded.</p></section>';}
   let researchHealth='';
-  if(catalog.research_context_schema===1){
+  if([1,2].includes(catalog.research_context_schema)){
     for(const [key,view,title] of [['household-stress','household','Household financial stress'],['global-sovereign','sovereign','Global sovereign debt']]){
       try{
         const data=await load(key);
@@ -476,7 +502,7 @@ function directLine(points,key,label,color){
 
 async function macroWatchView(){
   let data;
-  try{data=await load('macro-watch');}catch(e){return intro('GLOBAL CONDITIONS','Global Macro Watch','Monitor currency pressure, maritime disruption, and global temperature anomalies with source dates and freshness shown for every feed.')+notice('The macro-watch snapshot could not be loaded. Check the data refresh and try again.');}
+  try{data=await load('macro-watch');}catch(e){return intro('GLOBAL CONDITIONS','Global Macro Watch','Monitor currency pressure, maritime disruption, and global temperature anomalies with source dates and freshness shown for every feed.')+notice(e instanceof ReleaseMismatch?e.message:'The macro-watch snapshot could not be loaded. Check the data refresh and try again.')+(e instanceof ReleaseMismatch?'<button id="retry">Try again</button>':'');}
   const snapshotExpired=expiry(catalog);
   const sources=(data.sources||[]).map(s=>{
     const age=s.latest_observation?Math.floor((Date.now()-Date.parse(`${s.latest_observation}T00:00:00Z`))/86400000):null;
@@ -584,10 +610,13 @@ async function macroWatchView(){
 
 function contextWarnings(data){
   const bad=data.metrics.filter(m=>contextMetricStatus(m,data.generated)!=='current');
-  return bad.length?notice(bad.map(m=>m.name+': '+statusLabel(contextMetricStatus(m,data.generated))+(m.latest_observation?' (last '+date(m.latest_observation)+')':'')).join(' · ')):'';
+  const ageWarnings=bad.map(m=>m.name+': '+statusLabel(contextMetricStatus(m,data.generated))+(m.latest_observation?' (last '+date(m.latest_observation)+')':'')+(m.release_evidence?.coverage_status==='matched'?' — publisher-listed period matched at retrieval':''));
+  const mismatchWarnings=data.metrics.filter(m=>m.release_evidence?.coverage_status==='mismatch').map(m=>m.name+': publisher-listed period '+m.release_evidence.reported_through+' differs from the downloaded archive; investigate source.');
+  const warnings=[...ageWarnings,...mismatchWarnings];
+  return warnings.length?notice(warnings.join(' · ')):'';
 }
 function contextTile(m,data){
-  const current=contextMetricStatus(m,data.generated)==='current';
+  const current=contextMetricStatus(m,data.generated)==='current'&&m?.release_evidence?.coverage_status!=='mismatch';
   const latest=m?.points?.filter(p=>Number.isFinite(p.value)).at(-1);
   return metric(m?.name||'Unavailable',latest?valueWithUnit(latest.value,m.unit,1):'—',(current?'':'Historical / not current · ')+(latest?date(latest.date):'Unavailable'));
 }
@@ -599,32 +628,36 @@ function contextChart(data,ids,title,unit){
 async function householdView(){
   let data;
   let html=intro('HOUSEHOLD CONDITIONS','Household financial stress','Mortgage exposure, observed delinquency and a transparent adjustable-rate payment scenario.');
-  try{data=await load('household-stress');if(data.generated!==catalog.generated)throw new Error('Release mismatch');}catch(e){data={generated:null,metrics:[]};html+=notice('Mortgage context data could not be loaded.');}
+  try{data=await load('household-stress');if(data.generated!==catalog.generated)throw new Error('Release mismatch');}catch(e){data={generated:null,metrics:[]};html+=notice(e instanceof ReleaseMismatch?e.message:'Mortgage context data could not be loaded.');}
   const get=id=>data.metrics.find(m=>m.id===id);
   html+=contextWarnings(data);
   const arm=get('arm_count_share'),balance=get('arm_balance_share');
   const count=arm?.points?.at(-1),bal=balance?.points?.at(-1);
-  html+=answerPanel(contextMetricStatus(arm,data.generated)==='current'&&contextMetricStatus(balance,data.generated)==='current'&&Number.isFinite(count?.value)&&Number.isFinite(bal?.value)&&count.date===bal.date
+  html+=answerPanel(contextMetricStatus(arm,data.generated)==='current'&&contextMetricStatus(balance,data.generated)==='current'&&[arm,balance].every(m=>m?.release_evidence?.coverage_status!=='mismatch')&&Number.isFinite(count?.value)&&Number.isFinite(bal?.value)&&count.date===bal.date
     ?fmt(count.value,1)+'% of outstanding loans were adjustable-rate, representing '+fmt(bal.value,1)+'% of unpaid principal balances. Actual reset dates are not observed.'
     :'Current national ARM exposure cannot be verified. Historical readings are shown where available.',arm?.latest_observation);
   html+='<div class="metrics">'+['arm_count_share','arm_balance_share','coupon_under4','arm_origination_share'].map(id=>contextTile(get(id),data)).join('')+'</div>';
   html+=contextChart(data,['arm_count_share','arm_balance_share'],'How much mortgage exposure is adjustable-rate?','% of separate denominators');
   html+=contextChart(data,['arm_recent','arm_older'],'When were outstanding adjustable-rate loans originated?','% of outstanding loan count');
   html+=contextChart(data,['arm_origination_share','refinance_share'],'How are new mortgage originations changing?','% of new loan count');
-  html+=contextChart(data,['delinquency_30_89','delinquency_90_plus'],'Are mortgage delinquencies rising?','% of mortgage sample');
+  if(get('fhfa_past_due_30_89')||get('fhfa_past_due_90_plus')){
+    html+='<section class="panel"><h2>Quarterly mortgage performance (FHFA)</h2><p class="caption">Separately reported quarter-end past-due rates. FHFA and CFPB use different treatment of missing performance records; these histories are not spliced.</p><div class="metrics">'+['fhfa_past_due_30_89','fhfa_past_due_90_plus'].map(id=>contextTile(get(id),data)).join('')+'</div></section>';
+    html+=contextChart(data,['fhfa_past_due_30_89','fhfa_past_due_90_plus'],'Quarterly past-due mortgage history (FHFA)','% of active loans');
+  }
+  html+=contextChart(data,['delinquency_30_89','delinquency_90_plus'],'Monthly delinquency history (CFPB)','% of mortgage sample');
   const baseline=['MORTGAGE30US','MORTGAGE15US','SOFR','TDSP','DRSFRMACBS','DRCLACBS','DRCCLACBS','HOUST','MSACSR','CSUSHPINSA'].map(id=>catalog.indicators.find(i=>i.series_id===id)).filter(Boolean);
   html+='<section class="panel"><h2>Household borrowing and housing conditions</h2>'+table(baseline.map(i=>({Indicator:i.name,Value:obs(i).value,Units:i.unit,Date:obs(i).observed_at,Status:obs(i).status})))+'</section>';
   const fields=[['balance','Remaining balance ($)'],['months','Remaining months'],['current','Current rate (%)'],['index','Index at next reset (%)'],['margin','Margin (percentage points)'],['periodicCap','Periodic cap (percentage points)'],['initial','Initial rate (%)'],['lifetimeCap','Lifetime increase cap (percentage points)'],['floor','Rate floor (%)']];
   const result=mortgageReset(resetInputs);
   html+='<section class="panel"><h2>Illustrative next payment reset</h2><p>These are user-editable assumptions, not measured national exposure. Fully amortizing principal and interest only. First-reset and subsequent-reset terms may differ: enter the applicable periodic cap. Taxes, insurance, fees, negative amortization and payment caps are excluded.</p><div class="reset-fields">'+fields.map(([key,label])=>'<label>'+esc(label)+' <input type="number" data-reset="'+key+'" value="'+(Number.isFinite(resetInputs[key])?resetInputs[key]:'')+'" step="'+(['balance','months'].includes(key)?'1':'0.01')+'" min="0"></label>').join('')+'</div>'+(result?'<div class="metrics">'+metric('Next illustrative rate',fmt(result.reset,2)+'%')+metric('Current monthly P&I',money(result.before))+metric('New monthly P&I',money(result.after))+metric('Monthly change',money(result.change))+'</div>':notice('Enter valid nonnegative rates, a positive balance and 1–480 remaining months; rate cap and floor must be consistent.'))+'</section>';
-  html+='<section class="panel"><details><summary>Source dates, interpretation and coverage</summary><p>FHFA NMDB national estimates: age of ARM origination is not a reset schedule. Coupon is the rate at origination. No future reset calendar or already-adjusted share is available from these aggregates. CFPB delinquency uses its published national row, not a mean of state rates. Source vintages may be revised.</p>'+table(data.metrics.map(m=>({Measure:m.name,Publisher:m.publisher,Denominator:m.denominator,Observation:m.latest_observation,Status:contextMetricStatus(m,data.generated),Retrieved:m.retrieved,Cadence:m.cadence,Source:m.source_url,Reason:m.error})))+'<p><a href="https://www.fhfa.gov/data/nmdb">FHFA national mortgage statistics</a> · <a href="https://www.consumerfinance.gov/data-research/mortgage-performance-trends/download-the-data/">CFPB published data</a></p></details></section>';
+  html+='<section class="panel"><details><summary>Source dates, interpretation and coverage</summary><p>FHFA NMDB national estimates: age of ARM origination is not a reset schedule. Coupon is the rate at origination. No future reset calendar or already-adjusted share is available from these aggregates. CFPB delinquency uses its published national row, not a mean of state rates. FHFA quarterly past-due rates use active loans and its stale-account rule; they are not substituted for CFPB observations. Source vintages may be revised. Publisher listing dates and reference periods are separate from observation age and download retrieval; a matching listing does not make older data current.</p>'+table(data.metrics.map(m=>({Measure:m.name,Publisher:m.publisher,Denominator:m.denominator,Observation:m.latest_observation,'Observation age':statusLabel(contextMetricStatus(m,data.generated)),Retrieved:m.retrieved,'Archive retrieval':m.retrieved?'Verified':'Unverified','Listed publication':m.release_evidence?.published,'Listed through':m.release_evidence?.reported_through,'Listing comparison':publicationCoverageLabel(m),'Listing checked':m.release_evidence?.checked_at,Cadence:m.cadence,Source:m.source_url,Reason:m.error})))+'<p><a href="https://www.fhfa.gov/data/nmdb">FHFA national mortgage statistics</a> · <a href="https://www.consumerfinance.gov/data-research/mortgage-performance-trends/download-the-data/">CFPB published data</a></p></details></section>';
   return html;
 }
 
 async function sovereignView(){
   let data;
   let html=intro('SOVEREIGN CONDITIONS','Global sovereign debt','Compare general-government core debt relative to GDP using a consistent BIS definition.');
-  try{data=await load('global-sovereign');if(data.generated!==catalog.generated)throw new Error('Release mismatch');}catch(e){return html+notice('The sovereign debt snapshot could not be loaded.');}
+  try{data=await load('global-sovereign');if(data.generated!==catalog.generated)throw new Error('Release mismatch');}catch(e){return html+notice(e instanceof ReleaseMismatch?e.message:'The sovereign debt snapshot could not be loaded.');}
   html+=contextWarnings(data);
   const current=data.metrics.filter(m=>contextMetricStatus(m,data.generated)==='current');
   // Do not compare asynchronous quarter observations as if they were contemporaneous.
@@ -645,7 +678,7 @@ async function render(){
     $('#content').innerHTML=html;
     $('#snapshot-status').innerHTML=['history','portfolio','compare','method','health','jst','cycles'].includes(state.view)?'':expiry(catalog)?notice('The current-data snapshot is overdue. Previously retrieved readings remain visible; watch conditions and direction are withheld. Historical tools still work.'):catalog.mode==='offline'?notice('Current feeds are not connected yet. Historical cases and portfolio tools use verified bundled data.'): `<div class="snapshot">Data snapshot retrieved ${esc(date(catalog.generated))} <button id="reload" style="margin-left:10px;font-size:.75rem;min-height:30px;padding:3px 9px">Check for update</button></div>`;
     for(const p of plots){if(current!==task)break;const el=document.getElementById(p.id);if(el?.closest('details:not([open])'))continue;await mountPlot(p);}
-  }catch(e){if(current===task)$('#content').innerHTML=notice(e.message)+`<button id="retry">Try again</button>`;console.error(e);}
+  }catch(e){if(current===task)$('#content').innerHTML=notice(e.message)+`<button id="retry">Try again</button>`;if(!(e instanceof ReleaseMismatch))console.error(e);}
   finally{rendering=false;if(rerender){rerender=false;render();}}
 }
 function navigate(view,extra={}){if(!state.yearsCustomized)state.years=view==='cpi'?20:5;state.view=view;state.filter='All';state.search='';state.series=null;Object.assign(state,extra);const u=new URL(location.href);u.search='';u.searchParams.set('view',view);if(state.regime&&view==='history')u.searchParams.set('regime',state.regime);history.pushState({},'',u);$('#sidebar').classList.remove('open');$('#menu-toggle').setAttribute('aria-expanded','false');window.scrollTo(0,0);render();}
@@ -657,7 +690,7 @@ document.addEventListener('click',e=>{
   const filter=e.target.closest('[data-filter]');if(filter){state.filter=filter.dataset.filter;render();return;}
   const months=e.target.closest('[data-months]');if(months){state.months=Number(months.dataset.months);render();return;}
   const scenario=e.target.closest('[data-scenario]');if(scenario){state.scenario=Number(scenario.dataset.scenario);render();return;}
-  if(e.target.id==='reload'||e.target.id==='retry'){cache.clear();load('catalog').then(v=>{catalog=v;render();}).catch(()=>render());}
+  if(e.target.id==='reload'||e.target.id==='retry')refreshSnapshot();
 });
 document.addEventListener('change',e=>{
   const t=e.target;

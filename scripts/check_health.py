@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'engine'))
 from ecb_calendar import assess_publication
 from macro_sources import SOURCE_REGISTRY, assess_domain_health
-from research_context import validate_context, HOUSEHOLD_METRICS, BIS_METRICS
+from research_context import validate_context, HOUSEHOLD_METRICS, HOUSEHOLD_V1_METRICS, BIS_METRICS
 EXPECTED_FEEDS = 77
 MIN_LIVE_FEEDS = 65
 MAX_SNAPSHOT_HOURS = 36
@@ -249,10 +249,13 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
     manifest = payloads.get('manifest.json', {})
     files = manifest.get('files', {})
     expected = {'catalog.json', 'macro.json', 'history.json', 'portfolio.json', *[f'series/{sid}.json' for sid in ids]}
-    if manifest.get('research_context_schema') == 1 or (catalog or {}).get('research_context_schema') == 1:
+    versions = [obj['research_context_schema'] for obj in (manifest, catalog or {}) if 'research_context_schema' in obj]
+    version = versions[0] if versions else None
+    version_valid = not versions or (len(versions) == 2 and all(type(v) is int and v in (1, 2) and v == version for v in versions))
+    if versions:
         expected.update({'household-stress.json','global-sovereign.json'})
     valid = isinstance(files, dict) and len(files) <= 200 and all(safe_path(p) and isinstance(h, str) and re.fullmatch(r'[0-9a-f]{64}', h) for p, h in files.items())
-    valid = valid and expected <= set(files)
+    valid = valid and version_valid and expected <= set(files)
     report.add(scope + '.manifest.coverage', 'PASS' if valid else 'FAIL',
                'Manifest lists every required data file with a SHA-256 digest',
                {'expected_files': len(expected), 'listed_files': len(files) if isinstance(files, dict) else 0})
@@ -291,7 +294,7 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                 **({'manifest_response': manifest_response} if failures and manifest_response else {})})
     # Existing releases predate this optional context file. New exporter always
     # includes it and its digest; reject malformed content when listed.
-    for filename, definitions in [('household-stress.json', HOUSEHOLD_METRICS), ('global-sovereign.json', BIS_METRICS)]:
+    for filename, definitions in [('household-stress.json', HOUSEHOLD_METRICS if version == 2 else HOUSEHOLD_V1_METRICS), ('global-sovereign.json', BIS_METRICS)]:
         if filename in files:
             try:
                 raw = read(filename)
@@ -302,16 +305,24 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                 report.add(scope + '.context.' + filename.removesuffix('.json'), 'PASS',
                            'Published context matches its release and source schema')
                 attention = []
+                publication = []
                 for metric in payload['metrics']:
+                    evidence=metric.get('release_evidence')
+                    if evidence is not None:
+                        publication.append({'id':metric['id'],'coverage_status':evidence['coverage_status'],
+                                            'reported_through':evidence['reported_through'],'published':evidence['published'],
+                                            'precision':evidence['precision'],'checked_at':evidence['checked_at']})
                     observed = metric['latest_observation']
                     if (metric['status'] != 'current' or not observed
                         or (report.now.date() - timestamp(observed).date()).days > metric['freshness_budget_days']):
                         attention.append({'id':metric['id'],'status':'late' if metric['status']=='current' else metric['status'],
                                           'latest_observation':observed})
+                mismatch=any(item['coverage_status']=='mismatch' for item in publication)
                 report.add(scope + '.context_freshness.' + filename.removesuffix('.json'),
-                           'WARN' if attention else 'PASS',
+                           'WARN' if attention or mismatch else 'PASS',
                            'Research context freshness is separate from core indicator gates',
-                           {'noncurrent':attention}, alert=bool(attention and any(x['status']=='unavailable' for x in attention)))
+                           {'noncurrent':attention, **({'publication':publication} if publication else {})},
+                           alert=mismatch or any(x['status']=='unavailable' for x in attention))
             except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
                 report.add(scope + '.context.' + filename.removesuffix('.json'), 'FAIL',
                            'Published context matches its release and source schema')
