@@ -51,3 +51,20 @@ nav a.nav-subitem{font-size:.81rem;padding:7px 10px 7px 26px;margin:1px 0}
 .reset-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:12px;margin:18px 0}
 .reset-fields label{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:.85rem;font-weight:600}
 .reset-fields input{width:100%;min-width:0}
+
+/* A navigated heading stays visible below the sticky header. */
+#content :where(h1,h2)[tabindex="-1"]{scroll-margin-top:110px}
+#content :where(h1,h2)[tabindex="-1"]:focus-visible{outline:3px solid #4f8daf;outline-offset:4px}
+.menu-backdrop{display:none}
+@media(max-width:800px){
+  .menu-backdrop:not([hidden]){display:block;position:fixed;inset:72px 0 0;background:#172f4b55;z-index:25}
+  .sidebar{width:min(270px,calc(100vw - 48px));overscroll-behavior:contain}
+  #content :where(h1,h2)[tabindex="-1"]{scroll-margin-top:92px}
+}
+@media(max-width:800px){
+  .brand{width:min(215px,calc(100vw - 136px));flex:0 1 auto;min-width:0}
+  #menu-toggle{white-space:nowrap}
+  .utility{flex-wrap:wrap}
+  #history-control:not([hidden]){display:flex;align-items:center;gap:6px}
+  .utility label{display:inline;margin-right:0}
+}
