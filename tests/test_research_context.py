@@ -84,3 +84,77 @@ def test_fhfa_performance_count_only_and_suppression():
     assert [p['value'] for p in r['fhfa_past_due_90_plus']]==[0.8,None]
     with pytest.raises(ValueError,match='schema'):
         rc.parse_fhfa(raw,'sample.csv',rc.OUTSTANDING,TODAY)
+
+
+@pytest.mark.parametrize('period', ['2026-04', '2026-03'])
+def test_fhfa_rejects_monthly_period_in_quarterly_archive(period):
+    # The April row previously moved the grid and silently discarded June.
+    raw=fhfa([('PCT_TERM_ARM_1_4',period,'1','2','0','USA'),
+              ('PCT_TERM_ARM_1_4','2026Q2','3','4','0','USA')])
+    with pytest.raises(ValueError,match='source period'):
+        rc.parse_fhfa(raw,'sample.csv',rc.OUTSTANDING,TODAY)
+
+
+def test_cfpb_rejects_quarterly_alias_of_monthly_period():
+    raw=b'RegionType,Name,FIPSCode,2026Q1,2026-03\nNational,United States,-----,8.9,1.8\n'
+    with pytest.raises(ValueError,match='source period'):
+        rc.parse_cfpb(raw,TODAY)
+
+
+@pytest.mark.parametrize('period', ['2026-04', '2026-06'])
+def test_bis_rejects_monthly_period_in_quarterly_series(period):
+    header='FREQ,BORROWERS_CTY,TC_BORROWERS,TC_LENDERS,VALUATION,UNIT_TYPE,TC_ADJUST,UNIT_MULT,TIME_PERIOD,OBS_VALUE,OBS_STATUS,OBS_CONF\n'
+    row=f'Q,JP,G,A,N,770,A,0,{period},191.7,A,F\n'
+    with pytest.raises(ValueError,match='source period'):
+        rc.parse_bis((header+row).encode(),TODAY)
+
+
+def test_regular_points_keeps_explicit_null_quarter():
+    assert rc.regular_points({date(2026,3,31):3, date(2026,9,30):5},3)==[
+        {'date':'2026-03-31','value':3},
+        {'date':'2026-06-30','value':None},
+        {'date':'2026-09-30','value':5},
+    ]
+
+
+@pytest.mark.parametrize('value,step', [
+    (date(2026,4,30),3),
+    (date(2026,6,29),3),
+    (date(2026,5,30),1),
+])
+def test_regular_points_rejects_off_grid_source_date(value,step):
+    with pytest.raises(ValueError,match='observation grid'):
+        rc.regular_points({value:7},step)
+
+
+@pytest.mark.parametrize('sid,spec,publisher,budget,dates', [
+    ('arm_count_share',rc.OUTSTANDING['arm_count_share'],'FHFA NMDB',210,['2026-04-30']),
+    ('JP',rc.BIS_METRICS['JP'],'Bank for International Settlements (BIS)',210,['2026-03-31','2026-09-30']),
+    ('delinquency_30_89',rc.CFPB_METRICS['delinquency_30_89'],'CFPB',180,['2026-01-31','2026-03-31']),
+    ('delinquency_30_89',rc.CFPB_METRICS['delinquency_30_89'],'CFPB',180,['20260331']),
+])
+def test_validate_context_rejects_bad_grid_and_implicit_gaps(sid,spec,publisher,budget,dates):
+    metric=rc.make_metric(sid,spec,[{'date':d,'value':4} for d in dates],
+                          publisher,NOW,budget,'a'*64,None,rc.FHFA,NOW)
+    payload={'schema':1,'generated':NOW.isoformat(),'metrics':[metric]}
+    with pytest.raises(ValueError,match='dates invalid'):
+        rc.validate_context(payload,{sid:spec},NOW,NOW.isoformat())
+
+
+@pytest.mark.parametrize('sid,spec,publisher,budget,points', [
+    ('arm_count_share',rc.OUTSTANDING['arm_count_share'],'FHFA NMDB',210,[
+        {'date':'2026-03-31','value':4},
+        {'date':'2026-06-30','value':None},
+        {'date':'2026-09-30','value':None},
+    ]),
+    ('delinquency_30_89',rc.CFPB_METRICS['delinquency_30_89'],'CFPB',180,[
+        {'date':'2026-02-28','value':4},
+        {'date':'2026-03-31','value':None},
+        {'date':'2026-04-30','value':None},
+    ]),
+])
+def test_validate_context_accepts_explicit_nulls_preserving_last_real_observation(sid,spec,publisher,budget,points):
+    metric=rc.make_metric(sid,spec,points,publisher,NOW,budget,'a'*64,None,rc.FHFA,NOW)
+    assert metric['status']=='late' and metric['latest_observation']==points[0]['date']
+    payload={'schema':1,'generated':NOW.isoformat(),'metrics':[metric]}
+    assert rc.validate_context(payload,{sid:spec},NOW,NOW.isoformat())
