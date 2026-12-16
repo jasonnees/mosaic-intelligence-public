@@ -67,11 +67,23 @@ test('Unavailable and mismatched snapshots do not invent ratios',async ({page})=
   await openView(page,'valuation','Corporate valuation');
   await expect(page.locator('.answer-panel')).toContainText('Current corporate valuation cannot be verified');
   await expect(page.locator('#content .chart')).toHaveCount(0);
+  await expect(page.locator('#content .metric-value')).toHaveText(['—','—','—']);
+  await expect(page.locator('#content .metric-note')).toHaveText(Array(3).fill('Historical / not current · Unavailable'));
+  const archive=page.getByRole('region',{name:'Archived U.S. aggregate earnings valuation'});
+  await expect(archive.locator('.notice')).toContainText('not a current market valuation');
+  await expect(archive.getByRole('row').filter({hasText:'Jan 5, 2026'})).toContainText('34.22');
   await page.unrouteAll({behavior:'wait'});
   await mockValuation(page,{mismatch:true});
   await openView(page,'valuation','Corporate valuation');
-  await expect(page.locator('#content .notice')).toContainText('belongs to a different release');
+  const mismatchNotice=page.getByText('The corporate valuation snapshot could not be loaded or belongs to a different release.',{exact:true});
+  await expect(mismatchNotice).toBeVisible();
+  await expect(page.locator('#content .notice').first()).toHaveText('The corporate valuation snapshot could not be loaded or belongs to a different release.');
   await expect(page.locator('#content .chart')).toHaveCount(0);
+  await expect(page.locator('#content .metric')).toHaveCount(0);
+  await expect(page.locator('#content .answer-panel')).toHaveCount(0);
+  await expect(archive).toBeVisible();
+  await expect(archive.locator('.notice')).toContainText('not a current market valuation');
+  await expect(archive.getByRole('row').filter({hasText:'Jan 5, 2026'})).toContainText('34.22');
 });
 
 test('Corporate valuation fixed reference remains unchanged when chart history changes',async ({page})=>{
@@ -131,4 +143,23 @@ test('ERP source health exposes missing model months',async ({page})=>{
   await expect(panel.locator('.notice')).toContainText('1 missing month(s)');
   await expect(panel.getByRole('link',{name:'Open implied risk premium history and method'})).toBeVisible();
   expect(healthPaths.some(path=>/\/(?:household-stress|global-sovereign|treasury-curve|twse-valuation|wdi-equity-size)\.json$/.test(path))).toBe(false);
+});
+
+test('Frozen annual cap-to-net-income exhibit is dated and distinct from market index or current valuations',async ({page})=>{
+  await mockValuation(page,{empty:true});
+  await openView(page,'valuation','Corporate valuation');
+  const archive=page.getByRole('region',{name:'Archived U.S. aggregate earnings valuation'});
+  await expect(archive.locator('.notice').first()).toContainText('not a current market valuation');
+  const latest=archive.getByRole('row').filter({hasText:'Jan 5, 2026'});
+  await expect(latest).toContainText('5,994');
+  await expect(latest).toContainText('34.22');
+  await expect(archive.getByRole('row').filter({hasText:'Jan 5, 2023'})).toContainText('7,165');
+  await expect(archive).toContainText('including loss-makers');
+  await expect(archive).toContainText('not a fixed-universe comparison');
+  await expect(archive).toContainText('No historical rank is calculated');
+  await archive.getByText('Sources, archive dates and integrity',{exact:true}).click();
+  await expect(archive.getByRole('link',{name:'2026-01-05 source workbook'})).toHaveAttribute('href','https://pages.stern.nyu.edu/~adamodar/pc/archives/pedata25.xls');
+  await expect(archive).toContainText('c861bae87c6c5292165661731dcc9c67ade3dc6468d18cdd93e4392fbfc3ffdc');
+  await page.getByLabel('History',{exact:true}).selectOption('1');
+  await expect(archive.getByRole('row').filter({hasText:'Jan 5, 2023'})).toContainText('19.86');
 });
