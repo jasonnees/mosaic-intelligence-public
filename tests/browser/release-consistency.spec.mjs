@@ -15,3 +15,12 @@ test('CPI refuses a mixed release and succeeds after an exact-generation retry',
   await expect(page).toHaveTitle('CPI & components · Mosaic Income');
   await expect(page.locator('#content .chart').first().locator('svg.main-svg').first()).toBeAttached();
 });
+
+
+test('production Macro Watch loads the real published snapshot without a mocked generation',async ({page,baseURL})=>{
+  test.skip(new URL(baseURL).hostname==='127.0.0.1' || new URL(baseURL).hostname==='localhost' || new URL(baseURL).hostname==='[::1]','Checked-in preview has no live Macro Watch snapshot; production smoke verifies actual release.');
+  await page.goto('/?view=macro');
+  await expect(page.getByRole('heading',{name:'What global pressures stand out today?',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Current signals',exact:true})).toBeVisible();
+  await expect(page.getByText('Data files are from different snapshot releases.',{exact:false})).toHaveCount(0);
+});

@@ -810,7 +810,7 @@ def build_macro_watch(now=None):
     sources = currency_sources + shipping_sources + [climate_source, debt_source, auctions_source, flows_source, holdings_source] + trade_sources
     domain_health = assess_domain_health(sources)
     return {
-        "schema": 2, "generated": datetime.now(timezone.utc).isoformat(),
+        "schema": 2, "generated": now.isoformat(),  # Shared export release identifier, not retrieval time.
         "sources": sources,
         "source_registry": SOURCE_REGISTRY,
         "domain_health": domain_health,

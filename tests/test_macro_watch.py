@@ -182,6 +182,7 @@ def test_offline_export_writes_valid_macro_json_and_manifest_hash(tmp_path):
     exported = json.loads(macro_path.read_text())
     recorded_hash = manifest['files']['macro-watch.json']
 
+    assert exported['generated'] == manifest['generated'] == json.loads((output / 'catalog.json').read_text())['generated']
     assert exported['schema'] == 1
     assert exported['sources'] == []
     assert exported['watches'] == {'currencies': [], 'shipping': [], 'climate': []}

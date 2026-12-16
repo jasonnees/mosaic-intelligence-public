@@ -560,3 +560,26 @@ def test_new_context_manifest_marker_consistency(filename,marker,catalog_marker,
     report=health.Report(NOW)
     health.inspect_bundle(report,'test',files.__getitem__)
     assert gate(report,'.manifest.coverage')['status']==expected
+
+
+@pytest.mark.parametrize('scenario', ['match', 'different_generation', 'missing_generation', 'invalid_json', 'omitted'])
+def test_release_gate_requires_consistent_macro_watch_even_with_valid_manifest_digests(scenario):
+    files = bundle()
+    manifest = json.loads(files['manifest.json'])
+    manifest['macro_watch_sources_total'] = 0
+    if scenario != 'omitted':
+        payload = {'generated': manifest['generated']}
+        if scenario == 'different_generation':
+            payload['generated'] = (NOW + timedelta(seconds=1)).isoformat()
+        elif scenario == 'missing_generation':
+            del payload['generated']
+        raw = b'invalid json' if scenario == 'invalid_json' else json.dumps(payload).encode()
+        files['macro-watch.json'] = raw
+        manifest['files']['macro-watch.json'] = hashlib.sha256(raw).hexdigest()
+    files['manifest.json'] = json.dumps(manifest).encode()
+    report = health.Report(NOW)
+    health.inspect_bundle(report, 'test', files.__getitem__)
+    assert gate(report, '.manifest.coverage')['status'] == ('FAIL' if scenario == 'omitted' else 'PASS')
+    if scenario != 'omitted':
+        assert gate(report, '.manifest.integrity')['status'] == 'PASS'
+        assert gate(report, '.release.consistency')['status'] == ('PASS' if scenario == 'match' else 'FAIL')

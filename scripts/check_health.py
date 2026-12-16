@@ -254,6 +254,8 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
     versions = [obj['research_context_schema'] for obj in (manifest, catalog or {}) if 'research_context_schema' in obj]
     version = versions[0] if versions else None
     version_valid = not versions or (len(versions) == 2 and all(type(v) is int and v in (1, 2) and v == version for v in versions))
+    if any(key in manifest for key in ('macro_watch_sources_current', 'macro_watch_sources_total')):
+        expected.add('macro-watch.json')
     if versions:
         expected.update({'household-stress.json','global-sovereign.json'})
     curve_versions = [obj['treasury_curve_schema'] for obj in (manifest, catalog or {}) if 'treasury_curve_schema' in obj]
@@ -385,8 +387,16 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
         matched = matched and manifest.get('total_feeds') == len(catalog.get('indicators', []))
         if 'macro.json' in payloads:
             matched = matched and payloads['macro.json'].get('generated') == catalog.get('generated')
+        if 'macro-watch.json' in files:
+            try:
+                raw = read('macro-watch.json')
+                watch = json.loads(raw)
+                matched = (matched and hashlib.sha256(raw).hexdigest() == files['macro-watch.json']
+                           and isinstance(watch, dict) and watch.get('generated') == catalog['generated'])
+            except (OSError, ValueError, TypeError, KeyError):
+                matched = False
         report.add(scope + '.release.consistency', 'PASS' if matched else 'FAIL',
-                   'Manifest, catalog, and macro data belong to the same release')
+                   'Manifest, catalog, CPI/GDP and listed Macro Watch data belong to the same release')
 
 
 def check_local(report, data_dir):
