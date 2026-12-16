@@ -219,23 +219,89 @@ def _fetch_currencies(now):
     return signals, sources, series
 
 
+class PortWatchPageError(ValueError):
+    """A rejected PortWatch page, with only a fixed diagnostic category."""
+
+    def __init__(self, category, code=None, retry=False):
+        super().__init__(category)
+        self.category, self.code, self.retry = category, code, retry
+
+
+def _port_page(chokepoint, offset):
+    """One total retry per page, shared by transport and ArcGIS errors."""
+    url = f"{PORTWATCH_LAYER}/query"
+    params = {
+        "where": f"portid='{chokepoint}'", "outFields": "*",
+        "returnGeometry": "false", "orderByFields": "date ASC",
+        "resultRecordCount": 1000, "resultOffset": offset, "f": "json",
+    }
+    expected_url = requests.Request("GET", url, params=params).prepare().url
+    for attempt in (1, 2):
+        try:
+            response = requests.get(url, params=params, timeout=TIMEOUT, allow_redirects=False,
+                                    headers={"User-Agent": USER_AGENT, "Accept": "application/json,text/csv,*/*"})
+            if response.url != expected_url or response.history or 300 <= response.status_code < 400:
+                raise PortWatchPageError("source_identity")
+            response.raise_for_status()
+            if response.status_code != 200:
+                raise PortWatchPageError("unexpected_http_status", response.status_code)
+            if response.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+                raise PortWatchPageError("source_mime")
+            try:
+                payload = response.json()
+            except ValueError:
+                raise PortWatchPageError("malformed_json") from None
+            if not isinstance(payload, dict):
+                raise PortWatchPageError("invalid_envelope")
+            if "error" in payload:
+                error = payload["error"]
+                code = error.get("code") if isinstance(error, dict) else None
+                if type(code) is not int or not 100 <= code <= 599 or "features" in payload:
+                    raise PortWatchPageError("invalid_error_envelope")
+                # A known server-side ArcGIS error in HTTP 200 may be transient.
+                # No automatic retry for rate limits, authorization or schema errors.
+                raise PortWatchPageError("arcgis_error", code, code in (500, 502, 503, 504))
+            features = payload.get("features")
+            more = payload.get("exceededTransferLimit", False)
+            if (not isinstance(features, list) or not features or len(features) > 1000
+                    or type(more) is not bool
+                    or any(not isinstance(feature, dict) or not isinstance(feature.get("attributes"), dict)
+                           or feature["attributes"].get("portid") != chokepoint for feature in features)):
+                raise PortWatchPageError("invalid_page")
+            return [feature["attributes"] for feature in features], more
+        except PortWatchPageError as error:
+            category, code, retry = error.category, error.code, error.retry
+        except (requests.exceptions.SSLError, requests.exceptions.ProxyError):
+            category, code, retry = "transport_security", None, False
+        except requests.Timeout:
+            category, code, retry = "source_timeout", None, True
+        except requests.ConnectionError:
+            category, code, retry = "source_connection", None, True
+        except requests.HTTPError as error:
+            code = error.response.status_code if error.response is not None else None
+            category, retry = "http_status", code in (502, 503, 504)
+        except requests.RequestException:
+            category, code, retry = "rejected_transport", None, False
+        # Never include a URL, exception string, headers or upstream body.
+        safe_code = str(code) if type(code) is int and 100 <= code <= 599 else "none"
+        print(f"PortWatch page failure: chokepoint={chokepoint} offset={offset} attempt={attempt}/2 category={category} code={safe_code}",
+              flush=True)
+        if not retry or attempt == 2:
+            raise PortWatchPageError(category, code if safe_code != "none" else None) from None
+
+
 def _port_rows(chokepoint):
+    if chokepoint not in CHOKEPOINTS:
+        raise ValueError("Unknown PortWatch chokepoint")
     rows, offset = [], 0
     while True:
-        response = _get(f"{PORTWATCH_LAYER}/query", params={
-            "where": f"portid='{chokepoint}'", "outFields": "*",
-            "returnGeometry": "false", "orderByFields": "date ASC",
-            "resultRecordCount": 1000, "resultOffset": offset, "f": "json",
-        })
-        payload = response.json()
-        if not isinstance(payload, dict) or payload.get("error"):
-            raise ValueError("Invalid PortWatch response")
-        features = payload.get("features") or []
-        rows.extend(feature.get("attributes", {}) for feature in features)
-        offset += len(features)
-        if not features or not payload.get("exceededTransferLimit"):
+        page, more = _port_page(chokepoint, offset)
+        rows.extend(page)
+        offset += len(page)
+        if not more:
             break
         if offset > 20000:
+            print(f"PortWatch page failure: chokepoint={chokepoint} offset={offset} category=page_limit code=none", flush=True)
             raise ValueError("PortWatch page limit exceeded")
     return rows
 
@@ -318,6 +384,14 @@ def _shipping_watch(now):
             points = []
             if isinstance(exception, ConflictingPortWatchDate):
                 error = "PortWatch returned conflicting transit counts for the same date"
+            elif isinstance(exception, PortWatchPageError):
+                error = {
+                    "source_timeout": "Source request timed out",
+                    "source_connection": "Could not connect to source",
+                    "http_status": f"Source returned HTTP {exception.code}" if exception.code else "Source returned an HTTP error",
+                    "transport_security": "Source transport security check failed",
+                    "rejected_transport": "Source response could not be read",
+                }.get(exception.category, "PortWatch response did not match the expected format")
             else:
                 error = _safe_error(exception) if isinstance(exception, requests.RequestException) else "PortWatch response did not match the expected format"
         latest = points[-1] if points else None
