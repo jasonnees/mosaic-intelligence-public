@@ -150,6 +150,125 @@ def bundle():
     return files
 
 
+def addressed_bundle():
+    files = bundle()
+    from release_paths import release_companions, release_id_for
+    c = json.loads(files['catalog.json'])
+    m = json.loads(files['manifest.json'])
+    release_id = release_id_for(c['generated'])
+    c['release_id'] = m['release_id'] = release_id
+    files['catalog.json'] = json.dumps(c).encode()
+    m['files']['catalog.json'] = hashlib.sha256(files['catalog.json']).hexdigest()
+    companions = release_companions(m['files'], release_id)
+    for canonical, alias in companions.items():
+        files[alias] = files[canonical]
+        m['files'][alias] = m['files'][canonical]
+    files['manifest.json'] = json.dumps(m).encode()
+    return files, companions
+
+
+def test_addressed_bundle_preserves_complete_canonical_checks():
+    files, companions = addressed_bundle()
+    r = health.Report(NOW)
+    health.inspect_bundle(r, 'test', files.__getitem__)
+    assert r.payload()['status'] == 'PASS'
+    assert gate(r, '.release.companions')['status'] == 'PASS'
+    assert gate(r, '.manifest.integrity')['details']['checked_files'] == 81 + len(companions)
+    assert set(companions) == {'macro.json', *[f'series/S{i}.json' for i in range(77)]}
+
+
+@pytest.mark.parametrize('which', ['canonical', 'companion'])
+@pytest.mark.parametrize('defect', ['old', 'missing'])
+def test_addressed_and_canonical_bytes_must_match_independently(which, defect):
+    files, companions = addressed_bundle()
+    canonical = 'series/S76.json'
+    target = canonical if which == 'canonical' else companions[canonical]
+    if defect == 'old':
+        payload = json.loads(files[target])
+        payload['generated'] = (NOW - timedelta(hours=12)).isoformat()
+        files[target] = json.dumps(payload).encode()
+    else:
+        del files[target]
+    r = health.Report(NOW)
+    health.inspect_bundle(r, 'test', files.__getitem__)
+    assert gate(r, '.manifest.coverage')['status'] == 'PASS'
+    assert gate(r, '.manifest.integrity')['details']['failed_files'] == [target]
+
+
+@pytest.mark.parametrize('fault', ['omitted_alias', 'different_digest', 'old_path', 'catalog_marker_missing',
+                                   'manifest_marker_missing', 'invalid_marker', 'unadvertised_aliases'])
+def test_addressed_manifest_must_advertise_one_complete_matching_generation(fault):
+    files, companions = addressed_bundle()
+    m = json.loads(files['manifest.json'])
+    c = json.loads(files['catalog.json'])
+    alias = companions['series/S76.json']
+    if fault == 'omitted_alias':
+        del m['files'][alias]
+    elif fault == 'different_digest':
+        # Even a self-consistent stale alias digest is not equal to canonical.
+        old_payload = json.loads(files[alias])
+        old_payload['generated'] = (NOW - timedelta(hours=12)).isoformat()
+        files[alias] = json.dumps(old_payload).encode()
+        m['files'][alias] = hashlib.sha256(files[alias]).hexdigest()
+    elif fault == 'old_path':
+        old_alias = alias.replace(m['release_id'], '0' * 64)
+        m['files'][old_alias] = m['files'].pop(alias)
+    elif fault == 'catalog_marker_missing':
+        del c['release_id']
+    elif fault == 'manifest_marker_missing':
+        del m['release_id']
+    elif fault == 'invalid_marker':
+        c['release_id'] = m['release_id'] = '../escape'
+    elif fault == 'unadvertised_aliases':
+        del c['release_id'], m['release_id']
+    files['catalog.json'] = json.dumps(c).encode()
+    m['files']['catalog.json'] = hashlib.sha256(files['catalog.json']).hexdigest()
+    files['manifest.json'] = json.dumps(m).encode()
+    r = health.Report(NOW)
+    health.inspect_bundle(r, 'test', files.__getitem__)
+    assert gate(r, '.manifest.coverage')['status'] == 'PASS'
+    assert gate(r, '.release.companions')['status'] == 'FAIL'
+    # A bad pointer cannot suppress the original canonical integrity evidence.
+    assert any(g['id'].endswith('.manifest.integrity') for g in r.gates)
+    if fault == 'different_digest':
+        assert gate(r, '.manifest.integrity')['status'] == 'PASS'
+
+
+def test_remote_addresses_both_canonical_and_generation_paths_once():
+    files, companions = addressed_bundle()
+    assets = {'': b'Mosaic Income /js/app.js /styles.css id="content"',
+              'js/app.js': b'effectiveObservation', 'js/model.js': b'function simulate',
+              'js/ecb-calendar.js': b'function assessPublication',
+              'styles.css': b'.masthead', 'assets/plotly.min.js': b'plotly',
+              'assets/mosaic-income-wordmark.png': b'\x89PNG\r\n\x1a\n'}
+    calls = []
+    def get(url):
+        path = url.removeprefix('https://mosaicincome.com/')
+        calls.append(path)
+        return files[path[5:]] if path.startswith('data/') else assets[path]
+    r = health.Report(NOW)
+    health.check_remote(r, 'https://mosaicincome.com', get=get,
+                        expected_manifest_sha256=hashlib.sha256(files['manifest.json']).hexdigest())
+    assert gate(r, '.release.expected')['status'] == 'PASS'
+    assert gate(r, '.release.companions')['status'] == 'PASS'
+    assert gate(r, '.manifest.integrity')['status'] == 'PASS'
+    for name in companions.keys() | set(companions.values()):
+        assert calls.count('data/' + name) == 1
+
+
+def test_independent_audit_appended_after_export_is_only_canonical():
+    files, companions = addressed_bundle()
+    m = json.loads(files['manifest.json'])
+    files['cycles-source-audit.json'] = b'{"fixture":"derived source-audit metadata only"}'
+    m['files']['cycles-source-audit.json'] = hashlib.sha256(files['cycles-source-audit.json']).hexdigest()
+    files['manifest.json'] = json.dumps(m).encode()
+    r = health.Report(NOW)
+    health.inspect_bundle(r, 'test', files.__getitem__)
+    assert r.payload()['status'] == 'PASS'
+    assert gate(r, '.release.companions')['details']['listed_files'] == len(companions)
+    assert gate(r, '.manifest.integrity')['details']['checked_files'] == 82 + len(companions)
+
+
 def test_every_manifest_file_is_checked():
     files = bundle()
     files['series/S76.json'] = b'changed'

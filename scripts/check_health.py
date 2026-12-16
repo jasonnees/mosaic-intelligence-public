@@ -24,6 +24,7 @@ from macro_sources import SOURCE_REGISTRY, assess_domain_health
 from research_context import validate_context, HOUSEHOLD_METRICS, HOUSEHOLD_V1_METRICS, BIS_METRICS
 from treasury_curve import validate_curve_context, assess_curve_context, SPECS
 from corporate_valuation import validate_valuation
+from release_paths import release_companions, release_id_for
 EXPECTED_FEEDS = 77
 MIN_LIVE_FEEDS = 65
 MAX_SNAPSHOT_HOURS = 36
@@ -275,6 +276,28 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                {'expected_files': len(expected), 'listed_files': len(files) if isinstance(files, dict) else 0})
     if not valid:
         return
+
+    # Keep the existing canonical coverage and integrity checks unchanged. A new
+    # release additionally needs complete generation-addressed siblings with
+    # matching digests; an invalid pointer must not suppress canonical evidence.
+    advertised = 'release_id' in manifest or 'release_id' in (catalog or {})
+    addressed = {name for name in files if name.startswith('releases/')}
+    if advertised or addressed:
+        companion_valid, expected_count = False, 0
+        if advertised:
+            try:
+                release_id = release_id_for(manifest['generated'])
+                companions = release_companions(expected, release_id)
+                expected_count = len(companions)
+                companion_valid = (manifest.get('release_id') == (catalog or {}).get('release_id') == release_id
+                                   and manifest['generated'] == (catalog or {}).get('generated')
+                                   and addressed == set(companions.values())
+                                   and all(files[canonical] == files[alias] for canonical, alias in companions.items()))
+            except (KeyError, ValueError, TypeError):
+                pass
+        report.add(scope + '.release.companions', 'PASS' if companion_valid else 'FAIL',
+                   'Release-addressed data inventory matches the canonical release and digests',
+                   {'expected_files': expected_count, 'listed_files': len(addressed)})
 
     def verify(entry):
         name, digest = entry
