@@ -2,7 +2,7 @@ import {simulate, PRESETS, effectiveObservation, clip, toCSV, latestAvailableRea
 import {assessPublication} from './ecb-calendar.js';
 import {mortgageReset, contextMetricStatus, publicationCoverageLabel} from './household.js';
 import {JST_SHA256, verifiedJstAudit} from './jst-audit.js';
-import {ReleaseMismatch, verifySnapshot} from './release-data.js';
+import {ReleaseMismatch, verifySnapshot, fetchSnapshot} from './release-data.js';
 import {readRoute, routeSearch, isPlainLinkClick} from './navigation.js';
 import {inflationBreadth,breadthStatus} from './inflation-breadth.js';
 import {MATURITIES, curveSummary} from './treasury-curve.js';
@@ -30,14 +30,13 @@ const mobileNavigation=window.matchMedia('(max-width: 800px)');
 let navigationView=null,pendingFocus=initialRoute.series?'detail':null;
 const overview=new Set(['SP500','VIXCLS','UNRATE','IC4WSA','A191RL1Q225SBEA','CPIAUCSL','GASREGW','DGS10','T10Y2Y','STLFSI4','NFCI','MORTGAGE30US','HOUST']);
 async function load(name){
+  if(name!=='catalog'&&!catalog)throw new ReleaseMismatch();
   const expected=catalog?.generated, epoch=refreshEpoch;
   if(cache.has(name)){
     try{return verifySnapshot(name,cache.get(name),expected);}
     catch(e){cache.delete(name);throw e;}
   }
-  const r=await fetch(`/data/${name}.json`,{cache:'no-store'});
-  if(!r.ok)throw new Error('The data file could not be loaded. Please try again.');
-  const v=verifySnapshot(name,await r.json(),expected);
+  const v=await fetchSnapshot(name,catalog);
   // A refresh may finish while a previous request is still in flight.
   if(epoch!==refreshEpoch||(name!=='catalog'&&expected!==catalog?.generated))throw new ReleaseMismatch();
   cache.set(name,v);return v;
@@ -51,7 +50,10 @@ async function refreshSnapshot(){
     catalog=next; cache.clear(); cache.set('catalog',next); render();
   }catch(e){
     if(epoch!==refreshEpoch)return;
-    if(!catalog){$('#content').innerHTML=notice('The explorer could not load its data. Please try again.')+'<button id="retry">Try again</button>';return;}
+    if(!catalog||e instanceof ReleaseMismatch){
+      catalog=null;cache.clear();$('#snapshot-status').innerHTML='';
+      $('#content').innerHTML=notice(e instanceof ReleaseMismatch?e.message:'The explorer could not load its data. Please try again.')+'<button id="retry">Try again</button>';return;
+    }
     render();
   }
 }
@@ -784,6 +786,7 @@ async function sovereignView(){
   return html;
 }
 async function render(){
+  if(!catalog)return;
   if(rendering){rerender=true;task++;return;}
   rendering=true;
   const current=++task;plots=[];downloads=new Map();nav();
@@ -805,7 +808,7 @@ async function render(){
     // Plotly may increase the height of charts above the detail after initial
     // focus. Keep the browsed heading visible unless the person moved focus.
     if(current===task&&focusTarget&&document.activeElement===focusTarget)focusTarget.scrollIntoView({block:'start'});
-  }catch(e){if(current===task)$('#content').innerHTML=notice(e.message)+`<button id="retry">Try again</button>`;if(!(e instanceof ReleaseMismatch))console.error(e);}
+  }catch(e){if(current===task){$('#content').innerHTML=notice(e.message)+`<button id="retry">Try again</button>`;if(!(e instanceof ReleaseMismatch))console.error(e);}}
   finally{rendering=false;if(rerender){rerender=false;render();}}
 }
 function setMenu(open,restoreFocus=false){
@@ -876,6 +879,6 @@ window.addEventListener('popstate',()=>{
   render();
 });
 $('#year').textContent=new Date().getFullYear();
-try{catalog=await load('catalog');await render();}catch(e){$('#content').innerHTML=notice('The explorer could not load its data. Please reload or try again later.');console.error(e);}
+try{catalog=await load('catalog');await render();}catch(e){$('#content').innerHTML=notice(e instanceof ReleaseMismatch?e.message:'The explorer could not load its data. Please reload or try again later.')+'<button id="retry">Try again</button>';if(!(e instanceof ReleaseMismatch))console.error(e);}
 let lastFreshnessStamp=catalog?`${new Date().toISOString().slice(0,10)}:${expiry(catalog)}`:'';
 setInterval(()=>{if(!catalog)return;const stamp=`${new Date().toISOString().slice(0,10)}:${expiry(catalog)}`;if(stamp!==lastFreshnessStamp){lastFreshnessStamp=stamp;render();}},60000);

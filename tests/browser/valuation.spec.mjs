@@ -8,7 +8,7 @@ async function mockValuation(page,{status='current',empty=false,mismatch=false}=
   const latest=recent.toISOString().slice(0,10),older=historical.toISOString().slice(0,10);
   await page.route('**/data/catalog.json',async route=>{
     const res=await route.fetch(),catalog=await res.json();
-    catalog.generated=generated;catalog.expires=new Date(Date.now()+3600000).toISOString();
+    delete catalog.release_id;catalog.generated=generated;catalog.expires=new Date(Date.now()+3600000).toISOString();
     catalog.corporate_valuation_schema=1;
     await route.fulfill({response:res,json:catalog});
   });
