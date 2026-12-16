@@ -83,3 +83,39 @@ test('an invalidated catalog cannot start dependent requests or use legacy paths
   for(const name of ['series/SP500','macro','history'])await assert.rejects(fetchSnapshot(name,null,request),ReleaseMismatch);
   assert.equal(requests,0);
 });
+
+test('Retry budget distinguishes verified generation/alias failures from malformed input and transport failure',async()=>{
+  const {createHash}=await import('node:crypto');
+  const {fetchSnapshot,ReleaseRetryBudget,requireAddressedCatalog,RELEASE_RETRY_DELAY_MS}=await import('../web/js/release-data.js');
+  const catalog={generated:A,release_id:createHash('sha256').update(A).digest('hex')};
+  const failure=async (request,reason,retryable)=>{
+    let error;try{await fetchSnapshot('macro',catalog,request);}catch(e){error=e;}
+    assert(error instanceof ReleaseMismatch);assert.equal(error.reason,reason);assert.equal(error.retryable,retryable);return error;
+  };
+  const shell=await failure(()=>new Response('<html>shell</html>',{headers:{'content-type':'text/html'}}),'alias-html',true);
+  const mixed=await failure(()=>Response.json({generated:B}),'generation-mismatch',true);
+  await failure(()=>Response.json({error:'missing'}),'alias-invalid-body',true);
+  await failure(()=>new Response('',{status:404}),'alias-missing',true);
+  const transport=await failure(()=>new Response('',{status:503}),'alias-http',false);
+  await failure(()=>{throw Error('Network');},'alias-request-failed',false);
+  assert.throws(()=>requireAddressedCatalog({generated:B},true),e=>e.reason==='catalog-downgrade'&&!e.retryable);
+  assert.equal(requireAddressedCatalog(catalog,true),catalog);
+  await assert.rejects(fetchSnapshot('catalog',null,()=>Response.json({generated:A,release_id:'bad'})),e=>e.reason==='invalid-catalog-pointer'&&!e.retryable);
+  await assert.rejects(fetchSnapshot('catalog',null,()=>Response.json({generated:B,release_id:catalog.release_id})),e=>e.reason==='catalog-pointer-mismatch'&&e.retryable);
+  const budget=new ReleaseRetryBudget();assert.equal(RELEASE_RETRY_DELAY_MS,2500);
+  assert(!budget.claim(transport));assert(budget.claim(shell));assert(!budget.claim(mixed));budget.reset();assert(budget.claim(mixed));assert(!budget.claim(shell));
+});
+
+test('Superseded view fence prevents delayed or replacement-generation work, and sibling loads settle first',async()=>{
+  const {ViewSuperseded,assertViewCurrent,settleViewLoads}=await import('../web/js/release-data.js');
+  const catalog={generated:A},view={task:1,epoch:1,catalog};
+  assert.doesNotThrow(()=>assertViewCurrent(view,1,1,catalog));
+  assert.throws(()=>assertViewCurrent(view,2,1,catalog),ViewSuperseded);
+  assert.throws(()=>assertViewCurrent(view,1,2,catalog),ViewSuperseded);
+  assert.throws(()=>assertViewCurrent(view,1,1,{generated:A}),ViewSuperseded);
+  let release,done=false;
+  const sibling=new Promise(resolve=>{release=resolve;});
+  const failed=settleViewLoads([Promise.reject(new ReleaseMismatch('alias-html',true)),sibling]).finally(()=>{done=true;});
+  await Promise.resolve();assert(!done);release('sibling finished');await assert.rejects(failed,e=>e.reason==='alias-html');assert(done);
+  await assert.rejects(settleViewLoads([Promise.reject(new ReleaseMismatch('alias-html',true)),Promise.reject(new ViewSuperseded())]),ViewSuperseded);
+});

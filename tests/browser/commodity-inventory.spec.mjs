@@ -60,10 +60,10 @@ test('Crude inventory warnings precede historical readings and missing exact com
 
 test('Crude inventory does not display a mixed release',async({page})=>{
   await mockInventory(page,{mismatch:true});
-  await openView(page,'inflation','Inflation risk');
-  const panel=page.locator('.commodity-inventory');
-  await expect(panel.locator('.notice')).toContainText('belongs to another release');
-  await expect(panel.locator('.metric')).toHaveCount(0);
+  await page.goto('/?view=inflation');
+  await expect(page.getByRole('button',{name:'Try again',exact:true})).toBeVisible();
+  await expect(page.locator('#content .notice')).toContainText('different snapshot releases');
+  await expect(page.locator('.commodity-inventory')).toHaveCount(0);
 });
 
 test('Crude inventory with absent source evidence fails closed',async({page})=>{

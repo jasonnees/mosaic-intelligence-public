@@ -60,8 +60,9 @@ test('Missing and old readings are prominently disclosed rather than passed off 
 });
 test('Mixed snapshots cannot disclose readings',async ({page})=>{
   await mockTwse(page,{mismatch:true});
-  await openView(page,'stocks','Listed-stock valuation');
-  await expect(page.locator('#content .notice')).toContainText('different release');
+  await page.goto('/?view=stocks');
+  await expect(page.getByRole('button',{name:'Try again',exact:true})).toBeVisible();
+  await expect(page.locator('#content .notice')).toContainText('different snapshot releases');
   await expect(page.locator('tr').filter({hasText:'TWSE:2330'})).toHaveCount(0);
 });
 
