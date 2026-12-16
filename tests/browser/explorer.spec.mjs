@@ -441,3 +441,13 @@ for (const scenario of ['current', 'late', 'unavailable', 'expired']) {
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
   });
 }
+
+test('Methodology keeps its about text without a published direct email',async ({page})=>{
+  await openView(page,'method','Sources & methodology');
+  const content=page.locator('#content');
+  await expect(content.getByRole('heading',{name:'About Mosaic Income'})).toBeVisible();
+  await expect(content).toContainText('no personalized recommendations');
+  // Return a Boolean rather than an address if direct contact ever reappears.
+  const publishesEmail=await content.evaluate(el=>Boolean(el.querySelector('a[href^="mailto:" i]'))||/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.test(el.textContent));
+  expect(publishesEmail).toBe(false);
+});
