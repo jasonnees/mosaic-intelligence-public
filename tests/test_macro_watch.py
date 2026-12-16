@@ -197,9 +197,9 @@ def test_offline_export_writes_valid_macro_json_and_manifest_hash(tmp_path):
     canonical = {name for name in manifest['files'] if not name.startswith('releases/')}
     independent = {'catalog.json', 'history.json', 'portfolio.json'}
     assert independent <= canonical
-    assert len(canonical) == 89
+    assert len(canonical) == 90
     companions = canonical - independent
-    assert len(companions) == 86
+    assert len(companions) == 87
     twse = json.loads((output / 'twse-valuation.json').read_text())
     assert twse['generated'] == manifest['generated'] and twse['error']
     assert twse['trading_date'] is None and twse['source_sha256'] is None
@@ -211,12 +211,16 @@ def test_offline_export_writes_valid_macro_json_and_manifest_hash(tmp_path):
     equity_size = json.loads((output / 'wdi-equity-size.json').read_text())
     assert equity_size['generated'] == manifest['generated'] and equity_size['error'] and equity_size['points'] == []
     assert manifest['wdi_equity_size_schema'] == json.loads((output / 'catalog.json').read_text())['wdi_equity_size_schema'] == 1
+    inventory = json.loads((output / 'commodity-inventory.json').read_text())
+    assert inventory['generated'] == manifest['generated'] and inventory['error'] and inventory['points'] == []
+    assert inventory['published'] is None and inventory['sha256'] is None
+    assert manifest['commodity_inventory_schema'] == json.loads((output / 'catalog.json').read_text())['commodity_inventory_schema'] == 1
     for name in companions:
         alias = f'releases/{release_id}/{name}'
         assert (output / alias).read_bytes() == (output / name).read_bytes()
         assert manifest['files'][alias] == manifest['files'][name]
     assert set(manifest['files']) == canonical | {f'releases/{release_id}/{name}' for name in companions}
-    assert len(manifest['files']) == 175  # below the existing 200-file health gate
+    assert len(manifest['files']) == 177  # below the existing 200-file health gate
     # Validate every new context together, while leaving the offline core-feed
     # failures and unavailable-source warnings intact.
     import check_health
@@ -224,9 +228,9 @@ def test_offline_export_writes_valid_macro_json_and_manifest_hash(tmp_path):
     check_health.inspect_bundle(report, 'test', lambda name: (output / name).read_bytes())
     gates = {g['id']: g for g in report.gates}
     for suffix in ['manifest.coverage', 'manifest.integrity', 'release.companions',
-                   'context.twse-valuation', 'context.implied-erp', 'context.wdi-equity-size']:
+                   'context.twse-valuation', 'context.implied-erp', 'context.wdi-equity-size', 'context.commodity-inventory']:
         assert gates['test.' + suffix]['status'] == 'PASS'
-    for suffix in ['twse-valuation', 'implied-erp', 'wdi-equity-size']:
+    for suffix in ['twse-valuation', 'implied-erp', 'wdi-equity-size', 'commodity-inventory']:
         assert gates['test.context_freshness.' + suffix]['status'] == 'WARN'
         assert gates['test.context_freshness.' + suffix]['alert'] is True
 

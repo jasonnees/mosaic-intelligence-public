@@ -11,6 +11,7 @@ import {treasuryHistory} from './treasury-history.js';
 import {twseStatus,twseProvenance,TWSE_METADATA,TWSE_LISTINGS} from './twse-valuation.js';
 import {erpSummary,ERP_METADATA} from './implied-erp.js';
 import {COUNTRIES as EQUITY_SIZE_COUNTRIES,equitySizeSummary,equitySizeSnapshotStatus} from './wdi-equity-size.js';
+import {inventorySummary,inventorySnapshotStatus} from './commodity-inventory.js';
 
 import {ANNUAL_SOURCE,annualEarningsArchive} from './us-equity-earnings-archive.js';
 
@@ -213,6 +214,34 @@ async function equitySizePanel(healthOnly=false){
   }catch(e){return heading+notice('Official WDI context unavailable, unverified, or belongs to another release.')+'</section>';}
 }
 
+async function inventoryPanel(healthOnly=false){
+  const heading='<section class="panel commodity-inventory"><h2>U.S. crude oil inventory seasonality</h2>';
+  try{
+    const data=await load('commodity-inventory'), summary=inventorySummary(data);
+    let html=heading;
+    const snapshotStatus=inventorySnapshotStatus(catalog);
+    if(snapshotStatus==='unverified')html+=notice('Snapshot expiry cannot be verified; historical readings are not current.');
+    else if(snapshotStatus==='expired')html+=notice('Published snapshot expired; historical readings are not current.');
+    const warnings={unavailable:'Official EIA observations unavailable or unverified.',late:'Past update window. Historical readings are not current.',due:'A new release is due today; updated observations have not been verified.',partial:'Latest observation is missing; no prior value is substituted.'};
+    if(summary.status!=='current')html+=notice(warnings[summary.status]);
+    if(summary.latest?.value===null&&summary.status!=='partial')html+=notice('Latest observation is missing; no prior value is substituted.');
+    if(summary.latest&&summary.missingReference)html+=notice('Five-year seasonal comparison unavailable: one or more exact reference weeks are missing.');
+    if(summary.latest&&summary.historyIncomplete)html+=notice('Recent weekly history is incomplete. Missing observations are not filled.');
+    if(summary.latest)html+='<p class="caption">Week ending '+date(summary.latest.date)+' · Publisher release '+date(data.published)+' · Next release scheduled '+date(data.next_release)+'</p>';
+    if(healthOnly)return html+'<p><a href="?view=inflation">Open crude oil inventory context</a></p></section>';
+    html+='<p>U.S. commercial crude stocks excluding the Strategic Petroleum Reserve and lease stocks. Weekly estimated inventories, not oil prices, fair value, or return forecasts.</p>';
+    if(summary.latest){
+      const mb=v=>v===null?'—':fmt(v/1000,2)+' million barrels';
+      const reference=summary.reference;
+      html+='<div class="metrics">'+metric('Reported stocks',mb(summary.latest.value),summary.status==='current'&&snapshotStatus==='within-window'?'Latest observed week':'Historical / not current')+metric('Five-year seasonal mean',mb(reference.mean),'Exact EIA reference weeks')+metric('Difference from seasonal mean',mb(reference.difference),'Reported stocks minus mean')+metric('Five-year seasonal range',reference.min===null?'—':fmt(reference.min/1000,2)+'–'+fmt(reference.max/1000,2)+' million barrels','Minimum to maximum')+'</div>';
+      const recent=data.points.slice(-52).map(p=>({date:p.date,value:p.value===null?null:p.value/1000}));
+      html+='<p class="caption">Most recent 52 reported weekly periods, including missing observations.</p>'+plot([line(recent,'value','Commercial crude inventories')],{xaxis:{type:'date',autorange:true},yaxis:{title:{text:'Million barrels'}},height:270},false,false,'Historical weekly U.S. commercial crude inventories (million barrels)');
+      html+='<details><summary>Five exact reference weeks</summary>'+table(reference.reference.map(p=>({Week:date(p.date),'Million barrels':p.value===null?null:p.value/1000})))+'</details>';
+    }
+    return html+'<p class="caption">Source: <a href="https://www.eia.gov/dnav/pet/hist/LeafHandler.ashx?n=PET&amp;s=WCESTUS1&amp;f=W" target="_blank" rel="noopener noreferrer">U.S. Energy Information Administration (EIA), WCESTUS1</a>. <a href="https://www.eia.gov/about/copyrights_reuse.php" target="_blank" rel="noopener noreferrer">EIA reuse terms</a>. Weekly estimates may be revised. Comparison uses EIA’s <a href="https://www.eia.gov/petroleum/supply/weekly/pdf/wpsr-methodology.pdf" target="_blank" rel="noopener noreferrer">seasonal offsets</a> of 52, 104, 157, 209 and 261 weeks. Only weeks from October 7, 2016 onward are compared because of the <a href="https://www.eia.gov/TODAYinEnergy/detail.php?id=28292" target="_blank" rel="noopener noreferrer">lease stocks definition change</a>.</p></section>';
+  }catch(e){return heading+notice('Official EIA inventory context unavailable or belongs to another release.')+'</section>';}
+}
+
 async function treasuryCurvePanel(){
   const title='<section class="panel"><h2>Where are Treasury yields along the maturity curve?</h2>';
   try{
@@ -288,6 +317,7 @@ async function riskView(){
   html+=indicatorAlertPanel(domain||isCatalog?all:catalog.indicators);
   if(domain)html+=notice(domain[2],true);
   if(state.view==='rates'&&catalog.treasury_curve_schema===1)html+=await treasuryCurvePanel();
+  if(state.view==='inflation'&&catalog.commodity_inventory_schema===1)html+=await inventoryPanel();
   if(state.view==='equity'&&catalog.wdi_equity_size_schema===1)html+=await equitySizePanel();
   if(state.view==='rates')html+=await treasuryHistoryPanel();
   if(!domain&&!isCatalog)html+=await overviewMetrics();
@@ -540,6 +570,7 @@ async function healthView(){
     }catch(e){researchHealth+=heading+notice('TWSE source context unavailable or belongs to another release.')+'</section>';}
   }
   if(catalog.wdi_equity_size_schema===1)researchHealth+=await equitySizePanel(true);
+  if(catalog.commodity_inventory_schema===1)researchHealth+=await inventoryPanel(true);
   return intro('DATA HEALTH','Know when the picture is complete.','See warnings first, then review source age, feed availability, known gaps, and published snapshot coverage.')+
     (expiry(catalog)?notice('This snapshot has expired. Current watch and direction assessments are withheld until a successful update is published.'): '')+
     indicatorAlertPanel(catalog.indicators,true)+
