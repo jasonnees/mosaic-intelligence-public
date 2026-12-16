@@ -43,11 +43,43 @@ CFPB_METRICS = {
     'delinquency_90_plus': ('Mortgages 90+ days delinquent', '%', 'National closed-end first-lien mortgage sample', '90-plusDaysLate'),
 }
 
+FHFA_ARCHIVES = (
+    ('nmdb-outstanding-mortgage-statistics-national-census-areas-quarterly', OUTSTANDING),
+    ('nmdb-new-mortgage-statistics-national-census-areas-quarterly', ORIGINATIONS),
+    ('nmdb-mortgage-performance-statistics-national-census-areas-quarterly', PERFORMANCE),
+)
+
+
+def cfpb_archive_period(url, suffix):
+    pattern = re.escape(CFPB_BASE + 'StateMortgagesPercent-' + suffix + '-thru-')
+    match = re.fullmatch(pattern + r'([0-9]{4}-(?:0[1-9]|1[0-2]))\.csv', url)
+    if match:
+        try:
+            return period_end(match[1], step=1)
+        except ValueError:
+            pass
+    return None
+
+
+def approved_source_url(url):
+    if not isinstance(url, str):
+        return False
+    if url in (FHFA, CFPB, BIS_URL) or any(url == FHFA_BASE + stem + '.zip' for stem, _ in FHFA_ARCHIVES):
+        return True
+    return any(cfpb_archive_period(url, spec[3]) is not None for spec in CFPB_METRICS.values())
+
+
 def fetch_bytes(url, limit=MAX_DOWNLOAD):
     # The scheduled health checker imports the pure validators without installing deps.
     import requests
-    with requests.get(url, timeout=(10, 40), stream=True) as response:
-        response.raise_for_status()
+    if not approved_source_url(url):
+        raise ValueError('Unapproved research source URL')
+    with requests.get(url, timeout=(10, 40), stream=True, allow_redirects=False) as response:
+        # Reject all redirects, including between files on the same publisher.
+        # A different file can share the same schema and dates, so origin alone
+        # cannot prove the response is the requested research series.
+        if response.status_code != 200 or response.url != url or response.history:
+            raise ValueError('Unverified research source response')
         result = bytearray()
         for data in response.iter_content(65536):
             result.extend(data)
@@ -140,15 +172,22 @@ def parse_fhfa(raw, expected_file, metrics, today):
 
 
 def cfpb_urls(page):
-    # Stable publisher page, exact filename format, HTTPS government-owned host only.
+    # The publisher's actual HTTPS download hrefs, not filenames in text,
+    # comments, scripts, query strings or other URL hosts.
+    if page is None:
+        return {}
+    hrefs = {n.attrs['href'] for n in page.root.walk() if n.tag == 'a' and n.attrs.get('href')}
     found = {}
     for key, (_, _, _, suffix) in CFPB_METRICS.items():
-        dates = re.findall(re.escape(CFPB_BASE + 'StateMortgagesPercent-' + suffix + '-thru-') + r'(\d{4}-\d{2})\.csv', page)
-        if not dates:
-            raise ValueError('CFPB download link unavailable')
-        latest = max(dates)
-        period_end(latest, step=1)
-        found[key] = CFPB_BASE + 'StateMortgagesPercent-' + suffix + '-thru-' + latest + '.csv'
+        dates = {}
+        for href in hrefs:
+            period = cfpb_archive_period(href, suffix)
+            if period is not None:
+                dates[period] = href
+        # Each delinquency band is independently available. Do not erase the
+        # other series if this link disappears or cannot be verified.
+        if dates:
+            found[key] = dates[max(dates)]
     return found
 
 
@@ -193,9 +232,7 @@ def make_metric(sid, spec, points, source, generated, budget, digest=None, error
 def household_context(now, get=fetch_bytes, offline=False):
     metrics = []
     fhfa_page, fhfa_state, _ = read_publisher_page(FHFA, get, utc_now, offline)
-    for stem, specs in [('nmdb-outstanding-mortgage-statistics-national-census-areas-quarterly',OUTSTANDING),
-                        ('nmdb-new-mortgage-statistics-national-census-areas-quarterly',ORIGINATIONS),
-                        ('nmdb-mortgage-performance-statistics-national-census-areas-quarterly',PERFORMANCE)]:
+    for stem, specs in FHFA_ARCHIVES:
         url = FHFA_BASE + stem + '.zip'
         digest, parsed, error, retrieved = None, {}, None, None
         try:
@@ -211,13 +248,8 @@ def household_context(now, get=fetch_bytes, offline=False):
             metric=make_metric(sid,spec,parsed.get(sid,[]),'FHFA NMDB',now,210,digest,error,url,retrieved)
             metric['release_evidence']=release_evidence(fhfa_page,fhfa_state,url,metric['points'],now.date())
             metrics.append(metric)
-    links = {}
-    cfpb_page, cfpb_state, page_raw = read_publisher_page(CFPB, get, utc_now, offline)
-    if page_raw is not None:
-        try:
-            links = cfpb_urls(page_raw.decode('utf-8'))
-        except (ValueError, UnicodeError, OSError):
-            pass
+    cfpb_page, cfpb_state, _ = read_publisher_page(CFPB, get, utc_now, offline)
+    links = cfpb_urls(cfpb_page)
     for sid,spec in CFPB_METRICS.items():
         url = links.get(sid,CFPB)
         digest, points, error, retrieved = None, [], None, None

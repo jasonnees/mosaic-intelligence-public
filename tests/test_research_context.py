@@ -4,6 +4,7 @@ from io import BytesIO, StringIO
 from zipfile import ZipFile
 import pytest
 from engine import research_context as rc
+from publication_evidence import Page
 
 TODAY = date(2026,12,15)
 NOW = datetime(2026,12,15,20,tzinfo=timezone.utc)
@@ -43,12 +44,56 @@ def test_cfpb_national_row_and_gap():
     raw=b'RegionType,Name,FIPSCode,2026-01,2026-03\nState,Kansas,20,90,90\nNational,United States,-----,1.2,1.8\n'
     assert rc.parse_cfpb(raw,TODAY)==[{'date':'2026-01-31','value':1.2},{'date':'2026-02-28','value':None},{'date':'2026-03-31','value':1.8}]
     with pytest.raises(ValueError):rc.parse_cfpb(raw.replace(b'National',b'State'),TODAY)
-    with pytest.raises(ValueError):rc.cfpb_urls('https://evil.example/StateMortgagesPercent-30-89DaysLate-thru-2026-03.csv')
+
 
 def test_cfpb_latest_link_is_publisher_only():
     url=rc.CFPB_BASE+'StateMortgagesPercent-'
-    page=' '.join(url+s+'-thru-'+d+'.csv' for s in ('30-89DaysLate','90-plusDaysLate') for d in ('2025-12','2026-03'))
-    assert all(u.endswith('2026-03.csv') for u in rc.cfpb_urls(page).values())
+    page=' '.join(f'<a href="{url}{s}-thru-{d}.csv">CSV</a>'
+                  for s in ('30-89DaysLate','90-plusDaysLate') for d in ('2025-12','2026-03'))
+    assert rc.cfpb_urls(Page(page.encode())) == {
+        'delinquency_30_89': url+'30-89DaysLate-thru-2026-03.csv',
+        'delinquency_90_plus': url+'90-plusDaysLate-thru-2026-03.csv',
+    }
+
+
+@pytest.mark.parametrize('impostor', [
+    '{url}',
+    '<!-- {url} -->',
+    '<script>let url = "{url}";</script>',
+    '<span href="{url}">CSV</span>',
+    '<a data-href="{url}">CSV</a>',
+    '<a href="https://evil.example/?next={url}">CSV</a>',
+    '<a href="{url}?download=1">CSV</a>',
+    '<a href="{url}#fragment">CSV</a>',
+    '<a href="{url}.zip">CSV</a>',
+    '<a href="{url}" href="{url}">ambiguous CSV</a>',
+])
+def test_cfpb_rejects_nonofficial_or_ambiguous_anchor(impostor):
+    valid=rc.CFPB_BASE+'StateMortgagesPercent-30-89DaysLate-thru-2026-03.csv'
+    decoy=valid.replace('2026-03','2026-11')
+    page=f'<a href="{valid}">CSV</a>'+impostor.format(url=decoy)
+    assert rc.cfpb_urls(Page(page.encode()))=={'delinquency_30_89':valid}
+    assert rc.cfpb_urls(Page(impostor.format(url=decoy).encode()))=={}
+
+
+@pytest.mark.parametrize('origin', [
+    'http://files.consumerfinance.gov',
+    'https://files.consumerfinance.gov.evil.example',
+    'https://evil.example',
+    '//files.consumerfinance.gov',
+    'https://evil.example@files.consumerfinance.gov',
+])
+def test_cfpb_rejects_noncanonical_archive_origin(origin):
+    href=rc.CFPB_BASE.replace('https://files.consumerfinance.gov',origin)+'StateMortgagesPercent-30-89DaysLate-thru-2026-03.csv'
+    assert rc.cfpb_urls(Page(f'<a href="{href}">CSV</a>'.encode()))=={}
+
+
+@pytest.mark.parametrize('date', ['2026-00','2026-13','0000-03'])
+def test_cfpb_ignores_impossible_archive_month(date):
+    valid=rc.CFPB_BASE+'StateMortgagesPercent-90-plusDaysLate-thru-2026-03.csv'
+    malformed=rc.CFPB_BASE+f'StateMortgagesPercent-30-89DaysLate-thru-{date}.csv'
+    page=Page(f'<a href="{malformed}">CSV</a><a href="{valid}">CSV</a>'.encode())
+    assert rc.cfpb_urls(page)=={'delinquency_90_plus':valid}
 
 def test_bis_nominal_definition_and_no_missing_country_imputation():
     header='FREQ,BORROWERS_CTY,TC_BORROWERS,TC_LENDERS,VALUATION,UNIT_TYPE,TC_ADJUST,UNIT_MULT,TIME_PERIOD,OBS_VALUE,OBS_STATUS,OBS_CONF\n'

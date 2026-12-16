@@ -6,7 +6,7 @@ test('CPI breadth preserves missing base periods, ignores approximations and fol
   const base=mk(-14),previous=mk(-2),latest=mk(-1);
   await page.route('**/data/catalog.json',async route=>{
     const response=await route.fetch(),catalog=await response.json();
-    catalog.generated=current.toISOString();
+    delete catalog.release_id;catalog.generated=current.toISOString();
     catalog.expires=new Date(current.getTime()+36*3600000).toISOString();
     await route.fulfill({response,json:catalog});
   });
