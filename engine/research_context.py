@@ -56,12 +56,13 @@ def fetch_bytes(url, limit=MAX_DOWNLOAD):
         return bytes(result)
 
 
-def period_end(period):
+def period_end(period, *, step=None):
+    """Decode a source period, optionally requiring its documented frequency."""
     q = re.fullmatch(r'(\d{4})-?Q([1-4])', period)
     m = re.fullmatch(r'(\d{4})-(0[1-9]|1[0-2])', period)
-    if q:
+    if q and step in (None, 3):
         year, month = int(q[1]), int(q[2]) * 3
-    elif m:
+    elif m and step in (None, 1):
         year, month = int(m[1]), int(m[2])
     else:
         raise ValueError('Invalid source period')
@@ -78,6 +79,12 @@ def numeric(value, unit):
 
 
 def regular_points(values, step):
+    # Do not silently discard a source observation on the wrong calendar grid.
+    if step not in (1, 3) or any(
+        d.month % step or d.day != calendar.monthrange(d.year, d.month)[1]
+        for d in values
+    ):
+        raise ValueError('Invalid source observation grid')
     if not values:
         return []
     first, last = min(values), max(values)
@@ -109,7 +116,7 @@ def parse_fhfa(raw, expected_file, metrics, today):
                     continue
                 if row['SERIESID'] not in needed:
                     continue
-                d = period_end(row['PERIOD'])
+                d = period_end(row['PERIOD'], step=3)
                 if row['SOURCE'] != 'NMDB' or row['FREQUENCY'] != 'Quarterly' or d > today or int(row['YEAR']) != d.year or int(row['MONTH']) != d.month or int(row['QUARTER']) != d.month // 3:
                     raise ValueError('Invalid FHFA reference period')
                 key = (d, row['SERIESID'])
@@ -140,7 +147,7 @@ def cfpb_urls(page):
         if not dates:
             raise ValueError('CFPB download link unavailable')
         latest = max(dates)
-        period_end(latest)
+        period_end(latest, step=1)
         found[key] = CFPB_BASE + 'StateMortgagesPercent-' + suffix + '-thru-' + latest + '.csv'
     return found
 
@@ -156,7 +163,7 @@ def parse_cfpb(raw, today):
     for key, value in national[0].items():
         if key in ('RegionType','Name','FIPSCode'):
             continue
-        d = period_end(key)
+        d = period_end(key, step=1)
         if d > today:
             raise ValueError('Future CFPB reference period')
         dates[d] = numeric(value, '%')
@@ -219,7 +226,7 @@ def household_context(now, get=fetch_bytes, offline=False):
                 raise ValueError('No verified download link')
             raw = get(url)
             points = parse_cfpb(raw,now.date())
-            if points[-1]['date'] != period_end(re.search(r'thru-(\d{4}-\d{2})',url)[1]).isoformat():
+            if points[-1]['date'] != period_end(re.search(r'thru-(\d{4}-\d{2})',url)[1],step=1).isoformat():
                 raise ValueError('CFPB filename/reference period mismatch')
             digest = hashlib.sha256(raw).hexdigest()
             retrieved = utc_now()
@@ -249,8 +256,16 @@ def validate_context(payload, expected, now, generated):
             raise ValueError('Context metric definition mismatch')
         points = metric['points']
         dates = [date.fromisoformat(p['date']) for p in points]
-        if dates != sorted(set(dates)) or any(d > captured.date() or d.day != calendar.monthrange(d.year,d.month)[1] for d in dates):
-            raise ValueError('Context dates invalid')
+        step = 1 if metric['id'] in CFPB_METRICS else 3
+        if (
+            dates != sorted(set(dates))
+            or any(d.isoformat() != p['date'] or d > captured.date() or d.month % step
+                   or d.day != calendar.monthrange(d.year, d.month)[1]
+                   for p, d in zip(points, dates))
+            or any((b.year - a.year) * 12 + b.month - a.month != step
+                   for a, b in zip(dates, dates[1:]))
+        ):
+            raise ValueError('Context dates invalid or gaps not explicit')
         for point in points:
             value = point['value']
             if value is not None and (isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or value < 0 or (metric['unit']=='%' and value>100)):
@@ -306,7 +321,7 @@ def parse_bis(raw,today):
         code=row['BORROWERS_CTY']
         if code not in rows or tuple(row[k] for k in ('FREQ','TC_BORROWERS','TC_LENDERS','VALUATION','UNIT_TYPE','TC_ADJUST','UNIT_MULT'))!=('Q','G','A','N','770','A','0'):
             raise ValueError('BIS series definition mismatch')
-        d=period_end(row['TIME_PERIOD'])
+        d=period_end(row['TIME_PERIOD'], step=3)
         if d>today or d in rows[code]:
             raise ValueError('BIS date invalid or duplicate')
         val=numeric(row['OBS_VALUE'],'% of GDP') if row['OBS_STATUS'] == 'A' and row['OBS_CONF']=='F' else None
