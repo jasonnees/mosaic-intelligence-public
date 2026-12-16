@@ -13,6 +13,7 @@ async function mockSize(page,{bad=false,malformedExpiry=false}={}){
 test('Listed equity size uses common year and displays historical gaps first',async({page},testInfo)=>{
   const expected=await mockSize(page);await openView(page,'equity','Equity risk');const panel=page.locator('.wdi-equity-size');
   await expect(panel.locator('.notice').first()).toContainText(`No ${expected} observation for United Kingdom`);
+  await expect(panel.locator('.notice li')).toHaveText(`United Kingdom: last available year ${expected-3}; ${expected-2}–${expected} missing in the WDI response.`);
   await expect(panel).toContainText('not earnings yield, P/E');await expect(panel).toContainText('not the observation date');
   await expect(panel.locator('tbody tr')).toHaveCount(7);const uk=panel.locator('tbody tr').filter({hasText:'United Kingdom'});
   await expect(uk.locator('td').nth(1)).toHaveText('—');await expect(uk.locator('td').nth(2)).toHaveText(String(expected-3));
@@ -26,6 +27,7 @@ test('WDI health warns about the missing common year without unrelated synthetic
   const expected=await mockSize(page);const healthPaths=[];page.on('request',request=>healthPaths.push(new URL(request.url()).pathname));
   await openView(page,'health','Data health');const panel=page.locator('.wdi-equity-size');
   await expect(panel.locator('.notice')).toContainText(`No ${expected} observation for United Kingdom`);
+  await expect(panel.locator('.notice li')).toHaveText(`United Kingdom: last available year ${expected-3}; ${expected-2}–${expected} missing in the WDI response.`);
   await expect(panel.getByRole('link',{name:'Open listed equity size context'})).toBeVisible();
   expect(healthPaths.some(path=>/\/(?:household-stress|global-sovereign|treasury-curve|corporate-valuation|implied-erp|twse-valuation)\.json$/.test(path))).toBe(false);
 });
