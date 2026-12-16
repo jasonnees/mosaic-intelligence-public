@@ -8,7 +8,7 @@ from pathlib import Path
 
 # Only vetted public official level series, not proprietary equities/index histories.
 SERIES = ('SOFR','DGS10','TDSP','DRSFRMACBS','DRCLACBS','DRCCLACBS','HOUST','MSACSR')
-CONTEXT = ('household-stress.json','global-sovereign.json')
+CONTEXT = ('household-stress.json','global-sovereign.json','corporate-valuation.json')
 
 
 def canonical(value):

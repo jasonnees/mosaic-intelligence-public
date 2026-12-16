@@ -44,10 +44,15 @@ def test_capture_verifies_manifest_and_rejects_offline(tmp_path):
             sid=i['series_id'];(data/'series'/f'{sid}.json').write_bytes(cv.canonical({'series_id':sid,'generated':generated,'points':[{'date':'2026-12-14',sid:2}]}))
         files={str(p.relative_to(data)):cv.digest(p.read_bytes()) for p in data.rglob('*.json') if p.name!='manifest.json'}
         (data/'manifest.json').write_bytes(cv.canonical({'generated':generated,'files':files}))
+    valuation={'generated':generated,'metrics':[{'id':'NCBCEPNW','source_sha256':'a'*64,
+                    'error':None,'points':[{'date':'2026-09-30','value':210}]}]}
+    (data/'corporate-valuation.json').write_bytes(cv.canonical(valuation))
     build()
     path=cv.capture(data,archive)
     payload=cv.load_capture(path)
     assert len(payload['series'])==len(cv.SERIES)
+    assert payload['contexts']['corporate-valuation.json']==valuation
+    assert cv.observations(payload)['corporate-valuation.json/NCBCEPNW']=={'2026-09-30':210}
     assert cv.instant(payload['captured_at'])>=cv.instant(generated)
     (data/'series'/'SOFR.json').write_text('{}')
     with pytest.raises(ValueError,match='digest mismatch'):cv.capture(data,archive)
