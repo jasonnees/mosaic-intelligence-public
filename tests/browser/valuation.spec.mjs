@@ -67,11 +67,23 @@ test('Unavailable and mismatched snapshots do not invent ratios',async ({page})=
   await openView(page,'valuation','Corporate valuation');
   await expect(page.locator('.answer-panel')).toContainText('Current corporate valuation cannot be verified');
   await expect(page.locator('#content .chart')).toHaveCount(0);
+  await expect(page.locator('#content .metric-value')).toHaveText(['—','—','—']);
+  await expect(page.locator('#content .metric-note')).toHaveText(Array(3).fill('Historical / not current · Unavailable'));
+  const archive=page.getByRole('region',{name:'Archived U.S. aggregate earnings valuation'});
+  await expect(archive.locator('.notice')).toContainText('not a current market valuation');
+  await expect(archive.getByRole('row').filter({hasText:'Jan 5, 2026'})).toContainText('34.22');
   await page.unrouteAll({behavior:'wait'});
   await mockValuation(page,{mismatch:true});
   await openView(page,'valuation','Corporate valuation');
-  await expect(page.locator('#content .notice')).toContainText('belongs to a different release');
+  const mismatchNotice=page.getByText('The corporate valuation snapshot could not be loaded or belongs to a different release.',{exact:true});
+  await expect(mismatchNotice).toBeVisible();
+  await expect(page.locator('#content .notice').first()).toHaveText('The corporate valuation snapshot could not be loaded or belongs to a different release.');
   await expect(page.locator('#content .chart')).toHaveCount(0);
+  await expect(page.locator('#content .metric')).toHaveCount(0);
+  await expect(page.locator('#content .answer-panel')).toHaveCount(0);
+  await expect(archive).toBeVisible();
+  await expect(archive.locator('.notice')).toContainText('not a current market valuation');
+  await expect(archive.getByRole('row').filter({hasText:'Jan 5, 2026'})).toContainText('34.22');
 });
 
 test('Corporate valuation fixed reference remains unchanged when chart history changes',async ({page})=>{
