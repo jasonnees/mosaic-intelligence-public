@@ -2,6 +2,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import requests
 from types import SimpleNamespace
 
 import pytest
@@ -52,15 +53,96 @@ def test_reject_unverified_or_incomplete_source(alter):
     with pytest.raises((ValueError,KeyError)): wdi.parse_source(json.dumps(data).encode(),NOW.date())
 
 
-@pytest.mark.parametrize('change',[{'status_code':302},{'url':'https://unapproved.example/'},{'history':[1]},{'headers':{'Content-Type':'text/html'}}])
-def test_reject_unapproved_transport(change):
-    response={'status_code':200,'url':wdi.URL,'history':[],'headers':{'Content-Type':'application/json'},'content':fixture()};response.update(change)
-    def get(url,**kwargs):
-        assert url==wdi.URL and kwargs['allow_redirects'] is False
-        return SimpleNamespace(**response)
-    p=wdi.build_size_context(NOW,get=get)
-    assert not p['points'] and p['sha256'] is None and p['source_collection_updated'] is None
-    wdi.validate_size_context(p,NOW,NOW.isoformat())
+def response_with(**changes):
+    response = {'status_code': 200, 'url': wdi.URL, 'history': [],
+                'headers': {'Content-Type': 'application/json'}, 'content': fixture()}
+    response.update(changes)
+    return SimpleNamespace(**response)
+
+
+@pytest.mark.parametrize(('failure', 'category'), [
+    (response_with(status_code=302), 'rejected_http_status'),
+    (response_with(status_code=403), 'rejected_http_status'),
+    (response_with(url='https://unapproved.example/'), 'source_identity'),
+    (response_with(status_code=503, url='https://unapproved.example/'), 'source_identity'),
+    (response_with(status_code=429, history=[1]), 'source_identity'),
+    (response_with(headers={'Content-Type': 'text/html'}), 'source_mime'),
+    (response_with(content=b'invalid source content'), 'source_schema'),
+    (requests.exceptions.SSLError('unverified private error'), 'transport_security'),
+    (requests.exceptions.ProxyError('unverified private error'), 'transport_security'),
+    (requests.exceptions.InvalidURL('unverified private error'), 'rejected_transport'),
+    (requests.exceptions.ContentDecodingError('unverified private error'), 'rejected_transport'),
+])
+def test_reject_unapproved_transport_or_schema_without_retry(failure, category, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(wdi.time, 'sleep', lambda seconds: pytest.fail('Unverified failure retried'))
+
+    def get(url, **kwargs):
+        calls.append((url, kwargs))
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    p = wdi.build_size_context(NOW, get=get)
+    assert calls == [(wdi.URL, {'allow_redirects': False, 'timeout': (8, 20)})]
+    assert p == wdi.blank(NOW, wdi.ERROR)
+    assert capsys.readouterr().out == f'WDI equity source attempt 1/2: {category}\n'
+    wdi.validate_size_context(p, NOW, NOW.isoformat())
+
+
+@pytest.mark.parametrize(('first', 'category'), [
+    (response_with(status_code=408), 'transient_http_status'),
+    (response_with(status_code=429), 'transient_http_status'),
+    (response_with(status_code=500), 'transient_http_status'),
+    (response_with(status_code=503), 'transient_http_status'),
+    (response_with(status_code=599), 'transient_http_status'),
+    (requests.exceptions.Timeout('unverified private error'), 'transient_transport'),
+    (requests.exceptions.ConnectionError('unverified private error'), 'transient_transport'),
+    (requests.exceptions.ChunkedEncodingError('unverified private error'), 'transient_transport'),
+])
+@pytest.mark.parametrize('recover', [True, False])
+def test_transient_failure_retries_same_endpoint_once_and_fails_closed_if_exhausted(
+        first, category, recover, monkeypatch, capsys):
+    calls, sleeps = [], []
+    monkeypatch.setattr(wdi.time, 'sleep', sleeps.append)
+    responses = iter([first, response_with() if recover else first])
+
+    def get(url, **kwargs):
+        calls.append((url, kwargs))
+        result = next(responses)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    p = wdi.build_size_context(NOW, get=get)
+    assert calls == [(wdi.URL, {'allow_redirects': False, 'timeout': (8, 20)})] * 2
+    assert sleeps == [2]
+    expected_log = f'WDI equity source attempt 1/2: {category}\n'
+    if recover:
+        assert p['error'] is None and p['sha256'] == hashlib.sha256(fixture()).hexdigest()
+        assert p['points'][-1]['GBR'] is None
+        assert p['source_collection_updated'] == '2026-11-29'
+    else:
+        assert p == wdi.blank(NOW, wdi.ERROR)
+        wdi.validate_size_context(p, NOW, NOW.isoformat())
+        expected_log += f'WDI equity source attempt 2/2: {category}\n'
+    assert capsys.readouterr().out == expected_log
+
+
+def test_transient_retry_cannot_accept_unapproved_identity(monkeypatch, capsys):
+    monkeypatch.setattr(wdi.time, 'sleep', lambda seconds: None)
+    responses = iter([response_with(status_code=503), response_with(url='https://unapproved.example/')])
+    p = wdi.build_size_context(NOW, get=lambda *_args, **_kwargs: next(responses))
+    assert p == wdi.blank(NOW, wdi.ERROR)
+    assert capsys.readouterr().out == ('WDI equity source attempt 1/2: transient_http_status\n'
+                                      'WDI equity source attempt 2/2: source_identity\n')
+
+
+def test_offline_preview_does_not_fetch_or_log(capsys):
+    def no_get(*_args, **_kwargs):
+        pytest.fail('Offline preview fetched WDI')
+    assert wdi.build_size_context(NOW, offline=True, get=no_get) == wdi.blank(NOW, wdi.OFFLINE)
+    assert capsys.readouterr().out == ''
 
 
 @pytest.mark.parametrize('alter',[lambda p:p.update(retrieved=None),lambda p:p.update(sha256=None),

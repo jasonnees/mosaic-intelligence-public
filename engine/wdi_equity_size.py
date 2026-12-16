@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import re
+import time
 
 START = 1975
 COUNTRIES = {'USA': ('US', 'United States'), 'WLD': ('1W', 'World'), 'JPN': ('JP', 'Japan'),
@@ -84,17 +85,40 @@ def build_size_context(now, offline=False, get=None):
         return blank(now, OFFLINE)
     # The health monitor imports validation helpers using only the stdlib.
     import requests
-    try:
-        response = (get or requests.get)(URL, allow_redirects=False, timeout=(8,20))
-        if (response.status_code != 200 or response.url != URL or response.history
-                or response.headers.get('Content-Type', '').split(';')[0].strip().lower() != 'application/json'):
-            raise ValueError('Source identity not verified')
-        raw = response.content
-        points, updated = parse_source(raw, now.date())
-        return {**blank(now, None), 'retrieved': datetime.now(timezone.utc).isoformat(),
-                'source_collection_updated': updated, 'sha256': hashlib.sha256(raw).hexdigest(), 'points': points}
-    except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError, OverflowError):
-        return blank(now, ERROR)
+    # Retry only a transient failure of the same approved endpoint. Do not
+    # retry an identity, MIME or schema failure, or trust an alternate source.
+    for attempt in (1, 2):
+        retry = False
+        try:
+            response = (get or requests.get)(URL, allow_redirects=False, timeout=(8,20))
+            if response.url != URL or response.history:
+                category = 'source_identity'
+            elif response.status_code != 200:
+                status = response.status_code
+                retry = status in (408, 429) or 500 <= status <= 599
+                category = 'transient_http_status' if retry else 'rejected_http_status'
+            elif response.headers.get('Content-Type', '').split(';')[0].strip().lower() != 'application/json':
+                category = 'source_mime'
+            else:
+                raw = response.content
+                points, updated = parse_source(raw, now.date())
+                return {**blank(now, None), 'retrieved': datetime.now(timezone.utc).isoformat(),
+                        'source_collection_updated': updated, 'sha256': hashlib.sha256(raw).hexdigest(), 'points': points}
+        except (requests.exceptions.SSLError, requests.exceptions.ProxyError):
+            category = 'transport_security'
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError, requests.exceptions.ChunkedEncodingError):
+            retry = True
+            category = 'transient_transport'
+        except requests.RequestException:
+            category = 'rejected_transport'
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            category = 'source_schema'
+        # Fixed diagnostic categories only: never print exception contents,
+        # headers, response bodies or unverified URLs.
+        print(f'WDI equity source attempt {attempt}/2: {category}', flush=True)
+        if not retry or attempt == 2:
+            return blank(now, ERROR)
+        time.sleep(2)
 
 
 def assess_size(payload, now):
