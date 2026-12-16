@@ -37,15 +37,43 @@ def test_shipping_routes_include_eight_distinct_chokepoint_ids():
 def test_suez_cape_joint_move_is_a_possible_pattern_not_proof():
     signals = [
         {"id": "chokepoint1", "data_status": "current", "seasonal_baseline": 100,
+         "seven_day_average": 70, "below_baseline_pct": 30, "observed_at": "2026-12-14"},
+        {"id": "chokepoint7", "data_status": "current", "seasonal_baseline": 100,
+         "seven_day_average": 130, "below_baseline_pct": -30, "observed_at": "2026-12-14"},
+    ]
+    pattern = macro_watch._shipping_route_patterns(signals)[0]
+    assert pattern["status"] == "possible rerouting pattern"
+    assert pattern["observed_at"] == "2026-12-14"
+    assert "does not prove the cause" in pattern["rule"]
+    signals[1]["seven_day_average"] = 120
+    assert macro_watch._shipping_route_patterns(signals)[0]["status"] == "not indicated"
+    signals[1]["data_status"] = "late"
+    assert macro_watch._shipping_route_patterns(signals)[0]["status"] == "not evaluated"
+
+
+@pytest.mark.parametrize("suez_date,cape_date", [
+    ("2026-12-14", "2026-12-01"),
+    ("2026-12-14", "2026-12-13"),
+    ("2026-12-14", None),
+    (None, "2026-12-14"),
+    (None, None),
+    ("2026-02-30", "2026-02-30"),
+    ("20261214", "20261214"),
+])
+def test_suez_cape_requires_matching_valid_window_end_dates(suez_date, cape_date):
+    signals = [
+        {"id": "chokepoint1", "data_status": "current", "seasonal_baseline": 100,
          "seven_day_average": 70, "below_baseline_pct": 30},
         {"id": "chokepoint7", "data_status": "current", "seasonal_baseline": 100,
          "seven_day_average": 130, "below_baseline_pct": -30},
     ]
+    for signal, observed in zip(signals, (suez_date, cape_date)):
+        if observed is not None:
+            signal["observed_at"] = observed
     pattern = macro_watch._shipping_route_patterns(signals)[0]
-    assert pattern["status"] == "possible rerouting pattern"
-    assert "does not prove the cause" in pattern["rule"]
-    signals[1]["data_status"] = "late"
-    assert macro_watch._shipping_route_patterns(signals)[0]["status"] == "not evaluated"
+    assert pattern["status"] == "not evaluated"
+    assert "same observation date" in pattern["rule"]
+    assert "suez_below_baseline_pct" not in pattern
 
 
 
@@ -429,6 +457,11 @@ def test_portwatch_conflict_isolated_to_affected_route(monkeypatch):
     bad = rows + [{'date': end.isoformat(), 'n_total': 99}]
     monkeypatch.setattr(macro_watch, '_port_rows', lambda cp: bad if cp == 'chokepoint1' else rows)
     signals, sources, series = macro_watch._shipping_watch(datetime(2026, 12, 2, tzinfo=timezone.utc))
+    # Preserve the existing release's machine-readable observation cadence
+    # and freshness budget during deployment/rollback; the publication
+    # schedule is documented separately.
+    assert all(source["cadence"] == macro_watch.SOURCE_REGISTRY[source["id"]]["cadence"] == "Daily; latest points may be revised"
+               and source["freshness_budget_days"] == 14 for source in sources)
     affected = next(row for row in signals if row['id'] == 'chokepoint1')
     src = next(row for row in sources if row['id'] == 'portwatch:chokepoint1')
     assert affected['data_status'] == 'unavailable'

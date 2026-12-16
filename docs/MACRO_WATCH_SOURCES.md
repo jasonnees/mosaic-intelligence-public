@@ -7,7 +7,7 @@ Macro Watch separates source retrieval, observation freshness, publication timin
 | Domain | Source and series | Cadence / expected lag | Freshness budget | Quorum | Revision and reuse notes |
 | --- | --- | --- | --- | --- | --- |
 | Currencies | ECB daily euro reference rates for USD, JPY, GBP, CHF, CNY, AUD, TRY, BRL, ZAR, INR, MXN and KRW; cross-calculated to USD | Working days / 1 day | 5 days | 8 of 12 | ECB publisher terms apply; rates may be revised. Cross rates divide local-currency-per-EUR by same-day USD-per-EUR; broad USD moves can affect many pairs together. |
-| Shipping | IMF PortWatch Suez, Panama, Bosporus, Bab el-Mandeb, Malacca, Hormuz, Cape of Good Hope and Taiwan Strait | Daily / about 7 days | 14 days | 5 of 8 | AIS-derived estimates may be revised; confirm IMF reuse terms. Concurrent Suez weakness and Cape strength are labeled a possible rerouting pattern, not proof of causality. |
+| Shipping | IMF PortWatch Suez, Panama, Bosporus, Bab el-Mandeb, Malacca, Hormuz, Cape of Good Hope and Taiwan Strait | Daily observations; weekly publication (Tuesday 9 AM ET) / about 7 days | 14 days | 5 of 8 | AIS-derived estimates may be revised; confirm IMF reuse terms. Rerouting screening requires current Suez and Cape seven-day averages ending on the same observation date. The pattern is not proof of causality. |
 | Climate | Copernicus Climate Pulse global daily air-temperature anomaly | Daily / about 2 days | 7 days | 1 of 1 | Recent observations can be preliminary or revised; retain attribution. |
 | Sovereign debt | U.S. Treasury Debt to the Penny and marketable securities auction results | Business days and several auctions weekly | 5 and 7 days | 1 of 2 sources | U.S. federal debt and auction context only; public Treasury data with attribution. |
 | Capital flows | U.S. Treasury TIC total, private and official net foreign inflows | Monthly / about 45 days | 120 days | 1 of 1 | U.S. cross-border portfolio flows; excludes direct investment and can be revised. |
@@ -16,7 +16,7 @@ Macro Watch separates source retrieval, observation freshness, publication timin
 Publisher pages and machine-readable endpoints:
 
 - ECB: <https://data-api.ecb.europa.eu/service/data/EXR>
-- IMF PortWatch: <https://portwatch.imf.org/>
+- IMF PortWatch: <https://portwatch.imf.org/>; publication cadence and revisions: <https://portwatch.imf.org/pages/faqs> (consulted December 15, 2026)
 - Copernicus Climate Pulse: <https://pulse.climate.copernicus.eu/>
 - Treasury Debt to the Penny: <https://fiscaldata.treasury.gov/datasets/debt-to-the-penny/debt-to-the-penny/>
 - Treasury marketable securities auctions: <https://fiscaldata.treasury.gov/datasets/treasury-securities-auctions-data/>
@@ -27,6 +27,8 @@ Publisher pages and machine-readable endpoints:
 The Census International Trade API is a possible next source for partner-level U.S. goods trade. Its data queries now require a Census API key, so this release uses FRED's public BEA series for keyless refreshes. These U.S. debt, flows and trade series expand coverage; they do not represent a complete global sovereign or trade panel.
 
 Mosaic Income is noncommercial. Noncommercial status does not waive publisher terms; PortWatch and ECB attribution and reuse conditions remain part of the source review.
+
+The PortWatch FAQ credits Kpler, the UN Global Platform and IMF PortWatch for the chokepoint observations. The existing machine-readable registry's daily cadence refers to observation frequency, not publication frequency; published records have a separate weekly update schedule. The FAQ does not establish unrestricted redistribution rights.
 
 ## Status interpretation
 

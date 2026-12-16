@@ -662,7 +662,19 @@ async function macroWatchView(){
     return '<article class="shipping-card"><h3>'+esc(finding)+'</h3><p class="caption">Dashed line: watch limit · dotted line: same-week average.</p>'+graph+'</article>';
   }).join('')+'</div></section>';
   const patterns=data.watches?.shipping_patterns||[];
-  if(patterns.length)html+='<section class="panel"><h2>Possible route shift</h2><p class="caption">Concurrent weakness in one route and stronger traffic on another may indicate rerouting, but activity alone cannot establish why traffic changed.</p><div class="macro-signal-grid">'+patterns.map(p=>'<article class="macro-signal-card"><div class="macro-signal-top"><h3>'+esc(p.name)+'</h3><span class="badge">'+esc(p.status)+'</span></div><p>'+esc(p.rule)+'</p></article>').join('')+'</div></section>';
+  if(patterns.length)html+='<section class="panel" data-shipping-patterns><h2>Suez and Cape route comparison</h2><p class="caption">Concurrent weakness in one route and stronger traffic on another may indicate rerouting, but activity alone cannot establish why traffic changed.</p><p class="caption">Daily observations are published weekly (Tuesday 9 AM ET) and may be revised. <a href="https://portwatch.imf.org/pages/faqs">IMF PortWatch publication schedule</a>.</p><p class="caption">Sources: Kpler; UN Global Platform; <a href="https://portwatch.imf.org/">IMF PortWatch</a>.</p><div class="macro-signal-grid">'+patterns.map(p=>{
+    const routes=['chokepoint1','chokepoint7'].map(id=>signals.find(s=>s.id===id));
+    const end=p.observed_at,stamp=Date.parse(end+'T00:00:00Z');
+    const validDate=typeof end==='string'&&Number.isFinite(stamp)&&new Date(stamp).toISOString().slice(0,10)===end;
+    // Recheck the two individual sources and their common observation date at
+    // render time. A once-current exported pattern may now be late or expired.
+    const ready=p.id==='suez_cape_rerouting'&&validDate&&routes.every(s=>s?.data_status==='current'&&['watch','no signal'].includes(s.status)&&s.observed_at===end&&s.source_id==='portwatch:'+s.id&&sources.some(source=>source.id===s.source_id&&source.latest_observation===end));
+    const status=ready&&['possible rerouting pattern','not indicated'].includes(p.status)?p.status:'not evaluated';
+    const detail=status==='not evaluated'
+      ?'Requires current Suez and Cape seven-day averages ending on the same observation date. Suez: '+(routes[0]?.observed_at||'unavailable')+' · Cape: '+(routes[1]?.observed_at||'unavailable')+'.'
+      :'Seven-day windows ending '+date(end)+'.';
+    return '<article class="macro-signal-card"><div class="macro-signal-top"><h3>'+esc(p.name)+'</h3><span class="badge '+(status==='not evaluated'?'stale':status==='possible rerouting pattern'?'watch':'fresh')+'">'+esc(status)+'</span></div><p>'+esc(detail)+'</p><p class="caption">'+esc(p.rule)+'</p></article>';
+  }).join('')+'</div></section>';
   const climatePoints=Array.isArray(data.series?.climate)?data.series.climate:[];
   if(climatePoints.length)html+=`<section class="panel"><h2>${climateSignal?.status==='watch'?'Global temperature anomaly is unusually high':'Global temperature anomaly stays within its seasonal range'}</h2><p class="caption">Daily global anomaly versus the 1991–2020 reference period. A dashed threshold appears when the source publishes a numeric seasonal cutoff; otherwise use the watch rule above. This global indicator does not measure local insured exposure.</p>${plot([line(climatePoints,'value','Daily anomaly','#bd6379')],{xaxis:{autorange:true,type:'date',automargin:true},yaxis:{title:{text:'Degrees Celsius vs 1991–2020'},automargin:true},shapes:Number.isFinite(climateSignal?.seasonal_95th_percentile_c)?[{type:'line',xref:'paper',x0:0,x1:1,y0:climateSignal.seasonal_95th_percentile_c,y1:climateSignal.seasonal_95th_percentile_c,line:{color:'#b36d25',dash:'dash',width:2}}]:[]})}</section>`;
   const holdings=signals.find(s=>s.id==='us_tic_country_holdings');

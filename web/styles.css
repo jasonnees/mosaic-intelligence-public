@@ -68,3 +68,9 @@ nav a.nav-subitem{font-size:.81rem;padding:7px 10px 7px 26px;margin:1px 0}
   #history-control:not([hidden]){display:flex;align-items:center;gap:6px}
   .utility label{display:inline;margin-right:0}
 }
+
+/* The rerouting comparison must use the full card width on narrow screens. */
+@media(max-width:800px){
+  [data-shipping-patterns] .macro-signal-grid{grid-template-columns:minmax(0,1fr)}
+  [data-shipping-patterns] .badge{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+}

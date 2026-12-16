@@ -367,19 +367,26 @@ def _shipping_route_patterns(signals):
     """Treat concurrent Suez weakness and Cape strength as possible rerouting, not proof."""
     by_id = {signal.get("id"): signal for signal in signals}
     suez, cape = by_id.get("chokepoint1"), by_id.get("chokepoint7")
+    observed = suez.get("observed_at") if suez else None
+    try:
+        same_period = (date.fromisoformat(observed).isoformat() == observed
+                       and cape and cape.get("observed_at") == observed)
+    except (TypeError, ValueError):
+        same_period = False
     ready = all(signal and signal.get("data_status") == "current"
                 and signal.get("seasonal_baseline") not in (None, 0)
                 and signal.get("seven_day_average") is not None for signal in (suez, cape))
-    if not ready:
+    if not ready or not same_period:
         return [{"id": "suez_cape_rerouting", "name": "Suez-to-Cape rerouting pattern",
-                 "status": "not evaluated", "rule": "Requires current Suez and Cape seven-day averages and at least three matched seasonal years."}]
+                 "status": "not evaluated", "rule": "Requires current Suez and Cape seven-day averages ending on the same observation date, and at least three matched seasonal years."}]
     cape_change = (cape["seven_day_average"] / cape["seasonal_baseline"] - 1) * 100
     suez_decline = suez.get("below_baseline_pct")
     indicated = suez_decline is not None and suez_decline >= 25 and cape_change >= 25
     return [{"id": "suez_cape_rerouting", "name": "Suez-to-Cape rerouting pattern",
              "status": "possible rerouting pattern" if indicated else "not indicated",
+             "observed_at": observed,
              "suez_below_baseline_pct": suez_decline, "cape_above_baseline_pct": cape_change,
-             "rule": "Possible pattern when Suez is at least 25% below and Cape is at least 25% above matched seasonal baselines. Co-movement suggests rerouting; it does not prove the cause."}]
+             "rule": "Possible pattern when Suez is at least 25% below and Cape is at least 25% above matched seasonal baselines for seven-day averages ending on the same observation date. Co-movement suggests rerouting; it does not prove the cause."}]
 
 
 def _fetch_climate(now):
