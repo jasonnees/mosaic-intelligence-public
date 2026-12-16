@@ -35,7 +35,7 @@ async function load(name){
     try{return verifySnapshot(name,cache.get(name),expected);}
     catch(e){cache.delete(name);throw e;}
   }
-  const r=await fetch(`/data/${name}.json`,{cache:'no-cache'});
+  const r=await fetch(`/data/${name}.json`,{cache:'no-store'});
   if(!r.ok)throw new Error('The data file could not be loaded. Please try again.');
   const v=verifySnapshot(name,await r.json(),expected);
   // A refresh may finish while a previous request is still in flight.

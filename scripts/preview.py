@@ -14,12 +14,26 @@ def header_rules():
     for line in (WEB / "_headers").read_text().splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
-        if not line.startswith(" "):
+        if not line.startswith((" ", "\t")):
             pattern = line.strip()
+        elif pattern and line.strip().startswith("! "):
+            rules.append((pattern, line.strip()[2:].strip(), None))
         elif pattern and ":" in line:
             key, value = line.strip().split(":", 1)
             rules.append((pattern, key, value.strip()))
     return rules
+
+
+def effective_headers(path):
+    headers = {}
+    for pattern, key, value in header_rules():
+        if fnmatchcase(path, pattern):
+            if value is None:
+                headers.pop(key.lower(), None)
+            else:
+                previous = headers.get(key.lower())
+                headers[key.lower()] = (key, f"{previous[1]}, {value}" if previous else value)
+    return dict(headers.values())
 
 
 class PreviewHandler(SimpleHTTPRequestHandler):
@@ -28,9 +42,8 @@ class PreviewHandler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         path = urlsplit(self.path).path
-        for pattern, key, value in header_rules():
-            if fnmatchcase(path, pattern):
-                self.send_header(key, value)
+        for key, value in effective_headers(path).items():
+            self.send_header(key, value)
         super().end_headers()
 
 

@@ -9,3 +9,7 @@
 /assets/*
   ! Cache-Control
   Cache-Control: public, max-age=86400, no-transform
+
+/data/*
+  ! Cache-Control
+  Cache-Control: no-store, no-transform
