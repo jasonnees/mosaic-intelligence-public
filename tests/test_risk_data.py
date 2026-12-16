@@ -211,3 +211,93 @@ def test_quarterly_publication_budgets_do_not_expire_before_next_cycle():
     # Calendar rollovers (including leap years) follow quarter ends.
     assert freshness_context(BY_ID['OPHPBS'], '2023-10-01')['deadline'] == '2024-05-22'
     assert freshness_context(BY_ID['A191RL1Q225SBEA'], '2026-04-01')['method'] == 'observation age'
+
+
+def census_release():
+    from release_timing import CENSUS_RELEASE_URL, CENSUS_SCHEDULE_URL
+    return {'period': '2026-10-01', 'published_at': '2026-12-16',
+            'next_release': '2027-01-15', 'source_url': CENSUS_RELEASE_URL,
+            'schedule_url': CENSUS_SCHEDULE_URL}
+
+
+def test_census_publisher_ahead_preserves_real_stale_fred_observation(monkeypatch):
+    from risk_data import assess_result, result_freshness_context
+    from indicator_guidance import direction
+    monkeypatch.setattr('release_timing.get_census_release_calendar', census_release)
+    indicator = BY_ID['ISRATIO']
+    fred = Mock()
+    fred.get_series.return_value = frame('ISRATIO', ['2026-09-01'], [1.33])
+    now = '2026-12-16'
+    result = RiskDataService(fred=fred).fetch(indicator, 365, now)
+    obs = assess_result(result, indicator, now)
+    assert (obs.observed_at, obs.value, obs.age_days, obs.status, obs.watch) == (
+        '2026-09-01', 1.33, 106, 'stale', 'Unavailable')
+    assert direction(result.frame, indicator, now=now, observation=obs).label == 'Not evaluated'
+    assert result_freshness_context(result, indicator, obs.observed_at, now) == {
+        'method': 'observation age', 'max_age_days': 100}
+    assert result.warnings == (
+        'Census published observations for the 2026-10-01 reference period on 2026-12-16; '
+        'the latest usable observation in this FRED retrieval is from 2026-09-01. '
+        'Using observation-age budget; no newer usable observation was returned in this retrieval.',)
+
+
+def test_census_matching_fred_period_keeps_verified_calendar(monkeypatch):
+    from risk_data import assess_result, result_freshness_context
+    monkeypatch.setattr('release_timing.get_census_release_calendar', census_release)
+    indicator = BY_ID['ISRATIO']
+    fred = Mock()
+    fred.get_series.return_value = frame('ISRATIO', ['2026-10-01'], [1.33])
+    now = '2026-12-16'
+    result = RiskDataService(fred=fred).fetch(indicator, 365, now)
+    obs = assess_result(result, indicator, now)
+    assert obs.status == 'fresh'
+    assert obs.observed_at == '2026-10-01'
+    timing = result_freshness_context(result, indicator, obs.observed_at, now)
+    assert timing['method'] == 'publisher release calendar'
+    assert timing['deadline'] == '2027-01-22'
+    assert result.warnings == ()
+
+
+@pytest.mark.parametrize('changes,observed', [
+    ({'source_url': 'https://example.com'}, '2026-09-01'),
+    ({'schedule_url': 'https://example.com'}, '2026-09-01'),
+    ({'published_at': '2026-12-17'}, '2026-09-01'),
+    ({'published_at': 'not a date'}, '2026-09-01'),
+    ({'published_at': '2026-12-16T00:00:00'}, '2026-09-01'),
+    ({'next_release': '2026-12-16'}, '2026-09-01'),
+    ({'period': '2026-10-02'}, '2026-09-01'),
+    ({}, '2026-08-01'),
+    ({}, '2026-09-02'),
+])
+def test_unverified_publisher_ahead_evidence_keeps_generic_warning(monkeypatch, changes, observed):
+    monkeypatch.setattr('release_timing.get_census_release_calendar',
+                        lambda: {**census_release(), **changes})
+    fred = Mock()
+    fred.get_series.return_value = frame('ISRATIO', [observed], [1.33])
+    result = RiskDataService(fred=fred).fetch(BY_ID['ISRATIO'], 365, '2026-12-16')
+    assert result.warnings == (
+        'Publisher release evidence invalid or mismatched; using observation-age budget',)
+
+
+def test_census_release_parser_and_lag_diagnostic():
+    from release_timing import parse_census_release, publisher_ahead_warning
+    current = ('<h1>Manufacturing and Trade Inventories and Sales: October 2026</h1>'
+               '<p>FOR IMMEDIATE RELEASE: Wednesday, December 16, 2026</p>')
+    schedule = '<table><tr><td>November 2026</td><td>January 15, 2027</td></tr></table>'
+    release = parse_census_release(current, schedule)
+    assert release == census_release()
+    assert publisher_ahead_warning(BY_ID['ISRATIO'], '2026-09-01', release,
+                                   '2026-12-16') is not None
+
+
+def test_census_calendar_unavailable_keeps_age_fallback(monkeypatch):
+    from risk_data import assess_result
+    def unavailable():
+        raise RuntimeError('unavailable')
+    monkeypatch.setattr('release_timing.get_census_release_calendar', unavailable)
+    fred = Mock()
+    fred.get_series.return_value = frame('ISRATIO', ['2026-09-01'], [1.33])
+    indicator = BY_ID['ISRATIO']
+    result = RiskDataService(fred=fred).fetch(indicator, 365, '2026-12-16')
+    assert result.warnings == ('Census release calendar unavailable; using observation-age budget',)
+    assert assess_result(result, indicator, '2026-12-16').status == 'stale'
