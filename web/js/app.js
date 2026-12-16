@@ -10,6 +10,7 @@ import {equityHistoryReference} from './equity-history.js';
 import {treasuryHistory} from './treasury-history.js';
 import {twseStatus,twseProvenance,TWSE_METADATA,TWSE_LISTINGS} from './twse-valuation.js';
 import {erpSummary,ERP_METADATA} from './implied-erp.js';
+import {COUNTRIES as EQUITY_SIZE_COUNTRIES,equitySizeSummary,equitySizeSnapshotStatus} from './wdi-equity-size.js';
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -185,6 +186,31 @@ async function domainMetrics(items){
   }).join('')+'</div>';
 }
 
+async function equitySizePanel(healthOnly=false){
+  const heading='<section class="panel wdi-equity-size"><h2>Listed equity market size relative to the economy</h2>';
+  try{
+    const data=await load('wdi-equity-size'), summary=equitySizeSummary(data);
+    let html=heading;
+    const snapshotStatus=equitySizeSnapshotStatus(catalog);
+    if(snapshotStatus==='unverified')html+=notice('Snapshot expiry cannot be verified; observations are historical only.');
+    else if(snapshotStatus==='expired')html+=notice('Snapshot expired; observations are historical only.');
+    if(summary.unavailable)html+=notice('Official World Bank observations unavailable or unverified.');
+    else {
+      const missing=summary.rows.filter(r=>r.common===null);
+      if(missing.length)html+=notice(`No ${summary.expected} observation for ${missing.map(r=>r.name).join(', ')}. Older readings are historical, not current-year substitutes.`);
+      html+='<p class="caption">WDI collection update: '+date(data.source_collection_updated)+' (not the observation date). Latest completed calendar year: '+summary.expected+'.</p>';
+    }
+    if(healthOnly)return html+'<p><a href="?view=equity">Open listed equity size context</a></p></section>';
+    html+='<p>End-of-year market capitalization of listed domestic companies divided by annual GDP, as a percentage. This is economic-size context, not earnings yield, P/E, a fair value estimate, or a return forecast.</p>';
+    if(!summary.unavailable){
+      html+=table(summary.rows.map(r=>({Market:r.name,[`${summary.expected} (% of GDP)`]:r.common,'Last observed year':r.latestYear===null?null:String(r.latestYear),'Last observed (% of GDP)':r.latestValue})));
+      const history=data.points.filter(p=>!state.years||p.year>=summary.expected-state.years+1);
+      html+='<p class="caption">Chart follows the History selection; table remains the latest completed-year comparison. Comparable calendar years do not imply comparable business mixes or listing structures. Lines break at missing values.</p>'+keysHtml(Object.values(EQUITY_SIZE_COUNTRIES))+(history.length?plot(Object.entries(EQUITY_SIZE_COUNTRIES).map(([cid,name],i)=>line(history,cid,name,palette[i],history.length===1?{mode:'markers'}:{})),{xaxis:{title:{text:'Calendar year'},dtick:history.length<=10?1:undefined},yaxis:{title:{text:'% of GDP'}},height:320},false,false,'Annual listed equity market capitalization relative to GDP by market'):empty('No annual periods in this selected history.'));
+    }
+    return html+'<p class="caption">Source: <a href="https://databank.worldbank.org/metadataglossary/world-development-indicators/series/CM.MKT.LCAP.GD.ZS" target="_blank" rel="noopener noreferrer">World Bank World Development Indicators, CM.MKT.LCAP.GD.ZS</a>, originating with the World Federation of Exchanges. <a href="https://datacatalog.worldbank.org/public-licenses#cc-by" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>. Excludes investment funds and holding-only companies; may include foreign companies exclusively listed on a domestic exchange. WDI replaced the prior S&amp;P series with WFE data in December 2015; definitions and accounting practices can differ by market. WDI annual data may be revised.</p></section>';
+  }catch(e){return heading+notice('Official WDI context unavailable, unverified, or belongs to another release.')+'</section>';}
+}
+
 async function treasuryCurvePanel(){
   const title='<section class="panel"><h2>Where are Treasury yields along the maturity curve?</h2>';
   try{
@@ -260,6 +286,7 @@ async function riskView(){
   html+=indicatorAlertPanel(domain||isCatalog?all:catalog.indicators);
   if(domain)html+=notice(domain[2],true);
   if(state.view==='rates'&&catalog.treasury_curve_schema===1)html+=await treasuryCurvePanel();
+  if(state.view==='equity'&&catalog.wdi_equity_size_schema===1)html+=await equitySizePanel();
   if(state.view==='rates')html+=await treasuryHistoryPanel();
   if(!domain&&!isCatalog)html+=await overviewMetrics();
   else if(domain)html+=await domainMetrics(all);
@@ -510,6 +537,7 @@ async function healthView(){
       researchHealth+=heading+twseWarning(state)+table([{'Trading date':proof.tradingDate??'Unavailable','Status':twseLabel(state.status),'Age (Taipei days)':proof.age??'Unavailable','Expected session':'Not calendar-assessed'}])+'<p><a href="?view=stocks">Open selected Taiwan-listed valuations and methodology</a></p></section>';
     }catch(e){researchHealth+=heading+notice('TWSE source context unavailable or belongs to another release.')+'</section>';}
   }
+  if(catalog.wdi_equity_size_schema===1)researchHealth+=await equitySizePanel(true);
   return intro('DATA HEALTH','Know when the picture is complete.','See warnings first, then review source age, feed availability, known gaps, and published snapshot coverage.')+
     (expiry(catalog)?notice('This snapshot has expired. Current watch and direction assessments are withheld until a successful update is published.'): '')+
     indicatorAlertPanel(catalog.indicators,true)+
