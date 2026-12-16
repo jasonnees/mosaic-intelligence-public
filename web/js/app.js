@@ -12,6 +12,8 @@ import {twseStatus,twseProvenance,TWSE_METADATA,TWSE_LISTINGS} from './twse-valu
 import {erpSummary,ERP_METADATA} from './implied-erp.js';
 import {COUNTRIES as EQUITY_SIZE_COUNTRIES,equitySizeSummary,equitySizeSnapshotStatus} from './wdi-equity-size.js';
 
+import {ANNUAL_SOURCE,annualEarningsArchive} from './us-equity-earnings-archive.js';
+
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=(v,d=2)=>{if(v==null||!Number.isFinite(Number(v)))return '—';const n=Number(v),rounded=Number(n.toFixed(d));return (rounded===0?0:n).toLocaleString('en-US',{maximumFractionDigits:d,minimumFractionDigits:d});};
@@ -804,15 +806,26 @@ async function erpPanel(){
     return html+'<details><summary>Source, method and freshness</summary><p>'+esc(ERP_METADATA.method)+'</p><p>Percentile is the share of earlier model estimates below the latest, plus half the share tied. Missing months suppress the comparison. The 40-day age window is operational, not proof of the latest publication. '+esc(ERP_METADATA.cadence)+'.</p><p>'+esc(ERP_METADATA.reuse)+'</p>'+table([{Retrieved:data.retrieved??'Unavailable','Model coverage start':r.latest?'Jan 2016':'Unavailable','Latest estimate date':r.latest?.date??'Unavailable'}])+'</details>'+sources+'</section>';
   }catch(e){return title+notice('Implied ERP model history could not be verified.')+sources+'</section>';}
 }
+function annualEarningsPanel(){
+  const header='<section class="panel" aria-label="Archived U.S. aggregate earnings valuation"><h2>Archived U.S. aggregate earnings valuation</h2>';
+  const rows=annualEarningsArchive();
+  if(!rows)return header+notice('The archived valuation exhibit could not be verified.')+'</section>';
+  return header+notice('Historical annual snapshots, not a current market valuation. Company coverage changes each year; these are not a fixed-universe comparison.')+
+    '<p class="caption">Total market capitalization divided by total net income of companies in the author’s U.S. dataset, including loss-makers. Not an average P/E, an index P/E, or a forecast. The dates are workbook update dates, not synchronized market prices or company reporting dates.</p>'+
+    table([...rows].reverse().map(r=>({'Workbook update date':date(r.date),'Companies covered':r.firms.toLocaleString('en-US'),'Aggregate cap / net income (×)':fmt(r.multiple,2)})))+
+    '<p class="caption">Four qualified January archives, 2023–2026. Earlier workbook schemas and source coverage vary. No historical rank is calculated. The chart history selector does not alter this fixed exhibit.</p>'+
+    '<details><summary>Sources, archive dates and integrity</summary><p>'+esc(ANNUAL_SOURCE.attribution)+' · Sources consulted '+esc(date(ANNUAL_SOURCE.checked))+'. The author permits reuse of processed data with attribution; raw workbooks and underlying company data are not republished here.</p><p><a href="'+ANNUAL_SOURCE.archive+'">Author’s annual archives</a> · <a href="'+ANNUAL_SOURCE.method+'">Aggregate multiple methodology</a> · <a href="'+ANNUAL_SOURCE.rights+'">Author’s reuse statement</a></p>'+
+    '<ul>'+[...rows].reverse().map(r=>'<li><a href="'+esc(r.source)+'">'+esc(r.date)+' source workbook</a> · '+esc(String(r.bytes))+' bytes · SHA-256 <code style="overflow-wrap:anywhere">'+esc(r.sha256)+'</code></li>').join('')+'</ul></details></section>';
+}
 async function valuationView(){
   let html=intro('EQUITY CONDITIONS','Corporate valuation','Explore U.S. nonfinancial corporations’ market equity relative to net worth and debt, plus separately modeled implied risk premiums when available.');
-  if(catalog.corporate_valuation_schema!==1)return html+notice('Corporate valuation data are not included in this snapshot.')+(catalog.implied_erp_schema===1?await erpPanel():'');
+  if(catalog.corporate_valuation_schema!==1)return html+notice('Corporate valuation data are not included in this snapshot.')+annualEarningsPanel()+(catalog.implied_erp_schema===1?await erpPanel():'');
   let data;
   const ids=['NCBCEPNW','NCBCMDPNWMV','NCBCMDPMVCE'];
   try{
     data=await load('corporate-valuation');
     if(data.generated!==catalog.generated||data.schema!==1||data.metrics?.length!==ids.length||ids.some(id=>!data.metrics.some(m=>m.id===id)))throw new Error('Release mismatch');
-  }catch(e){return html+notice('The corporate valuation snapshot could not be loaded or belongs to a different release.')+(catalog.implied_erp_schema===1?await erpPanel():'');}
+  }catch(e){return html+notice('The corporate valuation snapshot could not be loaded or belongs to a different release.')+annualEarningsPanel()+(catalog.implied_erp_schema===1?await erpPanel():'');}
   html+=contextWarnings(data);
   const equityNet=data.metrics.find(m=>m.id==='NCBCEPNW');
   const latest=equityNet.points?.at(-1);
@@ -822,6 +835,7 @@ async function valuationView(){
   html+=answerPanel(current?'Market equity was '+fmt(latest.value/100,2)+' times net worth for U.S. nonfinancial corporations. This is a balance-sheet ratio, not a market-wide P/E.':'Current corporate valuation cannot be verified. Historical observations remain visible where available.',current?latest.date:'');
   html+='<div class="metrics">'+ids.map(id=>contextTile(data.metrics.find(m=>m.id===id),data)).join('')+'</div>';
   if(reference)html+='<section class="panel"><h2>How unusual is market equity relative to net worth?</h2><div class="metrics">'+metric('Historical percentile',fmt(reference.percentile,2)+'%','As of '+date(reference.observation))+metric('Prior 20-year median',fmt(reference.median,2)+'% of net worth',reference.n+' observed quarters')+'</div><p class="caption">Reference: '+esc(quarter(reference.first))+'–'+esc(quarter(reference.last))+'. Percentile is the share of prior readings below the latest plus half the share tied. The latest quarter is excluded; the chart history selector does not change this fixed comparison. Federal Reserve Z.1, revised historical data, not a market-wide P/E, fair value estimate or return forecast.</p></section>';
+  html+=annualEarningsPanel();
   if(catalog.implied_erp_schema===1)html+=await erpPanel();
   html+=contextChart(data,['NCBCEPNW'],'How has market equity compared with net worth?','Percent of net worth');
   html+=contextChart(data,['NCBCMDPNWMV'],'How much debt is there relative to net worth?','Percent of net worth');
