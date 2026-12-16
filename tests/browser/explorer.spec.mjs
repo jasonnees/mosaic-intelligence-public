@@ -34,7 +34,7 @@ test('CPI opens with a 20-year history and reports partial component coverage wi
 });
 
 test('CPI coverage notice detects a month omitted from every component row', async ({page}) => {
-  await page.route('**/data/macro.json', async route => {
+  await page.route(url=>/^\/data\/(?:releases\/[a-f0-9]{64}\/)?macro\.json$/.test(url.pathname), async route => {
     const response = await route.fetch(), data = await response.json();
     const ids = Object.keys({...data.cpi.groups, ...data.cpi.detail});
     data.cpi.indexes = ['2024-01-01', '2024-03-01'].map((date, index) => ({date, ...Object.fromEntries(ids.map(id => [id, 100 + index]))}));
@@ -56,7 +56,7 @@ test('data alerts appear before all-clear metrics on the overview', async ({page
 
 for (const [view, title] of routes) {
   test(`${title} route renders without browser errors`, async ({page}, testInfo) => {
-    if(view==='health') await page.route('**/data/macro-watch.json',route=>fulfillMacro(route,{json:{schema:1,sources:[{id:'test',name:'Test source',status:'current',latest_observation:new Date().toISOString().slice(0,10),freshness_budget_days:5}],domain_health:{trade:{status:'current',current_sources:1,source_count:1,quorum_met:true,meaning:'Test source is current.'}},watches:{currencies:[],shipping:[],climate:[],sovereign_debt:[],capital_flows:[],trade:[]},series:{}}}));
+    if(view==='health') await page.route(url=>/^\/data\/(?:releases\/[a-f0-9]{64}\/)?macro-watch\.json$/.test(url.pathname),route=>fulfillMacro(route,{json:{schema:1,sources:[{id:'test',name:'Test source',status:'current',latest_observation:new Date().toISOString().slice(0,10),freshness_budget_days:5}],domain_health:{trade:{status:'current',current_sources:1,source_count:1,quorum_met:true,meaning:'Test source is current.'}},watches:{currencies:[],shipping:[],climate:[],sovereign_debt:[],capital_flows:[],trade:[]},series:{}}}));
     await openView(page, view, title);
     await expect(page.getByRole('link', {name: 'Mosaic Income overview', exact: true})).toBeVisible();
     if(view==='health'){
@@ -128,7 +128,7 @@ test('Global Macro Watch shows ranked currency moves and responsive charts', asy
     catalog.expires = new Date(Date.now() + 86_400_000).toISOString();
     await route.fulfill({response, json: catalog});
   });
-  await page.route('**/data/macro-watch.json', route => fulfillMacro(route,{json: {
+  await page.route(url=>/^\/data\/(?:releases\/[a-f0-9]{64}\/)?macro-watch\.json$/.test(url.pathname), route => fulfillMacro(route,{json: {
     schema: 1,
     generated: new Date().toISOString(),
     sources: [
@@ -186,7 +186,7 @@ test('Global Macro Watch renders governed debt, flow and trade panels independen
     catalog.expires = new Date(Date.now() + 86_400_000).toISOString();
     await route.fulfill({response, json: catalog});
   });
-  await page.route('**/data/macro-watch.json', route => fulfillMacro(route,{json: {
+  await page.route(url=>/^\/data\/(?:releases\/[a-f0-9]{64}\/)?macro-watch\.json$/.test(url.pathname), route => fulfillMacro(route,{json: {
     schema: 2, generated: new Date().toISOString(),
     sources: [
       {id: 'debt:auctions', name: 'U.S. Treasury marketable securities auction results', domain: 'sovereign_debt', publisher: 'U.S. Treasury Fiscal Data', status: 'current', latest_observation: observed, freshness_budget_days: 7, cadence: 'Several auctions per week', retrieved: new Date().toISOString()},
@@ -262,7 +262,7 @@ for (const [label, status, ageDays, expected] of [
       catalog.expires = new Date(Date.now() + 86_400_000).toISOString();
       await route.fulfill({response, json: catalog});
     });
-    await page.route('**/data/macro-watch.json', route => fulfillMacro(route,{json: {
+    await page.route(url=>/^\/data\/(?:releases\/[a-f0-9]{64}\/)?macro-watch\.json$/.test(url.pathname), route => fulfillMacro(route,{json: {
       schema: 1,
       generated: new Date().toISOString(),
       sources: [{id: 'currency:USD', name: 'ECB daily euro reference rates', status: 'current',
@@ -296,7 +296,7 @@ for (const [label, now, retrieved, publication, expectedSignal, observed='2026-1
       catalog.expires='2026-12-16T00:00:00Z';
       await route.fulfill({response,json:catalog});
     });
-    await page.route('**/data/macro-watch.json', route => fulfillMacro(route,{json:{
+    await page.route(url=>/^\/data\/(?:releases\/[a-f0-9]{64}\/)?macro-watch\.json$/.test(url.pathname), route => fulfillMacro(route,{json:{
       sources:[{id:'currency:USD',name:'ECB daily euro reference rates',status:'current',
         latest_observation:observed,retrieved,retrieval_status:'success',freshness_budget_days:5}],
       watches:{currencies:[{id:'USD',source_id:'currency:USD',name:'US dollar',status:'watch',
@@ -326,7 +326,7 @@ test('CPI tiles show dated prior readings when the latest annual comparison is m
   const previous=new Date(Date.UTC(current.getUTCFullYear(),current.getUTCMonth()-2,1));
   const latest=new Date(Date.UTC(current.getUTCFullYear(),current.getUTCMonth()-1,1));
   const keys=['Headline CPI','Core CPI','Shelter','Energy'];
-  await page.route('**/data/macro.json',async route=>{
+  await page.route(url=>/^\/data\/(?:releases\/[a-f0-9]{64}\/)?macro\.json$/.test(url.pathname),async route=>{
     const response=await route.fetch();const data=await response.json();
     delete data.cpi.approximation;
     data.cpi.periods['12'].rates=[
@@ -348,7 +348,7 @@ test('CPI tiles show dated prior readings when the latest annual comparison is m
 
 test('CPI approximations stay labeled in tiles, charts and CSV and can be turned off',async({page})=>{
   const keys=['Headline CPI','Core CPI','Shelter','Energy'];
-  await page.route('**/data/macro.json',async route=>{
+  await page.route(url=>/^\/data\/(?:releases\/[a-f0-9]{64}\/)?macro\.json$/.test(url.pathname),async route=>{
     const response=await route.fetch(),data=await response.json();
     const current=new Date(),latest=new Date(Date.UTC(current.getUTCFullYear(),current.getUTCMonth()-1,1)).toISOString();
     const previous=new Date(Date.UTC(current.getUTCFullYear(),current.getUTCMonth()-2,1)).toISOString();
@@ -409,7 +409,7 @@ for (const scenario of ['current', 'late', 'unavailable', 'expired']) {
       catalog.expires = new Date(Date.now() + (scenario==='expired'?-1:1)*86400000).toISOString();
       await route.fulfill({response, json:catalog});
     });
-    await page.route('**/data/macro-watch.json', route => fulfillMacro(route,{json:{
+    await page.route(url=>/^\/data\/(?:releases\/[a-f0-9]{64}\/)?macro-watch\.json$/.test(url.pathname), route => fulfillMacro(route,{json:{
       schema:2, generated:now.toISOString(),
       sources:[{id:'flows:tic_holdings',name:'Treasury TIC major foreign holdings',domain:'capital_flows',
         status:scenario==='unavailable'?'unavailable':'current',retrieved:now.toISOString(),

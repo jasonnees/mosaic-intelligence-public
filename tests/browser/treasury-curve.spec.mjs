@@ -22,7 +22,7 @@ async function curveFixture(page,failed=false){
   }
   await page.route('**/data/catalog.json',async route=>{
     const response=await route.fetch(),data=await response.json();
-    data.generated=generated;data.expires=new Date(now.getTime()+3600000).toISOString();data.treasury_curve_schema=1;
+    delete data.release_id;data.generated=generated;data.expires=new Date(now.getTime()+3600000).toISOString();data.treasury_curve_schema=1;
     await route.fulfill({response,json:data});
   });
   await page.route('**/data/series/*.json',async route=>{

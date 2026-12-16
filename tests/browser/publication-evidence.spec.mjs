@@ -15,7 +15,7 @@ test('Household publisher evidence explains age and flags a separate period mism
   });
   await page.route('**/data/catalog.json',async route=>{
     const response=await route.fetch(),data=await response.json();
-    data.generated=generated;data.expires=new Date(Date.now()+3600000).toISOString();
+    delete data.release_id;data.generated=generated;data.expires=new Date(Date.now()+3600000).toISOString();
     await route.fulfill({response,json:data});
   });
   await page.route('**/data/household-stress.json',route=>route.fulfill({json:{
