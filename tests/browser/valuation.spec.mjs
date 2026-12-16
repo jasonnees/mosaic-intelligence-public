@@ -1,4 +1,5 @@
 import {test,expect,openView} from './fixtures.mjs';
+import {syntheticContextMarkers} from './synthetic-catalog.mjs';
 import {ERP_METADATA} from '../../web/js/implied-erp.js';
 
 const ids=['NCBCEPNW','NCBCMDPNWMV','NCBCMDPMVCE'];
@@ -14,9 +15,7 @@ async function mockValuation(page,{status='current',empty=false,mismatch=false,c
   await page.route('**/data/catalog.json',async route=>{
     const res=await route.fetch(),catalog=await res.json();
     delete catalog.release_id;catalog.generated=generated;catalog.expires=new Date(Date.now()+3600000).toISOString();
-    catalog.corporate_valuation_schema=1;
-    delete catalog.implied_erp_schema;
-    if(erp){catalog.implied_erp_schema=1;delete catalog.research_context_schema;delete catalog.treasury_curve_schema;delete catalog.twse_valuation_schema;}
+    syntheticContextMarkers(catalog,{corporate_valuation_schema:1,...(erp?{implied_erp_schema:1}:{})});
     await route.fulfill({response:res,json:catalog});
   });
   if(erp){
@@ -126,8 +125,10 @@ test('ERP gap, stale model and mismatched release never show a current compariso
 
 test('ERP source health exposes missing model months',async ({page})=>{
   await mockValuation(page,{erp:'gap'});
+  const healthPaths=[];page.on('request',request=>healthPaths.push(new URL(request.url()).pathname));
   await openView(page,'health','Data health');
   const panel=page.locator('section.panel').filter({has:page.getByRole('heading',{name:'Implied equity risk premium',exact:true})});
   await expect(panel.locator('.notice')).toContainText('1 missing month(s)');
   await expect(panel.getByRole('link',{name:'Open implied risk premium history and method'})).toBeVisible();
+  expect(healthPaths.some(path=>/\/(?:household-stress|global-sovereign|treasury-curve|twse-valuation|wdi-equity-size)\.json$/.test(path))).toBe(false);
 });

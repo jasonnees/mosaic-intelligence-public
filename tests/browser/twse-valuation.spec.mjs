@@ -1,4 +1,5 @@
 import {test,expect,openView} from './fixtures.mjs';
+import {syntheticContextMarkers} from './synthetic-catalog.mjs';
 import {createHash} from 'node:crypto';
 import {TWSE_METADATA,TWSE_LISTINGS} from '../../web/js/twse-valuation.js';
 
@@ -9,7 +10,7 @@ async function mockTwse(page,{missing=false,late=false,mismatch=false,malformed=
   const trading=session.toISOString().slice(0,10),retrieved=invalidRetrieved?new Date(Date.now()+2*86400000).toISOString():generated;
   await page.route('**/data/catalog.json',async route=>{
     const res=await route.fetch(),catalog=await res.json();
-    catalog.release_id=releaseId;catalog.generated=generated;catalog.expires=new Date(Date.now()+3600000).toISOString();catalog.twse_valuation_schema=1;delete catalog.implied_erp_schema;
+    catalog.release_id=releaseId;catalog.generated=generated;catalog.expires=new Date(Date.now()+3600000).toISOString();syntheticContextMarkers(catalog,{twse_valuation_schema:1});
     await route.fulfill({response:res,json:catalog});
   });
   await page.route('**/data/releases/'+releaseId+'/twse-valuation.json',route=>route.fulfill({json:{
@@ -82,6 +83,7 @@ test('Rejected provenance timestamps stay unavailable on valuation and health vi
   const row=page.locator('tr').filter({hasText:'TWSE:2330'});
   await expect(row).toContainText('Unavailable');
   await expect(row).not.toContainText('200.00');
+  const healthPaths=[];page.on('request',request=>healthPaths.push(new URL(request.url()).pathname));
   await openView(page,'health','Data health');
   await expect(page.getByRole('heading',{name:'Global Macro Watch feeds',exact:true})).toBeVisible();
   await expect(page.getByText('No Global Macro Watch source warnings.',{exact:true})).toBeVisible();
@@ -89,6 +91,7 @@ test('Rejected provenance timestamps stay unavailable on valuation and health vi
   await expect(health).toContainText('Unavailable');
   await expect(health).not.toContainText(trading);
   await expect(health).not.toContainText(retrieved);
+  expect(healthPaths.some(path=>/\/(?:household-stress|global-sovereign|treasury-curve|corporate-valuation|implied-erp|wdi-equity-size)\.json$/.test(path))).toBe(false);
 });
 
 test('Spoofed issuer identity is never rendered as official',async ({page})=>{

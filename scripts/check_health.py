@@ -24,6 +24,7 @@ from macro_sources import SOURCE_REGISTRY, assess_domain_health
 from research_context import validate_context, HOUSEHOLD_METRICS, HOUSEHOLD_V1_METRICS, BIS_METRICS
 from treasury_curve import validate_curve_context, assess_curve_context, SPECS
 from corporate_valuation import validate_valuation
+from wdi_equity_size import validate_size_context, assess_size
 from release_paths import release_companions, release_id_for
 from twse_valuation import validate_twse, assess_twse
 from implied_erp import validate_erp, assess_erp
@@ -281,8 +282,14 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
         len(erp_markers) == 2 and all(type(v) is int and v == 1 for v in erp_markers))
     if erp_markers:
         expected.add('implied-erp.json')
+    size_markers = [obj.get('wdi_equity_size_schema') for obj in (manifest, catalog or {})
+                    if 'wdi_equity_size_schema' in obj]
+    size_valid = (not size_markers and (not isinstance(files, dict) or 'wdi-equity-size.json' not in files)) or (len(size_markers) == 2 and
+                  all(type(marker) is int and marker == 1 for marker in size_markers))
+    if size_markers:
+        expected.add('wdi-equity-size.json')
     valid = isinstance(files, dict) and len(files) <= 200 and all(safe_path(p) and isinstance(h, str) and re.fullmatch(r'[0-9a-f]{64}', h) for p, h in files.items())
-    valid = valid and version_valid and curve_version_valid and valuation_valid and twse_valid and erp_valid and expected <= set(files)
+    valid = valid and version_valid and curve_version_valid and valuation_valid and twse_valid and erp_valid and size_valid and expected <= set(files)
     report.add(scope + '.manifest.coverage', 'PASS' if valid else 'FAIL',
                'Manifest lists every required data file with a SHA-256 digest',
                {'expected_files': len(expected), 'listed_files': len(files) if isinstance(files, dict) else 0})
@@ -423,6 +430,23 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                        alert=state['status'] != 'within_window')
         except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
             report.add(scope + '.context.implied-erp', 'FAIL', 'Published ERP model history matches release and source schema')
+    if 'wdi-equity-size.json' in files:
+        try:
+            raw = read('wdi-equity-size.json')
+            if hashlib.sha256(raw).hexdigest() != files['wdi-equity-size.json']:
+                raise ValueError('Equity size context changed during validation')
+            payload = json.loads(raw)
+            validate_size_context(payload, report.now, manifest['generated'])
+            report.add(scope + '.context.wdi-equity-size', 'PASS', 'WDI market-cap/GDP matches release and source schema')
+            state = assess_size(payload, report.now)
+            report.add(scope + '.context_freshness.wdi-equity-size', 'WARN' if state['missing_expected_year'] else 'PASS',
+                       'Annual observation gaps are independent of collection update date',
+                       {**state, 'source_collection_updated': payload['source_collection_updated']},
+                       alert=state['source_unavailable'] or any(
+                           not (cid == 'GBR' and state['expected_year'] == 2025 and state['latest_years']['GBR'] == 2022)
+                           for cid in state['old_or_no_observations']))
+        except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
+            report.add(scope + '.context.wdi-equity-size', 'FAIL', 'WDI market-cap/GDP matches release and source schema')
     if catalog and ids:
         malformed = []
         for item in catalog['indicators']:

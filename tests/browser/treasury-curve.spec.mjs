@@ -1,4 +1,5 @@
 import {test,expect,openView} from './fixtures.mjs';
+import {syntheticContextMarkers} from './synthetic-catalog.mjs';
 
 async function curveFixture(page,failed=false){
   const now=new Date(),year=now.getUTCFullYear(),generated=now.toISOString();
@@ -22,7 +23,7 @@ async function curveFixture(page,failed=false){
   }
   await page.route('**/data/catalog.json',async route=>{
     const response=await route.fetch(),data=await response.json();
-    delete data.release_id;data.generated=generated;data.expires=new Date(now.getTime()+3600000).toISOString();data.treasury_curve_schema=1;delete data.implied_erp_schema;
+    delete data.release_id;data.generated=generated;data.expires=new Date(now.getTime()+3600000).toISOString();syntheticContextMarkers(data,{treasury_curve_schema:1});
     await route.fulfill({response,json:data});
   });
   await page.route('**/data/series/*.json',async route=>{
