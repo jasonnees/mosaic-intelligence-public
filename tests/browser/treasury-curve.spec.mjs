@@ -30,6 +30,14 @@ async function curveFixture(page,failed=false){
     data.generated=generated;await route.fulfill({response,json:data});
   });
   await page.route('**/data/treasury-curve.json',route=>route.fulfill({json:{schema:1,generated,sources}}));
+  // Data Health also loads Macro Watch; the isolated preview has no live export.
+  // Supply a synthetic fixture from the same release without suppressing HTTP diagnostics.
+  await page.route('**/data/macro-watch.json',route=>route.fulfill({json:{
+    schema:1,generated,
+    sources:[{id:'test:macro-health',name:'Synthetic Macro Watch source',status:'current',latest_observation:latest,freshness_budget_days:5}],
+    domain_health:{trade:{status:'current',current_sources:1,source_count:1,quorum_met:true,meaning:'Synthetic test source is current.'}},
+    watches:{currencies:[],shipping:[],climate:[],sovereign_debt:[],capital_flows:[],trade:[]},series:{}
+  }}));
 }
 
 test('Treasury curve shows separate dated nominal and TIPS observations',async ({page},testInfo)=>{
@@ -59,6 +67,7 @@ test('Missing current nominal curve warns and withholds current spread without s
 test('Data Health exposes missing nominal Treasury data without hiding real curve',async ({page})=>{
   await curveFixture(page,true);
   await openView(page,'health','Data health');
+  await expect(page.getByText('No Global Macro Watch source warnings.',{exact:true})).toBeVisible();
   const panel=page.locator('section.panel').filter({has:page.getByRole('heading',{name:'Treasury yield curves',exact:true})});
   await expect(panel.locator('.notice').filter({hasText:'Nominal Treasury curve: current observations unavailable'})).toBeVisible();
   await expect(panel.getByRole('row').filter({hasText:'TIPS real Treasury'})).toContainText('current');
