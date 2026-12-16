@@ -25,6 +25,7 @@ from research_context import validate_context, HOUSEHOLD_METRICS, HOUSEHOLD_V1_M
 from treasury_curve import validate_curve_context, assess_curve_context, SPECS
 from corporate_valuation import validate_valuation
 from wdi_equity_size import validate_size_context, assess_size
+from commodity_inventory import validate_inventory, assess_inventory
 from release_paths import release_companions, release_id_for
 from twse_valuation import validate_twse, assess_twse
 from implied_erp import validate_erp, assess_erp
@@ -288,8 +289,14 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                   all(type(marker) is int and marker == 1 for marker in size_markers))
     if size_markers:
         expected.add('wdi-equity-size.json')
+    inventory_markers = [obj.get('commodity_inventory_schema') for obj in (manifest, catalog or {})
+                         if 'commodity_inventory_schema' in obj]
+    inventory_valid = (not inventory_markers and (not isinstance(files, dict) or 'commodity-inventory.json' not in files)) or (len(inventory_markers) == 2 and
+                       all(type(marker) is int and marker == 1 for marker in inventory_markers))
+    if inventory_markers:
+        expected.add('commodity-inventory.json')
     valid = isinstance(files, dict) and len(files) <= 200 and all(safe_path(p) and isinstance(h, str) and re.fullmatch(r'[0-9a-f]{64}', h) for p, h in files.items())
-    valid = valid and version_valid and curve_version_valid and valuation_valid and twse_valid and erp_valid and size_valid and expected <= set(files)
+    valid = valid and version_valid and curve_version_valid and valuation_valid and twse_valid and erp_valid and size_valid and inventory_valid and expected <= set(files)
     report.add(scope + '.manifest.coverage', 'PASS' if valid else 'FAIL',
                'Manifest lists every required data file with a SHA-256 digest',
                {'expected_files': len(expected), 'listed_files': len(files) if isinstance(files, dict) else 0})
@@ -447,6 +454,23 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                            for cid in state['old_or_no_observations']))
         except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
             report.add(scope + '.context.wdi-equity-size', 'FAIL', 'WDI market-cap/GDP matches release and source schema')
+    if 'commodity-inventory.json' in files:
+        try:
+            raw = read('commodity-inventory.json')
+            if hashlib.sha256(raw).hexdigest() != files['commodity-inventory.json']:
+                raise ValueError('Inventory changed during validation')
+            payload = json.loads(raw)
+            validate_inventory(payload, report.now, manifest['generated'])
+            report.add(scope + '.context.commodity-inventory', 'PASS', 'EIA inventory matches release and source schema')
+            state = assess_inventory(payload, report.now)
+            attention = state['status'] != 'current' or state['missing_reference'] or state['history_incomplete']
+            report.add(scope + '.context_freshness.commodity-inventory', 'WARN' if attention else 'PASS',
+                       'EIA inventory and exact seasonal reference are independently assessed',
+                       {**state, 'latest_observation': payload['points'][-1]['date'] if payload['points'] else None,
+                        'published': payload['published'], 'next_release': payload['next_release']},
+                       alert=state['status'] in ('unavailable', 'late', 'partial') or state['missing_reference'] or state['history_incomplete'])
+        except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
+            report.add(scope + '.context.commodity-inventory', 'FAIL', 'EIA inventory matches release and source schema')
     if catalog and ids:
         malformed = []
         for item in catalog['indicators']:
