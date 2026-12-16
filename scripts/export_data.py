@@ -12,6 +12,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'engine'))
+from release_paths import release_companions, release_id_for
 
 
 def records(frame, index=False):
@@ -42,6 +43,7 @@ def export(output, offline=False):
     from corporate_valuation import valuation_context, validate_valuation
     now = datetime.now(timezone.utc)
     generated = now.isoformat()
+    release_id = release_id_for(generated)
     service = RiskDataService()
     indicators = []
     for n, item in enumerate(INDICATORS):
@@ -68,7 +70,7 @@ def export(output, offline=False):
         write(output / 'series' / f'{item.series_id}.json', series_data)
         if not offline and (n + 1) % 10 == 0:
             print(f'Prepared {n + 1}/{len(INDICATORS)} indicators', flush=True)
-    write(output / 'catalog.json', {'schema': 1, 'generated': generated,
+    write(output / 'catalog.json', {'schema': 1, 'generated': generated, 'release_id': release_id,
           'expires': (now + timedelta(hours=36)).isoformat(),
           'mode': 'offline' if offline else 'scheduled', 'research_context_schema': 2, 'treasury_curve_schema': 1, 'corporate_valuation_schema': 1, 'domains': DOMAINS, 'indicators': indicators})
     data = history.load_history()
@@ -124,8 +126,17 @@ def export(output, offline=False):
     valuation = valuation_context(now, offline=offline)
     validate_valuation(valuation, datetime.now(timezone.utc), generated)
     write(output / 'corporate-valuation.json', valuation)
+    # Keep canonical endpoints for the existing browser and independent monitor.
+    # The staging directory holds only this generation; copy bytes, don't reserialize.
+    canonical = {'macro.json', 'macro-watch.json', 'household-stress.json',
+                 'global-sovereign.json', 'treasury-curve.json', 'corporate-valuation.json',
+                 *[f'series/{item.series_id}.json' for item in INDICATORS]}
+    for source, target in release_companions(canonical, release_id).items():
+        destination = output / target
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(output / source, destination)
     good = sum(row['live_ok'] is True for row in indicators)
-    manifest = {'schema': 1, 'generated': generated, 'live_feeds': good, 'total_feeds': len(indicators),
+    manifest = {'schema': 1, 'generated': generated, 'release_id': release_id, 'live_feeds': good, 'total_feeds': len(indicators),
                 'research_context_schema': 2,
                 'treasury_curve_schema': 1,
                 'corporate_valuation_schema': 1,
