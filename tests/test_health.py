@@ -758,3 +758,14 @@ def test_erp_independent_context_health_offline_or_invalid(corrupt,addressed):
     if addressed:assert gate(r,'.release.companions')['status']=='PASS'
     assert gate(r,'.context.implied-erp')['status']==('FAIL' if corrupt else 'PASS')
     if not corrupt:assert gate(r,'.context_freshness.implied-erp')['status']=='WARN'
+
+
+def test_health_entrypoint_works_with_standard_library_only():
+    """Scheduled health runs without pip dependencies; exercise its real CLI."""
+    import subprocess
+    import sys
+    script = Path(__file__).resolve().parents[1] / 'scripts/check_health.py'
+    result = subprocess.run([sys.executable, '-I', '-S', str(script), '--help'],
+                            capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert '--require-site' in result.stdout and '--remote-only' in result.stdout
