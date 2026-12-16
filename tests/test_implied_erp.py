@@ -121,3 +121,62 @@ def test_archive_count_total_and_duplicate_limits():
         with ZipFile(out,'a',ZIP_DEFLATED) as z:
             for name,body in entries:z.writestr(name,body)
         with pytest.raises(ValueError):parse_workbook(out.getvalue(),NOW.date())
+
+
+def test_erp_validation_and_missing_workbook_dependency_with_stdlib_only(tmp_path):
+    import subprocess
+    import sys
+    from pathlib import Path
+    path = tmp_path / 'source.xlsx'
+    path.write_bytes(workbook())  # synthetic fixture, never real publisher bytes
+    health = Path(__file__).resolve().parents[1] / 'scripts/check_health.py'
+    program = '''
+import importlib.util
+import runpy
+import sys
+from datetime import date, datetime, timezone
+from pathlib import Path
+assert importlib.util.find_spec('openpyxl') is None
+health = runpy.run_path(sys.argv[1])
+from implied_erp import build_erp, validate_erp, assess_erp, FIRST, MODEL_FIRST
+now = datetime(2026, 12, 16, tzinfo=timezone.utc)
+offline = build_erp(now, offline=True)
+assert health['validate_erp'](offline, now, now.isoformat())
+assert health['assess_erp'](offline, now)['status'] == 'unavailable'
+raw = Path(sys.argv[2]).read_bytes()
+p = build_erp(now, get=lambda _: raw, clock=lambda: now)
+assert p['error'] == 'ERP workbook download or schema could not be verified.'
+assert p['points'] == [] and p['retrieved'] is None and p['source_sha256'] is None
+assert validate_erp(p, now, now.isoformat())
+assert assess_erp(p, now)['status'] == 'unavailable'
+# An already exported valid JSON payload can be checked independently without
+# importing the workbook decoder. Values are synthetic only.
+points = []
+d = FIRST
+while d <= date(2026,12,1):
+    points.append(dict(date=d.isoformat(), value=4.62 if d >= MODEL_FIRST else None))
+    d = date(d.year+(d.month==12), d.month%12+1, 1)
+p.update(points=points, retrieved=now.isoformat(), source_sha256='a'*64, error=None)
+assert health['validate_erp'](p, now, now.isoformat())
+assert health['assess_erp'](p, now)['status'] == 'within_window'
+assert 'openpyxl' not in sys.modules
+'''
+    result = subprocess.run([sys.executable, '-I', '-S', '-c', program, str(health), str(path)],
+                            capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+
+
+def test_invalid_file_exception_from_lazy_decoder_fails_closed(monkeypatch):
+    import openpyxl
+    from openpyxl.utils.exceptions import InvalidFileException
+    raw = workbook()
+
+    def invalid(*args, **kwargs):
+        raise InvalidFileException('untrusted workbook details')
+
+    monkeypatch.setattr(openpyxl, 'load_workbook', invalid)
+    p = build(raw)
+    assert p['error'] == 'ERP workbook download or schema could not be verified.'
+    assert p['points'] == [] and p['retrieved'] is None and p['source_sha256'] is None
+    assert validate_erp(p, NOW, NOW.isoformat())
+    assert 'untrusted workbook details' not in repr(p)

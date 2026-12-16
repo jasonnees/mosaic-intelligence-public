@@ -11,8 +11,6 @@ import re
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zipfile import BadZipFile, ZipFile
 
-from openpyxl import load_workbook
-from openpyxl.utils.exceptions import InvalidFileException
 from xml.etree.ElementTree import ParseError, fromstring
 from pathlib import PurePosixPath
 
@@ -134,18 +132,28 @@ def parse_workbook(raw, today):
                 if info.filename.lower().endswith('.rels') and any(
                         str(x.attrib.get('TargetMode','')).lower()=='external' for x in fromstring(xml).iter()):
                     raise ValueError('ERP external relationship')
-    workbook=load_workbook(io.BytesIO(raw),read_only=True,data_only=True,keep_links=False)
+    # The independent health workflow validates published JSON using only the
+    # standard library. Workbook decoding is exclusive to live export.
     try:
-        sheet=workbook[SHEET]
-        if sheet.max_column!=len(HEADERS) or not 2<=sheet.max_row<=2001:
-            raise ValueError('Unexpected ERP worksheet dimensions')
-        rows=sheet.iter_rows(values_only=True)
-        if tuple(next(rows))!=HEADERS:
-            raise ValueError('Unexpected ERP worksheet schema')
-        # Read only date + author's model calculation, never export other columns.
-        points=[dict(date=_source_date(r[0]).isoformat(),value=_source_value(r[8])) for r in rows]
-    finally:
-        workbook.close()
+        from openpyxl import load_workbook
+        from openpyxl.utils.exceptions import InvalidFileException
+    except ImportError as exc:
+        raise ValueError('ERP workbook parser unavailable') from exc
+    try:
+        workbook=load_workbook(io.BytesIO(raw),read_only=True,data_only=True,keep_links=False)
+        try:
+            sheet=workbook[SHEET]
+            if sheet.max_column!=len(HEADERS) or not 2<=sheet.max_row<=2001:
+                raise ValueError('Unexpected ERP worksheet dimensions')
+            rows=sheet.iter_rows(values_only=True)
+            if tuple(next(rows))!=HEADERS:
+                raise ValueError('Unexpected ERP worksheet schema')
+            # Read only date + author's model calculation, never export other columns.
+            points=[dict(date=_source_date(r[0]).isoformat(),value=_source_value(r[8])) for r in rows]
+        finally:
+            workbook.close()
+    except InvalidFileException as exc:
+        raise ValueError('Invalid ERP workbook') from exc
     return _check_points(points,today)
 
 
@@ -158,7 +166,7 @@ def build_erp(now,get=fetch_workbook,offline=False,clock=lambda:datetime.now(tim
         retrieved=clock()
         points=parse_workbook(raw,min(now.date(),retrieved.date()))
         payload.update(points=points,retrieved=retrieved.isoformat(),source_sha256=hashlib.sha256(raw).hexdigest())
-    except (ValueError, KeyError, TypeError, OSError, HTTPException, OverflowError, BadZipFile, InvalidFileException, ParseError, InvalidOperation,
+    except (ValueError, KeyError, TypeError, OSError, HTTPException, OverflowError, BadZipFile, ParseError, InvalidOperation,
             AttributeError, IndexError, StopIteration, UnicodeError, RuntimeError):
         payload['error']='Offline preview; source not requested.' if offline else 'ERP workbook download or schema could not be verified.'
     return payload
