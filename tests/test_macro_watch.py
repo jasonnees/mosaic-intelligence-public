@@ -484,3 +484,157 @@ def test_portwatch_conflict_isolated_to_affected_route(monkeypatch):
     assert series['chokepoint1'] == []
     unaffected = [row for row in signals if row['id'] != 'chokepoint1']
     assert len(unaffected) == 7 and all(row['data_status'] == 'current' and row['seven_day_average'] == 75 for row in unaffected)
+
+
+def _port_response(url, params, payload, *, status=200, mime='application/json; charset=utf-8', resolved=None):
+    response = macro_watch.requests.Response()
+    response.status_code = status
+    response.url = resolved or macro_watch.requests.Request('GET', url, params=params).prepare().url
+    response.headers['Content-Type'] = mime
+    response._content = json.dumps(payload).encode() if not isinstance(payload, bytes) else payload
+    return response
+
+
+def _port_fixture(cp='chokepoint7', day='2026-12-13', count=63, more=False):
+    return {'features': [{'attributes': {'portid': cp, 'date': day, 'n_total': count}}],
+            'exceededTransferLimit': more}
+
+
+@pytest.mark.parametrize('code', [500, 502, 503, 504])
+def test_portwatch_transient_arcgis_error_retries_same_approved_page_once(monkeypatch, capsys, code):
+    payloads = iter([{'error': {'code': code, 'message': 'do not publish upstream text'}}, _port_fixture()])
+    def get(url, *, params, **kwargs):
+        assert url == macro_watch.PORTWATCH_LAYER + '/query'
+        assert params['resultOffset'] == 0
+        assert params['where'] == "portid='chokepoint7'"
+        assert kwargs['allow_redirects'] is False
+        assert kwargs['timeout'] == macro_watch.TIMEOUT
+        return _port_response(url, params, next(payloads))
+    mock = Mock(side_effect=get)
+    monkeypatch.setattr(macro_watch.requests, 'get', mock)
+    rows = macro_watch._port_rows('chokepoint7')
+    assert macro_watch._normalise_port_rows(rows) == [{'date': '2026-12-13', 'value': 63.0}]
+    assert mock.call_count == 2
+    assert capsys.readouterr().out == (
+        f'PortWatch page failure: chokepoint=chokepoint7 offset=0 attempt=1/2 category=arcgis_error code={code}\n')
+
+
+@pytest.mark.parametrize('payload,category', [
+    ({'error': {'code': n, 'message': 'sensitive upstream text'}}, 'arcgis_error')
+    for n in (400, 401, 403, 404, 429, 498, 499)
+] + [
+    ({'error': {'code': '503', 'message': 'sensitive upstream text'}}, 'invalid_error_envelope'),
+    ({'error': {'code': 503}, **_port_fixture()}, 'invalid_error_envelope'),
+    ({'error': None}, 'invalid_error_envelope'),
+    (b'not-json sensitive upstream text', 'malformed_json'),
+    ([], 'invalid_envelope'),
+    ({}, 'invalid_page'),
+    ({'features': []}, 'invalid_page'),
+    ({'features': [], 'exceededTransferLimit': True}, 'invalid_page'),
+    ({'features': {}}, 'invalid_page'),
+    ({'features': [None]}, 'invalid_page'),
+    ({'features': [{'attributes': []}]}, 'invalid_page'),
+    (_port_fixture(cp='chokepoint11'), 'invalid_page'),
+    ({**_port_fixture(), 'exceededTransferLimit': 'true'}, 'invalid_page'),
+    ({'features': _port_fixture()['features'] * 1001}, 'invalid_page'),
+])
+def test_portwatch_permanent_or_malformed_page_fails_closed_without_retry(monkeypatch, capsys, payload, category):
+    mock = Mock(side_effect=lambda url, params, **kw: _port_response(url, params, payload))
+    monkeypatch.setattr(macro_watch.requests, 'get', mock)
+    with pytest.raises(macro_watch.PortWatchPageError, match=category):
+        macro_watch._port_rows('chokepoint7')
+    assert mock.call_count == 1
+    diagnostic = capsys.readouterr().out
+    assert f'offset=0 attempt=1/2 category={category}' in diagnostic
+    assert 'sensitive' not in diagnostic and 'https:' not in diagnostic
+
+
+@pytest.mark.parametrize('first,second', [
+    ('timeout', 'arcgis'), ('arcgis', 'timeout'), ('arcgis', 'arcgis'),
+    ('http502', 'arcgis'), ('arcgis', 'http502'),
+])
+def test_portwatch_combined_transport_and_arcgis_retry_budget_is_two(monkeypatch, capsys, first, second):
+    failures = iter([first, second])
+    def get(url, params, **kwargs):
+        failure = next(failures)
+        if failure == 'timeout':
+            raise macro_watch.requests.Timeout('never publish exception text')
+        if failure == 'http502':
+            return _port_response(url, params, {}, status=502)
+        return _port_response(url, params, {'error': {'code': 503, 'message': 'upstream secret'}})
+    mock = Mock(side_effect=get)
+    monkeypatch.setattr(macro_watch.requests, 'get', mock)
+    with pytest.raises(macro_watch.PortWatchPageError):
+        macro_watch._port_rows('chokepoint7')
+    assert mock.call_count == 2
+    diagnostic = capsys.readouterr().out
+    assert diagnostic.count('PortWatch page failure') == 2
+    assert 'attempt=1/2' in diagnostic and 'attempt=2/2' in diagnostic
+    assert 'never publish' not in diagnostic and 'upstream secret' not in diagnostic
+
+
+@pytest.mark.parametrize('mode,category', [
+    ('redirect', 'source_identity'), ('wrong_url', 'source_identity'),
+    ('history', 'source_identity'), ('html', 'source_mime'), ('http429', 'http_status'),
+    ('http500', 'http_status'), ('ssl', 'transport_security'), ('proxy', 'transport_security'),
+])
+def test_portwatch_transport_identity_and_mime_fail_closed(monkeypatch, capsys, mode, category):
+    def get(url, params, **kwargs):
+        assert kwargs['allow_redirects'] is False
+        if mode == 'ssl':
+            raise macro_watch.requests.exceptions.SSLError('do not print transport details')
+        if mode == 'proxy':
+            raise macro_watch.requests.exceptions.ProxyError('do not print proxy details')
+        response = _port_response(url, params, _port_fixture(),
+                                  status=302 if mode == 'redirect' else 429 if mode == 'http429' else 500 if mode == 'http500' else 200,
+                                  resolved='https://unapproved.example/secret' if mode == 'wrong_url' else None,
+                                  mime='text/html' if mode == 'html' else 'application/json')
+        if mode == 'history':
+            response.history = [Mock()]
+        return response
+    mock = Mock(side_effect=get)
+    monkeypatch.setattr(macro_watch.requests, 'get', mock)
+    with pytest.raises(macro_watch.PortWatchPageError, match=category):
+        macro_watch._port_rows('chokepoint7')
+    assert mock.call_count == 1
+    diagnostic = capsys.readouterr().out
+    assert f'offset=0 attempt=1/2 category={category}' in diagnostic
+    assert 'https:' not in diagnostic and 'do not print' not in diagnostic
+
+
+def test_portwatch_pagination_retries_only_failed_offset_and_keeps_valid_dates(monkeypatch, capsys):
+    payloads = iter([
+        _port_fixture(day='2026-12-11', count=0, more=True),
+        {'error': {'code': 504}},
+        _port_fixture(day='2026-12-13', more=False),
+    ])
+    offsets = []
+    def get(url, params, **kwargs):
+        offsets.append(params['resultOffset'])
+        return _port_response(url, params, next(payloads))
+    monkeypatch.setattr(macro_watch.requests, 'get', get)
+    points = macro_watch._normalise_port_rows(macro_watch._port_rows('chokepoint7'))
+    assert offsets == [0, 1, 1]
+    assert points == [{'date': '2026-12-11', 'value': 0.0}, {'date': '2026-12-13', 'value': 63.0}]
+    assert macro_watch._seven_day_mean(points, date(2026, 12, 13)) is None
+    assert 'offset=1 attempt=1/2 category=arcgis_error code=504' in capsys.readouterr().out
+
+
+def test_portwatch_empty_later_page_discards_partial_route_and_keeps_other_routes(monkeypatch, capsys):
+    def get(url, params, **kwargs):
+        cp = params['where'].split("'")[1]
+        data = (_port_fixture(cp=cp, more=True) if params['resultOffset'] == 0 else
+                {'features': [], 'exceededTransferLimit': False}) if cp == 'chokepoint7' else _port_fixture(cp=cp)
+        return _port_response(url, params, data)
+    mock = Mock(side_effect=get)
+    monkeypatch.setattr(macro_watch.requests, 'get', mock)
+    signals, sources, series = macro_watch._shipping_watch(datetime(2026, 12, 16, tzinfo=timezone.utc))
+    affected = next(row for row in signals if row['id'] == 'chokepoint7')
+    src = next(row for row in sources if row['id'] == 'portwatch:chokepoint7')
+    assert mock.call_count == 9
+    assert affected['data_status'] == 'unavailable' and affected['status'] == 'not evaluated'
+    assert affected['latest_transits'] is None and affected['observed_at'] is None
+    assert affected['seasonal_baseline'] is None and series['chokepoint7'] == []
+    assert src['latest_observation'] is None and src['status'] == 'unavailable'
+    assert all(row['data_status'] == 'current' for row in signals if row['id'] != 'chokepoint7')
+    assert 'chokepoint=chokepoint7 offset=1 attempt=1/2 category=invalid_page' in capsys.readouterr().out
