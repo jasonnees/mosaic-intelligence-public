@@ -196,9 +196,10 @@ class RiskDataService:
             except Exception:
                 warnings.append('Census release calendar unavailable; using observation-age budget')
         if release is not None and not live.empty:
-            from release_timing import verified_release_context
+            from release_timing import verified_release_context, publisher_ahead_warning
             if verified_release_context(indicator, live['date'].iloc[-1], release, current) is None:
-                warnings.append('Publisher release evidence invalid or mismatched; using observation-age budget')
+                warnings.append(publisher_ahead_warning(indicator, live['date'].iloc[-1], release, current)
+                                or 'Publisher release evidence invalid or mismatched; using observation-age budget')
         merged = clean_frame(pd.concat([archive, live], ignore_index=True), indicator.series_id)
         if not merged.empty:
             merged = merged[merged['date'] >= pd.Timestamp(start.date())].reset_index(drop=True)

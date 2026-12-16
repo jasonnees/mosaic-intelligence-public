@@ -78,3 +78,26 @@ def verified_release_context(indicator, observed_at, release, now):
             'deadline': (expected + pd.Timedelta(days=7)).date().isoformat(),
             'grace_calendar_days': 7, 'source_url': source,
             **({'schedule_url': CENSUS_SCHEDULE_URL} if indicator.series_id == 'ISRATIO' else {})}
+
+
+def publisher_ahead_warning(indicator, observed_at, release, now):
+    """Describe verified Census/FRED period lag without changing freshness policy."""
+    if indicator.series_id != 'ISRATIO' or not isinstance(release, dict):
+        return None
+    try:
+        observed = pd.Timestamp(observed_at)
+        period = pd.Timestamp(release['period'])
+        if (pd.isna(observed) or observed != observed.to_period('M').to_timestamp()
+                or pd.isna(period) or period != observed + pd.DateOffset(months=1)
+                or any(not isinstance(release.get(key), str)
+                       or pd.Timestamp(release[key]).date().isoformat() != release[key]
+                       for key in ('period', 'published_at', 'next_release'))):
+            return None
+        if verified_release_context(indicator, period, release, now) is None:
+            return None
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    return (f"Census published observations for the {period.date().isoformat()} reference period on "
+            f"{release['published_at']}; the latest usable observation in this FRED retrieval is from "
+            f"{observed.date().isoformat()}. "
+            "Using observation-age budget; no newer usable observation was returned in this retrieval.")
