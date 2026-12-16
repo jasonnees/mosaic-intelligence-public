@@ -58,7 +58,11 @@ class Page(HTMLParser):
         self.close()
 
     def handle_starttag(self, tag, attrs):
-        n = Node(tag,dict(attrs),parent=self.stack[-1])
+        attributes = dict(attrs)
+        # Duplicate href attributes make an anchor ambiguous; do not select one.
+        if tag == 'a' and sum(key == 'href' for key, _ in attrs) > 1:
+            attributes.pop('href', None)
+        n = Node(tag,attributes,parent=self.stack[-1])
         n.parent.children.append(n)
         if tag not in VOID:
             self.stack.append(n)
@@ -91,8 +95,15 @@ def table_rows(table):
 
 
 def links(node, page):
-    return [urljoin(page,n.attrs['href']) for n in node.walk()
-            if n.tag=='a' and n.attrs.get('href')]
+    result = []
+    for n in node.walk():
+        if n.tag == 'a' and n.attrs.get('href'):
+            try:
+                result.append(urljoin(page, n.attrs['href']))
+            except ValueError:
+                # One malformed URL must not invalidate another publisher row.
+                continue
+    return result
 
 
 def _single(items):

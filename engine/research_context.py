@@ -140,15 +140,27 @@ def parse_fhfa(raw, expected_file, metrics, today):
 
 
 def cfpb_urls(page):
-    # Stable publisher page, exact filename format, HTTPS government-owned host only.
+    # The publisher's actual HTTPS download hrefs, not filenames in text,
+    # comments, scripts, query strings or other URL hosts.
+    if page is None:
+        return {}
+    hrefs = {n.attrs['href'] for n in page.root.walk() if n.tag == 'a' and n.attrs.get('href')}
     found = {}
     for key, (_, _, _, suffix) in CFPB_METRICS.items():
-        dates = re.findall(re.escape(CFPB_BASE + 'StateMortgagesPercent-' + suffix + '-thru-') + r'(\d{4}-\d{2})\.csv', page)
-        if not dates:
-            raise ValueError('CFPB download link unavailable')
-        latest = max(dates)
-        period_end(latest, step=1)
-        found[key] = CFPB_BASE + 'StateMortgagesPercent-' + suffix + '-thru-' + latest + '.csv'
+        pattern = re.compile(re.escape(CFPB_BASE + 'StateMortgagesPercent-' + suffix + '-thru-')
+                             + r'([0-9]{4}-(?:0[1-9]|1[0-2]))\.csv')
+        dates = {}
+        for href in hrefs:
+            match = pattern.fullmatch(href)
+            if match:
+                try:
+                    dates[period_end(match[1], step=1)] = href
+                except ValueError:
+                    continue
+        # Each delinquency band is independently available. Do not erase the
+        # other series if this link disappears or cannot be verified.
+        if dates:
+            found[key] = dates[max(dates)]
     return found
 
 
@@ -211,13 +223,8 @@ def household_context(now, get=fetch_bytes, offline=False):
             metric=make_metric(sid,spec,parsed.get(sid,[]),'FHFA NMDB',now,210,digest,error,url,retrieved)
             metric['release_evidence']=release_evidence(fhfa_page,fhfa_state,url,metric['points'],now.date())
             metrics.append(metric)
-    links = {}
-    cfpb_page, cfpb_state, page_raw = read_publisher_page(CFPB, get, utc_now, offline)
-    if page_raw is not None:
-        try:
-            links = cfpb_urls(page_raw.decode('utf-8'))
-        except (ValueError, UnicodeError, OSError):
-            pass
+    cfpb_page, cfpb_state, _ = read_publisher_page(CFPB, get, utc_now, offline)
+    links = cfpb_urls(cfpb_page)
     for sid,spec in CFPB_METRICS.items():
         url = links.get(sid,CFPB)
         digest, points, error, retrieved = None, [], None, None

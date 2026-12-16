@@ -43,6 +43,11 @@ def test_fhfa_file_specific_day_and_period():
     assert fhfa_listing(Page(fhfa_page(through='2026 Q4').encode()),NEW_URL,TODAY) is None
     assert fhfa_listing(Page(fhfa_page(publish='12/31/2026').encode()),NEW_URL,TODAY) is None
     assert fhfa_listing(Page((fhfa_page()+fhfa_page()).encode()),NEW_URL,TODAY) is None
+    # A malformed or ambiguous sibling URL is not evidence against the valid link.
+    malformed=fhfa_page().replace('<a href="/other.zip">', '<a href="https://[">invalid</a><a href="/other.zip">')
+    assert fhfa_listing(Page(malformed.encode()),NEW_URL,TODAY)==('2026-09-30','day','2025-12-31')
+    ambiguous=fhfa_page().replace(f'<a href="{NEW_URL}">', f'<a href="{NEW_URL}" href="/other.zip">')
+    assert fhfa_listing(Page(ambiguous.encode()),NEW_URL,TODAY) is None
 
 
 def test_cfpb_preserves_month_precision_and_scoped_footnote():
@@ -130,6 +135,75 @@ def test_integration_retains_age_and_retrieval_when_listing_matches_or_is_unknow
     assert m['status']=='unavailable' and m['points']==[]
     assert m['release_evidence']['coverage_status']=='unverified_archive'
     assert validate_context(wrong,HOUSEHOLD_METRICS,CHECK,NOW.isoformat())
+
+
+@pytest.mark.parametrize('other_anchor', [
+    '',
+    '<a href="https://[">malformed</a>',
+    '<a href="{invalid_url}">invalid month</a>',
+    '<a href="{absent_url}" href="https://evil.example/">ambiguous</a>',
+    '<a href="https://evil.example/?url={absent_url}">impostor</a>',
+])
+@pytest.mark.parametrize('surviving_sid,surviving_url,absent_sid,absent_url', [
+    ('delinquency_30_89', CFPB_URL, 'delinquency_90_plus', CFPB_90),
+    ('delinquency_90_plus', CFPB_90, 'delinquency_30_89', CFPB_URL),
+])
+def test_cfpb_partial_listing_retains_independent_old_observation(monkeypatch,other_anchor,
+        surviving_sid,surviving_url,absent_sid,absent_url):
+    import research_context
+    monkeypatch.setattr(research_context,'utc_now',lambda:CHECK)
+    other_anchor=other_anchor.format(
+        absent_url=absent_url,invalid_url=absent_url.replace('2026-03','2026-13'))
+    raw=cfpb_page().replace(f'<a href="{absent_url}">CSV</a>',other_anchor).encode()
+    csv=b'RegionType,Name,FIPSCode,2026-03\nNational,United States,-----,1.8\n'
+    requested=[]
+    def get(url):
+        requested.append(url)
+        if url==CFPB_PAGE:
+            return raw
+        if url==surviving_url:
+            return csv
+        raise OSError('fixture source unavailable')
+    payload=household_context(NOW,get=get)
+    assert validate_context(payload,HOUSEHOLD_METRICS,CHECK,NOW.isoformat())
+    metrics={m['id']:m for m in payload['metrics']}
+    surviving=metrics[surviving_sid]
+    assert surviving_url in requested and absent_url not in requested
+    assert surviving['status']=='late' and surviving['latest_observation']=='2026-03-31'
+    assert surviving['points']==[{'date':'2026-03-31','value':1.8}]
+    assert surviving['source_url']==surviving_url
+    assert surviving['source_sha256']==hashlib.sha256(csv).hexdigest()
+    assert surviving['retrieved']==CHECK.isoformat()
+    assert surviving['release_evidence']=={
+        'source_page':CFPB_PAGE,'page_sha256':hashlib.sha256(raw).hexdigest(),
+        'checked_at':CHECK.isoformat(),'published':'2026-11','precision':'month',
+        'reported_through':'2026-03-31','coverage_status':'matched',
+    }
+    absent=metrics[absent_sid]
+    assert absent['status']=='unavailable' and absent['points']==[]
+    assert absent['latest_observation'] is None and absent['source_sha256'] is None
+    assert absent['retrieved'] is None and absent['source_url']==CFPB_PAGE
+    assert absent['release_evidence']['coverage_status']=='unknown'
+
+
+def test_cfpb_conflicting_publication_metadata_does_not_refresh_observation(monkeypatch):
+    import research_context
+    monkeypatch.setattr(research_context,'utc_now',lambda:CHECK)
+    raw=(cfpb_page()+cfpb_page(publication='October 2026')).encode()
+    csv=b'RegionType,Name,FIPSCode,2026-03\nNational,United States,-----,1.8\n'
+    def get(url):
+        if url==CFPB_PAGE:return raw
+        if url in (CFPB_URL,CFPB_90):return csv
+        raise OSError('fixture unavailable')
+    payload=household_context(NOW,get=get)
+    assert validate_context(payload,HOUSEHOLD_METRICS,CHECK,NOW.isoformat())
+    metrics={m['id']:m for m in payload['metrics']}
+    for sid in ('delinquency_30_89','delinquency_90_plus'):
+        m=metrics[sid]
+        assert m['status']=='late' and m['latest_observation']=='2026-03-31'
+        assert m['release_evidence']['coverage_status']=='unknown'
+        assert m['release_evidence']['published'] is None
+        assert m['source_sha256']==hashlib.sha256(csv).hexdigest()
 
 
 def test_health_keeps_age_warning_and_surfaces_confirmed_period_mismatch():
