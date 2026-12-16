@@ -93,3 +93,19 @@ test('filtering a linked indicator keeps the shared URL consistent with the deta
   expect(new URL(page.url()).searchParams.has('series')).toBe(false);
   await expect(page).toHaveURL(/years=2/);
 });
+
+
+test('sovereign debt has an aligned decorative navigation icon',async ({page,isMobile})=>{
+  await openView(page,'overview','Overview');
+  if(isMobile)await page.getByRole('button',{name:'Menu',exact:true}).click();
+  const nav=page.locator('#navigation');
+  const sovereign=nav.getByRole('link',{name:'Global sovereign debt',exact:true});
+  const icon=sovereign.locator('.nav-icon');
+  await expect(icon).toBeVisible();
+  await expect(icon).toHaveText('¤');
+  await expect(icon).toHaveAttribute('aria-hidden','true');
+  const reference=nav.getByRole('link',{name:'Overview',exact:true}).locator('.nav-icon');
+  const [actual,expected]=await Promise.all([icon.boundingBox(),reference.boundingBox()]);
+  expect(actual.x).toBeCloseTo(expected.x,0);
+  expect(actual.width).toBeCloseTo(expected.width,0);
+});
