@@ -8,6 +8,7 @@ import {inflationBreadth,breadthStatus} from './inflation-breadth.js';
 import {MATURITIES, curveSummary} from './treasury-curve.js';
 import {equityHistoryReference} from './equity-history.js';
 import {treasuryHistory} from './treasury-history.js';
+import {treasuryRegimes} from './treasury-regimes.js';
 import {twseStatus,twseProvenance,TWSE_METADATA,TWSE_LISTINGS} from './twse-valuation.js';
 import {erpSummary,ERP_METADATA} from './implied-erp.js';
 import {COUNTRIES as EQUITY_SIZE_COUNTRIES,equitySizeSummary,equitySizeSnapshotStatus} from './wdi-equity-size.js';
@@ -291,6 +292,21 @@ async function treasuryHistoryPanel(){
       '<details><summary>Comparison method</summary><p>From January 2003, each prior completed month contributes its last common reported daily observation within seven calendar days of month end. The latest observation month is excluded. Percentiles are the share of historical yields below the latest reading plus half the share tied; the two yield distributions use the same dates. Missing months, stale readings or unmatched dates invalidate the comparison; no observations are carried forward.</p></details>'+source+'</section>';
   }catch(e){return title+notice('Historical yield comparison withheld. The series could not be verified.')+source+'</section>';}
 }
+async function treasuryRegimesPanel(){
+  const title='<section class="panel" aria-label="Historical Treasury curve regimes"><h2>How often has the Treasury curve been inverted?</h2>';
+  const source='<p class="caption">Source: Federal Reserve Board H.15, via FRED — <a href="https://fred.stlouisfed.org/series/DGS10" target="_blank" rel="noopener noreferrer">10-year (DGS10)</a> · <a href="https://fred.stlouisfed.org/series/DGS2" target="_blank" rel="noopener noreferrer">2-year (DGS2)</a> · <a href="https://fred.stlouisfed.org/series/DGS3MO" target="_blank" rel="noopener noreferrer">3-month (DGS3MO)</a>.</p>';
+  try{
+    const payloads=await Promise.all(['DGS10','DGS2','DGS3MO'].map(id=>load('series/'+id)));
+    const r=treasuryRegimes(catalog,payloads);
+    if(r.status!=='current')return title+notice('Historical curve comparison withheld. '+r.reason)+source+'</section>';
+    const rows=[['10-year minus 2-year',r.two],['10-year minus 3-month',r.three]].map(([name,v])=>({
+      Spread:name,'Latest slope':(v.current>0?'+':'')+fmt(v.current,0)+' bps','Inverted months':v.inverted+' ('+fmt(100*v.inverted/r.n,1)+'%)',
+      'Flat months':String(v.flat),'Positive months':String(v.positive)}));
+    return title+'<p>Latest matched observation: <strong>'+esc(date(r.latestDate))+'</strong>. Historical sample: '+esc(date(r.benchmarkStart))+'–'+esc(date(r.benchmarkEnd))+' · '+r.n+' matched monthly observations.</p>'+
+      table(rows)+'<p class="caption">A negative slope is inverted; zero is flat. Counts describe selected historical observations, not time spent inverted, a recession probability, a forecast or an investment return.</p>'+
+      '<details><summary>Curve history method</summary><p>Subtract the shorter-term nominal yield from the 10-year nominal yield, on the same date, in basis points (100 bps = 1 percentage point). From January 1982, select the last date of each month where all three yields were reported, within seven calendar days of month end. The latest observation month is excluded. Missing months, stale or unmatched latest readings invalidate the comparison; no observations are carried forward.</p></details>'+source+'</section>';
+  }catch(e){return title+notice('Historical curve comparison withheld. The series could not be verified.')+source+'</section>';}
+}
 async function riskView(){
   const domain=catalog.domains[state.view],isCatalog=state.view==='catalog';
   const all=isCatalog?catalog.indicators:domain?catalog.indicators.filter(i=>i.domain===state.view):catalog.indicators.filter(i=>overview.has(i.series_id));
@@ -319,7 +335,7 @@ async function riskView(){
   if(state.view==='rates'&&catalog.treasury_curve_schema===1)html+=await treasuryCurvePanel();
   if(state.view==='inflation'&&catalog.commodity_inventory_schema===1)html+=await inventoryPanel();
   if(state.view==='equity'&&catalog.wdi_equity_size_schema===1)html+=await equitySizePanel();
-  if(state.view==='rates')html+=await treasuryHistoryPanel();
+  if(state.view==='rates')html+=await treasuryHistoryPanel()+await treasuryRegimesPanel();
   if(!domain&&!isCatalog)html+=await overviewMetrics();
   else if(domain)html+=await domainMetrics(all);
   if(state.view==='equity')html+='<p><a href="?view=valuation">Explore corporate valuation and leverage</a> · <a href="?view=stocks">Explore selected Taiwan-listed stock valuations</a></p>';
