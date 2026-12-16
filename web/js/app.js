@@ -6,6 +6,7 @@ import {ReleaseMismatch, verifySnapshot, fetchSnapshot} from './release-data.js'
 import {readRoute, routeSearch, isPlainLinkClick} from './navigation.js';
 import {inflationBreadth,breadthStatus} from './inflation-breadth.js';
 import {MATURITIES, curveSummary} from './treasury-curve.js';
+import {equityHistoryReference} from './equity-history.js';
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -734,8 +735,11 @@ async function valuationView(){
   const equityNet=data.metrics.find(m=>m.id==='NCBCEPNW');
   const latest=equityNet.points?.at(-1);
   const current=contextMetricStatus(equityNet,data.generated)==='current'&&Number.isFinite(latest?.value);
+  const reference=equityHistoryReference(equityNet,data.generated);
+  if(!reference)html+=notice('20-year historical comparison unavailable: a current reading and 80 consecutive preceding observed quarters are required.');
   html+=answerPanel(current?'Market equity was '+fmt(latest.value/100,2)+' times net worth for U.S. nonfinancial corporations. This is a balance-sheet ratio, not a market-wide P/E.':'Current corporate valuation cannot be verified. Historical observations remain visible where available.',current?latest.date:'');
   html+='<div class="metrics">'+ids.map(id=>contextTile(data.metrics.find(m=>m.id===id),data)).join('')+'</div>';
+  if(reference)html+='<section class="panel"><h2>How unusual is market equity relative to net worth?</h2><div class="metrics">'+metric('Historical percentile',fmt(reference.percentile,2)+'%','As of '+date(reference.observation))+metric('Prior 20-year median',fmt(reference.median,2)+'% of net worth',reference.n+' observed quarters')+'</div><p class="caption">Reference: '+esc(quarter(reference.first))+'–'+esc(quarter(reference.last))+'. Percentile is the share of prior readings below the latest plus half the share tied. The latest quarter is excluded; the chart history selector does not change this fixed comparison. Federal Reserve Z.1, revised historical data, not a market-wide P/E, fair value estimate or return forecast.</p></section>';
   html+=contextChart(data,['NCBCEPNW'],'How has market equity compared with net worth?','Percent of net worth');
   html+=contextChart(data,['NCBCMDPNWMV'],'How much debt is there relative to net worth?','Percent of net worth');
   html+=contextChart(data,['NCBCMDPMVCE'],'How much debt is there relative to market equity?','Percent of market equity');
