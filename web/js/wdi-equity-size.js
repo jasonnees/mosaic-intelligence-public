@@ -24,6 +24,13 @@ export function equitySizeSummary(data,now=new Date()){
   if(data.error!==null||typeof data.sha256!=='string'||!/^[a-f0-9]{64}$/.test(data.sha256)||checked<generation||checked>current+5*60000||day(data.source_collection_updated)>day(data.generated.slice(0,10)))throw Error('Invalid WDI source evidence');
   if(points.length!==Number(data.generated.slice(0,4))-START||points.some((p,i)=>p.year!==START+i||Object.keys(p).length!==codes.length+1||codes.some(c=>p[c]!==null&&!(typeof p[c]==='number'&&Number.isFinite(p[c])&&p[c]>=0))))throw Error('Invalid WDI years or values');
   const common=points.find(p=>p.year===expected);
-  const rows=codes.map(cid=>{const latest=points.findLast(p=>p[cid]!==null);return {cid,name:COUNTRIES[cid],common:common?.[cid]??null,latestYear:latest?.year??null,latestValue:latest?.[cid]??null};});
-  return {expected,unavailable:false,rows};
+  const rows=codes.map(cid=>{
+    const latest=points.findLast(p=>p[cid]!==null);
+    // Only explicit trailing nulls in the verified response are missing years.
+    // A calendar rollover can make the expected year newer than this snapshot.
+    const trailingMissing=points.filter(p=>p[cid]===null && (!latest||p.year>latest.year));
+    return {cid,name:COUNTRIES[cid],common:common?.[cid]??null,latestYear:latest?.year??null,latestValue:latest?.[cid]??null,
+      missingFrom:trailingMissing[0]?.year??null,missingThrough:trailingMissing.at(-1)?.year??null};
+  });
+  return {expected,unavailable:false,rows,snapshotThrough:points.at(-1).year};
 }

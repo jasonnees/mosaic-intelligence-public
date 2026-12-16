@@ -99,6 +99,7 @@ function answerPanel(text,asOf=''){
   return '<section class="answer-panel" aria-label="What matters now"><p>'+esc(text)+'</p>'+(dateNote?'<span>'+esc(dateNote)+'</span>':'')+'</section>';
 }
 function notice(text,info=false){return `<div class="notice${info?' info':''}">${esc(text)}</div>`;}
+function noticeList(text,items){return `<div class="notice">${text?'<div>'+esc(text)+'</div>':''}<ul class="freshness-warning-list">${items.map(item=>'<li>'+esc(item)+'</li>').join('')}</ul></div>`;}
 function empty(text){return `<div class="empty">${esc(text)}</div>`;}
 function download(label,rows,name){const id=`d${downloads.size}`;downloads.set(id,{rows,name});return `<button data-download="${id}">${esc(label)}</button>`;}
 function table(rows,{heat=false,markEstimates=false}={}){
@@ -226,7 +227,12 @@ async function equitySizePanel(healthOnly=false){
     if(summary.unavailable)html+=notice('Official World Bank observations unavailable or unverified.');
     else {
       const missing=summary.rows.filter(r=>r.common===null);
-      if(missing.length)html+=notice(`No ${summary.expected} observation for ${missing.map(r=>r.name).join(', ')}. Older readings are historical, not current-year substitutes.`);
+      if(missing.length){
+        const details=missing.map(r=>`${r.name}: last available year ${r.latestYear??'unavailable'}`+
+          (r.missingFrom===null?'':`; ${r.missingFrom===r.missingThrough?r.missingFrom:r.missingFrom+'–'+r.missingThrough} missing in the WDI response`)+'.');
+        if(summary.snapshotThrough<summary.expected)details.push(`This snapshot contains annual rows only through ${summary.snapshotThrough}; ${summary.expected} is not in this snapshot.`);
+        html+=noticeList(`No ${summary.expected} observation for ${missing.map(r=>r.name).join(', ')}. Older readings are historical, not current-year substitutes.`,details);
+      }
       html+='<p class="caption">WDI collection update: '+date(data.source_collection_updated)+' (not the observation date). Latest completed calendar year: '+summary.expected+'.</p>';
     }
     if(healthOnly)return html+'<p><a href="?view=equity">Open listed equity size context</a></p></section>';
@@ -844,10 +850,16 @@ async function macroWatchView(){
 
 function contextWarnings(data){
   const bad=data.metrics.filter(m=>contextMetricStatus(m,data.generated)!=='current');
-  const ageWarnings=bad.map(m=>m.name+': '+statusLabel(contextMetricStatus(m,data.generated))+(m.latest_observation?' (last '+date(m.latest_observation)+')':'')+(m.release_evidence?.coverage_status==='matched'?' — publisher-listed period matched at retrieval':''));
+  const ageWarnings=bad.map(m=>{
+    const e=m.release_evidence;
+    const age=m.name+': '+statusLabel(contextMetricStatus(m,data.generated))+(m.latest_observation?' (last '+date(m.latest_observation)+')':'');
+    if(e?.coverage_status!=='matched')return age;
+    return age+' — publisher-listed period matched at retrieval'+(e.reported_through?'; listed through '+e.reported_through:'')+
+      (e.published?'; listed publication '+e.published+(e.precision==='month'?' (month only)':''):'')+'.';
+  });
   const mismatchWarnings=data.metrics.filter(m=>m.release_evidence?.coverage_status==='mismatch').map(m=>m.name+': publisher-listed period '+m.release_evidence.reported_through+' differs from the downloaded archive; investigate source.');
   const warnings=[...ageWarnings,...mismatchWarnings];
-  return warnings.length?notice(warnings.join(' · ')):'';
+  return warnings.length?(data.metrics.some(m=>m.release_evidence)?noticeList('',warnings):notice(warnings.join(' · '))):'';
 }
 function contextTile(m,data){
   const current=contextMetricStatus(m,data.generated)==='current'&&m?.release_evidence?.coverage_status!=='mismatch';
