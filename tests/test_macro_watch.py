@@ -403,3 +403,39 @@ def test_currency_known_missing_fixing_stays_unevaluated_after_next_deadline():
     assert signal['latest'] is None
     assert source['missed_observation_date'] == signal['missed_observation_date'] == '2026-12-14'
     assert source['expected_observation_date'] == '2026-12-15'
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_portwatch_rejects_conflicting_same_day_counts_regardless_of_row_order(reverse):
+    rows = [{'date': '2026-12-01', 'n_total': 15},
+            {'date': '2026-12-01T12:00:00Z', 'n_total': 150}]
+    if reverse:
+        rows.reverse()
+    with pytest.raises(macro_watch.ConflictingPortWatchDate):
+        macro_watch._normalise_port_rows(rows)
+
+
+def test_portwatch_identical_overlap_preserves_zero_and_single_observation():
+    rows = [{'date': '2026-12-01', 'n_total': 0},
+            {'date': '2026-12-01T00:00:00Z', 'n_total': '0.0'}]
+    assert macro_watch._normalise_port_rows(rows) == [{'date': '2026-12-01', 'value': 0.0}]
+
+
+def test_portwatch_conflict_isolated_to_affected_route(monkeypatch):
+    from datetime import timedelta
+    end = date(2026, 12, 1)
+    rows = [{'date': (end - timedelta(days=i)).isoformat(), 'n_total': 75}
+            for i in range(7)]
+    bad = rows + [{'date': end.isoformat(), 'n_total': 99}]
+    monkeypatch.setattr(macro_watch, '_port_rows', lambda cp: bad if cp == 'chokepoint1' else rows)
+    signals, sources, series = macro_watch._shipping_watch(datetime(2026, 12, 2, tzinfo=timezone.utc))
+    affected = next(row for row in signals if row['id'] == 'chokepoint1')
+    src = next(row for row in sources if row['id'] == 'portwatch:chokepoint1')
+    assert affected['data_status'] == 'unavailable'
+    assert affected['status'] == 'not evaluated'
+    assert affected['latest_transits'] is None and affected['seven_day_average'] is None
+    assert affected['seasonal_baseline'] is None and affected['below_baseline_pct'] is None
+    assert src['status'] == 'unavailable' and 'conflicting transit counts' in src['error']
+    assert series['chokepoint1'] == []
+    unaffected = [row for row in signals if row['id'] != 'chokepoint1']
+    assert len(unaffected) == 7 and all(row['data_status'] == 'current' and row['seven_day_average'] == 75 for row in unaffected)

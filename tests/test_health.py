@@ -457,7 +457,11 @@ def test_new_context_manifest_is_required_and_validated():
     from research_context import household_context, sovereign_context
     files=bundle()
     m=json.loads(files['manifest.json'])
-    m['research_context_schema']=1
+    m['research_context_schema']=2
+    catalog=json.loads(files['catalog.json'])
+    catalog['research_context_schema']=2
+    files['catalog.json']=json.dumps(catalog).encode()
+    m['files']['catalog.json']=hashlib.sha256(files['catalog.json']).hexdigest()
     files['manifest.json']=json.dumps(m).encode()
     r=health.Report(NOW)
     health.inspect_bundle(r,'test',files.__getitem__)
@@ -481,3 +485,45 @@ def test_new_context_manifest_is_required_and_validated():
     health.inspect_bundle(r,'test',files.__getitem__)
     assert gate(r,'.manifest.integrity')['status']=='PASS'
     assert gate(r,'.context.global-sovereign')['status']=='FAIL'
+
+
+def test_household_inventory_versions_preserve_old_releases_and_require_new_metrics():
+    from research_context import household_context, sovereign_context, HOUSEHOLD_V1_METRICS
+    files=bundle()
+    m=json.loads(files['manifest.json'])
+    for version in (1,2):
+        m['research_context_schema']=version
+        catalog=json.loads(files['catalog.json'])
+        catalog['research_context_schema']=version
+        files['catalog.json']=json.dumps(catalog).encode()
+        m['files']['catalog.json']=hashlib.sha256(files['catalog.json']).hexdigest()
+        household=household_context(NOW,offline=True)
+        household['metrics']=[x for x in household['metrics'] if x['id'] in HOUSEHOLD_V1_METRICS]
+        for name,context in [('household-stress.json',household),('global-sovereign.json',sovereign_context(NOW,offline=True))]:
+            files[name]=json.dumps(context).encode()
+            m['files'][name]=hashlib.sha256(files[name]).hexdigest()
+        files['manifest.json']=json.dumps(m).encode()
+        r=health.Report(NOW)
+        health.inspect_bundle(r,'test',files.__getitem__)
+        assert gate(r,'.context.household-stress')['status']==('PASS' if version==1 else 'FAIL')
+
+
+@pytest.mark.parametrize('catalog_version,manifest_version', [(None,2),(2,None),(1,2),(True,1),(3,3)])
+def test_research_context_schema_requires_same_known_marker_on_catalog_and_manifest(catalog_version,manifest_version):
+    from research_context import household_context, sovereign_context
+    files=bundle()
+    catalog=json.loads(files['catalog.json'])
+    m=json.loads(files['manifest.json'])
+    for payload,version in [(catalog,catalog_version),(m,manifest_version)]:
+        if version is not None:
+            payload['research_context_schema']=version
+    files['catalog.json']=json.dumps(catalog).encode()
+    m['files']['catalog.json']=hashlib.sha256(files['catalog.json']).hexdigest()
+    for name,context in [('household-stress.json',household_context(NOW,offline=True)),
+                         ('global-sovereign.json',sovereign_context(NOW,offline=True))]:
+        files[name]=json.dumps(context).encode()
+        m['files'][name]=hashlib.sha256(files[name]).hexdigest()
+    files['manifest.json']=json.dumps(m).encode()
+    r=health.Report(NOW)
+    health.inspect_bundle(r,'test',files.__getitem__)
+    assert gate(r,'.manifest.coverage')['status']=='FAIL'

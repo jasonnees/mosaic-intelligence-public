@@ -18,11 +18,15 @@ test('Household exposure, historical warning, reset calculation and history cont
     ['coupon_under4','Origination coupon below 4%',50],['arm_origination_share','ARM share of new originations',8,'late'],
     ['arm_recent','ARM originated within four years',2],['arm_older','ARM originated more than four years ago',2],
     ['refinance_share','Refinance share of new originations',40],['delinquency_30_89','Mortgages 30–89 days delinquent',2],
-    ['delinquency_90_plus','Mortgages 90+ days delinquent',1]]);
+    ['delinquency_90_plus','Mortgages 90+ days delinquent',1,'late'],
+    ['fhfa_past_due_30_89','FHFA mortgages 30–89 days past due',1.8],['fhfa_past_due_90_plus','FHFA mortgages 90+ days past due',0.9]]);
   await openView(page,'household','Household financial stress');
   await expect(page.locator('.answer-panel')).toContainText('4.0% of outstanding loans');
   await expect(page.locator('#content .notice').first()).toContainText('ARM share of new originations: Past update window');
   await expect(page.getByText('Actual reset dates are not observed.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Quarterly mortgage performance (FHFA)'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Monthly delinquency history (CFPB)'})).toBeVisible();
+  await expect(page.locator('#content .notice').first()).toContainText('Mortgages 90+ days delinquent');
   await page.getByLabel('Index at next reset (%)',{exact:true}).fill('1');
   await page.getByLabel('Index at next reset (%)',{exact:true}).press('Tab');
   await expect(page.locator('.metric').filter({hasText:'Next illustrative rate'})).toContainText('3.50%');
