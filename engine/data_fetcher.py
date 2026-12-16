@@ -458,6 +458,48 @@ class EIAClient:
         response.raise_for_status()
         return parse_eia_release(response.text)
 
+    def _request_series(self, url, params):
+        """Retry transient transport failures only; never expose request URLs or keys."""
+        for attempt in range(3):
+            try:
+                response = requests.get(url, params=params, timeout=20)
+                response.raise_for_status()
+                payload = response.json()
+                if (not isinstance(payload, dict) or not isinstance(payload.get('response'), dict)
+                        or not isinstance(payload['response'].get('data'), list)
+                        or any(not isinstance(row, dict) for row in payload['response']['data'])):
+                    raise DataFetchError('Invalid EIA response', reason='invalid response')
+                return payload['response']['data']
+            except requests.exceptions.JSONDecodeError:
+                raise DataFetchError('Invalid EIA response', reason='invalid response') from None
+            except requests.exceptions.RequestException as error:
+                status = error.response.status_code if error.response is not None else None
+                reason = ('timeout' if isinstance(error, requests.Timeout) else
+                          'connection' if isinstance(error, requests.ConnectionError) else None)
+                failure = DataFetchError('EIA request failed', reason=reason, status_code=status)
+                retryable = (not isinstance(error, requests.exceptions.SSLError)
+                             and (status == 429 or (status is not None and 500 <= status <= 599)
+                                  or (status is None and isinstance(error, (requests.Timeout, requests.ConnectionError)))))
+                if not retryable or attempt == 2:
+                    raise failure from None
+                delay = 5 * (2 ** attempt) if status == 429 else 2 ** attempt
+                retry_after = error.response.headers.get('Retry-After') if error.response is not None else None
+                if retry_after is not None:
+                    try:
+                        wait = float(retry_after)
+                    except (TypeError, ValueError):
+                        try:
+                            wait = (parsedate_to_datetime(retry_after) - datetime.now(timezone.utc)).total_seconds()
+                        except (TypeError, ValueError, OverflowError):
+                            raise failure from None
+                    # Never retry ahead of a requested cooldown or wait indefinitely.
+                    if not 0 <= wait <= 30:
+                        raise failure from None
+                    delay = max(delay, wait)
+                time.sleep(delay)
+            except ValueError:
+                raise DataFetchError('Invalid EIA response', reason='invalid response') from None
+
     def get_series(self, series_id: str, days: int = None) -> pd.DataFrame:
         """Fetch a series from EIA API v2"""
 
@@ -491,30 +533,19 @@ class EIAClient:
             **extra_params
         }
 
+        data = self._request_series(url, params)
+        if not data:
+            return pd.DataFrame()
         try:
-            response = requests.get(url, params=params, timeout=30)
-            response.raise_for_status()
-            data = response.json()
-
-            if not data.get("response", {}).get("data"):
-                return pd.DataFrame()
-
-            df = pd.DataFrame(data["response"]["data"])
-
-            if "period" in df.columns:
-                df["date"] = pd.to_datetime(df["period"])
-
-            # Handle different value column names
+            df = pd.DataFrame(data)
             value_col = "value" if "value" in df.columns else "price" if "price" in df.columns else None
-            if value_col:
-                df[series_id] = pd.to_numeric(df[value_col], errors="coerce")
-            else:
-                return pd.DataFrame()
-
+            if 'period' not in df.columns or value_col is None:
+                raise DataFetchError('Invalid EIA observations', reason='invalid response')
+            df["date"] = pd.to_datetime(df["period"])
+            df[series_id] = pd.to_numeric(df[value_col], errors="coerce")
             return df[["date", series_id]].dropna().sort_values("date").reset_index(drop=True)
-
-        except requests.exceptions.RequestException as e:
-            raise DataFetchError(f"EIA API error for {series_id}: {str(e)}")
+        except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
+            raise DataFetchError('Invalid EIA observations', reason='invalid response') from None
 
     def get_gas_prices(self, days: int = None) -> pd.DataFrame:
         """
