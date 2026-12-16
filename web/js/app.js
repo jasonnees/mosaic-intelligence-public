@@ -7,6 +7,7 @@ import {readRoute, routeSearch, isPlainLinkClick} from './navigation.js';
 import {inflationBreadth,breadthStatus} from './inflation-breadth.js';
 import {MATURITIES, curveSummary} from './treasury-curve.js';
 import {equityHistoryReference} from './equity-history.js';
+import {treasuryHistory} from './treasury-history.js';
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -215,6 +216,22 @@ async function treasuryCurvePanel(){
     return html;
   }catch(e){return title+notice('The official Treasury curve context could not be verified. Existing rate indicators remain separate.')+'</section>';}
 }
+async function treasuryHistoryPanel(){
+  const title='<section class="panel" aria-label="Historical Treasury yield context"><h2>How do 10-year Treasury yields compare with history?</h2>';
+  const source='<p class="caption">Sources: Federal Reserve Board, via FRED — <a href="https://fred.stlouisfed.org/series/DGS10" target="_blank" rel="noopener noreferrer">10-year nominal yield (DGS10)</a> · <a href="https://fred.stlouisfed.org/series/DFII10" target="_blank" rel="noopener noreferrer">10-year inflation-protected real yield (DFII10)</a>.</p>';
+  try{
+    const payloads=await Promise.all(['DGS10','DFII10'].map(id=>load('series/'+id)));
+    const result=treasuryHistory(catalog,payloads);
+    if(result.status!=='current')return title+notice('Historical yield comparison withheld. '+result.reason)+source+'</section>';
+    const {latestDate,benchmarkStart,benchmarkEnd,n,nominal,real}=result;
+    const rows=[['Nominal Treasury yield',nominal],['TIPS real yield',real]].map(([name,v])=>({
+      Yield:name,'Latest yield':fmt(v.current,2)+'%','Historical median':fmt(v.median,2)+'%','Historical percentile':fmt(v.percentile,1)+'%'
+    }));
+    return title+'<p>Latest paired observation: <strong>'+esc(date(latestDate))+'</strong>. Benchmark: '+esc(date(benchmarkStart))+'–'+esc(date(benchmarkEnd))+' · '+n+' paired monthly observations.</p>'+
+      table(rows)+'<p class="caption">A higher percentile means the yield is higher relative to its own historical observations. Yields are annualized percentages, not investment returns or forecasts.</p>'+
+      '<details><summary>Comparison method</summary><p>From January 2003, each prior completed month contributes its last common reported daily observation within seven calendar days of month end. The latest observation month is excluded. Percentiles are the share of historical yields below the latest reading plus half the share tied; the two yield distributions use the same dates. Missing months, stale readings or unmatched dates invalidate the comparison; no observations are carried forward.</p></details>'+source+'</section>';
+  }catch(e){return title+notice('Historical yield comparison withheld. The series could not be verified.')+source+'</section>';}
+}
 async function riskView(){
   const domain=catalog.domains[state.view],isCatalog=state.view==='catalog';
   const all=isCatalog?catalog.indicators:domain?catalog.indicators.filter(i=>i.domain===state.view):catalog.indicators.filter(i=>overview.has(i.series_id));
@@ -241,6 +258,7 @@ async function riskView(){
   html+=indicatorAlertPanel(domain||isCatalog?all:catalog.indicators);
   if(domain)html+=notice(domain[2],true);
   if(state.view==='rates'&&catalog.treasury_curve_schema===1)html+=await treasuryCurvePanel();
+  if(state.view==='rates')html+=await treasuryHistoryPanel();
   if(!domain&&!isCatalog)html+=await overviewMetrics();
   else if(domain)html+=await domainMetrics(all);
   if(state.view==='equity')html+='<p><a href="?view=valuation">Explore corporate valuation and leverage</a></p>';
