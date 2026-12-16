@@ -22,6 +22,8 @@ sys.path.insert(0, str(ROOT / 'engine'))
 from ecb_calendar import assess_publication
 from macro_sources import SOURCE_REGISTRY, assess_domain_health
 from research_context import validate_context, HOUSEHOLD_METRICS, HOUSEHOLD_V1_METRICS, BIS_METRICS
+from treasury_curve import validate_curve_context, assess_curve_context, SPECS
+from corporate_valuation import validate_valuation
 EXPECTED_FEEDS = 77
 MIN_LIVE_FEEDS = 65
 MAX_SNAPSHOT_HOURS = 36
@@ -254,8 +256,18 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
     version_valid = not versions or (len(versions) == 2 and all(type(v) is int and v in (1, 2) and v == version for v in versions))
     if versions:
         expected.update({'household-stress.json','global-sovereign.json'})
+    curve_versions = [obj['treasury_curve_schema'] for obj in (manifest, catalog or {}) if 'treasury_curve_schema' in obj]
+    curve_version_valid = (not curve_versions and (not isinstance(files, dict) or 'treasury-curve.json' not in files)) or (len(curve_versions) == 2 and all(type(v) is int and v == 1 for v in curve_versions))
+    if curve_versions:
+        expected.add('treasury-curve.json')
+    valuation_markers = [obj.get('corporate_valuation_schema') for obj in (manifest, catalog or {})
+                         if 'corporate_valuation_schema' in obj]
+    valuation_valid = (not valuation_markers and (not isinstance(files, dict) or 'corporate-valuation.json' not in files)) or (len(valuation_markers) == 2 and
+                       all(type(marker) is int and marker == 1 for marker in valuation_markers))
+    if valuation_markers:
+        expected.add('corporate-valuation.json')
     valid = isinstance(files, dict) and len(files) <= 200 and all(safe_path(p) and isinstance(h, str) and re.fullmatch(r'[0-9a-f]{64}', h) for p, h in files.items())
-    valid = valid and version_valid and expected <= set(files)
+    valid = valid and version_valid and curve_version_valid and valuation_valid and expected <= set(files)
     report.add(scope + '.manifest.coverage', 'PASS' if valid else 'FAIL',
                'Manifest lists every required data file with a SHA-256 digest',
                {'expected_files': len(expected), 'listed_files': len(files) if isinstance(files, dict) else 0})
@@ -294,14 +306,17 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                 **({'manifest_response': manifest_response} if failures and manifest_response else {})})
     # Existing releases predate this optional context file. New exporter always
     # includes it and its digest; reject malformed content when listed.
-    for filename, definitions in [('household-stress.json', HOUSEHOLD_METRICS if version == 2 else HOUSEHOLD_V1_METRICS), ('global-sovereign.json', BIS_METRICS)]:
+    for filename, definitions in [('household-stress.json', HOUSEHOLD_METRICS if version == 2 else HOUSEHOLD_V1_METRICS), ('global-sovereign.json', BIS_METRICS), ('corporate-valuation.json', None)]:
         if filename in files:
             try:
                 raw = read(filename)
                 if hashlib.sha256(raw).hexdigest() != files[filename]:
                     raise ValueError('Context changed during integrity validation')
                 payload = json.loads(raw)
-                validate_context(payload, definitions, report.now, manifest['generated'])
+                if filename == 'corporate-valuation.json':
+                    validate_valuation(payload, report.now, manifest['generated'])
+                else:
+                    validate_context(payload, definitions, report.now, manifest['generated'])
                 report.add(scope + '.context.' + filename.removesuffix('.json'), 'PASS',
                            'Published context matches its release and source schema')
                 attention = []
@@ -326,6 +341,21 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
             except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
                 report.add(scope + '.context.' + filename.removesuffix('.json'), 'FAIL',
                            'Published context matches its release and source schema')
+    if 'treasury-curve.json' in files:
+        try:
+            raw = read('treasury-curve.json')
+            if hashlib.sha256(raw).hexdigest() != files['treasury-curve.json']:
+                raise ValueError('Treasury curve changed during validation')
+            payload = json.loads(raw)
+            validate_curve_context(payload, report.now, manifest['generated'])
+            report.add(scope + '.context.treasury-curve', 'PASS', 'Treasury par curves match release and source schema')
+            states = {kind: assess_curve_context(payload, kind, report.now) for kind in SPECS}
+            attention = any(s['status'] != 'current' or s['history_incomplete'] for s in states.values())
+            report.add(scope + '.context_freshness.treasury-curve', 'WARN' if attention else 'PASS',
+                       'Treasury par curve context is independently assessed',
+                       states, alert=any(s['status'] == 'unavailable' for s in states.values()))
+        except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
+            report.add(scope + '.context.treasury-curve', 'FAIL', 'Treasury par curves match release and source schema')
     if catalog and ids:
         malformed = []
         for item in catalog['indicators']:

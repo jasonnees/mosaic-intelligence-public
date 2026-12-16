@@ -5,6 +5,7 @@ import {JST_SHA256, verifiedJstAudit} from './jst-audit.js';
 import {ReleaseMismatch, verifySnapshot} from './release-data.js';
 import {readRoute, routeSearch, isPlainLinkClick} from './navigation.js';
 import {inflationBreadth,breadthStatus} from './inflation-breadth.js';
+import {MATURITIES, curveSummary} from './treasury-curve.js';
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -19,7 +20,7 @@ const quarter=v=>`${new Date(v).getUTCFullYear()} Q${Math.floor(new Date(v).getU
 const palette=['#315e8e','#5995b0','#8164a3','#d79b45','#3a8c7b','#bd6379','#7797bc','#a58c63','#64856e'];
 const cache=new Map();let catalog,task=0,plots=[],downloads=new Map(),rendering=false,rerender=false,refreshEpoch=0;
 const aliases={'Overview':'overview','CPI & components':'cpi','GDP & components':'gdp','Market history':'history','Portfolio Stress Lab':'portfolio','Portfolio implications':'portfolio','Data catalog':'catalog','Equity risk':'equity','Recession & growth risk':'growth','Inflation risk':'inflation','Interest-rate risk':'rates','Credit stress':'credit','Housing conditions':'housing'};
-const names={overview:'Overview',equity:'Equity risk',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',household:'Household financial stress',sovereign:'Global sovereign debt',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
+const names={overview:'Overview',equity:'Equity risk',valuation:'Corporate valuation',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',household:'Household financial stress',sovereign:'Global sovereign debt',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
 const initialRoute=readRoute(location.search,names,aliases);
 const state={...initialRoute,filter:'All',search:'',details:false,
   pre:false,months:12,macroRecent:true,cpiApproximate:true,cpiSeries:['Headline CPI','Core CPI','Shelter','Energy'],
@@ -97,7 +98,7 @@ function nav(){
   const openGroups=new Set([...$('#navigation').querySelectorAll('.nav-group[open]')].map(g=>g.dataset.group));
   const group=(title,views)=>'<details class="nav-group" data-group="'+esc(title)+'" '+(views.includes(state.view)||openGroups.has(title)?'open':'')+'><summary>'+esc(title)+'</summary>'+views.map(v=>link(v,'','nav-subitem')).join('')+'</details>';
   if(navigationView!==state.view){
-    $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('sovereign','')+link('health','◉')+link('catalog','▤')+group('Risk areas',['equity','growth','inflation','rates','credit','housing','household'])+group('Explore history',['cpi','gdp','jst','cycles','history'])+group('Portfolio tools',['portfolio','compare'])+group('Reference',['method']);
+    $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('sovereign','')+link('health','◉')+link('catalog','▤')+group('Risk areas',['equity','valuation','growth','inflation','rates','credit','housing','household'])+group('Explore history',['cpi','gdp','jst','cycles','history'])+group('Portfolio tools',['portfolio','compare'])+group('Reference',['method']);
     navigationView=state.view;
   }
   $('#breadcrumb').textContent='Mosaic Income / '+(names[state.view]||'Overview');
@@ -178,6 +179,39 @@ async function domainMetrics(items){
   }).join('')+'</div>';
 }
 
+async function treasuryCurvePanel(){
+  const title='<section class="panel"><h2>Where are Treasury yields along the maturity curve?</h2>';
+  try{
+    const payload=await load('treasury-curve');
+    if(payload.generated!==catalog.generated)throw Error('Release mismatch');
+    let html=title+'<p class="caption">Official U.S. Treasury daily par yields, annualized percentages. Nominal and inflation-protected (TIPS) curves are separately dated. These are theoretical par yields, not bond returns, APYs or live quotes.</p>';
+    const statuses=Object.fromEntries(['nominal','real'].map(kind=>[kind,curveSummary(payload,kind)]));
+    for(const kind of ['nominal','real']){
+      const label=kind==='nominal'?'Nominal Treasury':'TIPS real Treasury',summary=statuses[kind];
+      if(summary.status!=='current')html+=notice(label+' curve: '+(summary.status==='partial'?'one or more latest maturities missing':summary.status==='late'?'past update window':'current observations unavailable')+'. Historical observations are not current.');
+      if(summary.historyIncomplete)html+=notice(label+' prior calendar-year history is incomplete.');
+    }
+    for(const kind of ['nominal','real']){
+      const label=kind==='nominal'?'Nominal Treasury par yields':'TIPS real par yields',summary=statuses[kind],{latest,previous}=summary;
+      html+='<h3>'+esc(label)+'</h3>';
+      if(!latest?.values.some(Number.isFinite)){html+=empty('No verified yield curve available for the latest date.');continue;}
+      const tenor=MATURITIES[kind];
+      const current=summary.status==='current';
+      if(current){
+        const get=m=>latest.values[tenor.findIndex(v=>v[0]===m)];
+        html+='<div class="metrics">'+metric('10-year yield',fmt(get(120),2)+'%',date(latest.date))+(kind==='nominal'?metric('10-year minus 2-year',fmt((get(120)-get(24))*100,0)+' bps',date(latest.date)):'')+'</div>';
+      }
+      const selected=[{row:latest,name:(current?'Latest ':'Last reported (not current) ')+date(latest.date),color:palette[0]}];
+      if(previous)selected.push({row:previous,name:'30-day comparison · '+date(previous.date),color:palette[2]});
+      html+=keysHtml(selected.map(x=>x.name),selected.map(x=>x.color));
+      html+=plot(selected.map(x=>({x:tenor.map(v=>v[0]),y:x.row.values,name:x.name,type:'scatter',mode:'lines+markers',connectgaps:false,line:{color:x.color,width:2.5},hovertemplate:'%{y:.2f}%<extra>%{fullData.name}</extra>'})),{xaxis:{type:'log',autorange:true,tickmode:'array',tickvals:tenor.filter(v=>[1,3,6,12,24,36,60,120,240,360].includes(v[0])).map(v=>v[0]),ticktext:tenor.filter(v=>[1,3,6,12,24,36,60,120,240,360].includes(v[0])).map(v=>v[1]),title:{text:'Maturity (log scale)'},tickangle:-30},yaxis:{title:{text:'Yield (%)'}}},false,false,label);
+      html+='<details><summary>Published maturity values · '+esc(date(latest.date))+'</summary>'+table(tenor.map((v,i)=>({Maturity:v[1],'Last reported (%)':latest.values[i],'Comparison (%)':previous?.values[i]??null})))+'</details>';
+      if(!previous)html+='<p class="caption">No observation within seven calendar days before the 30-day comparison date.</p>';
+    }
+    html+='<details><summary>Source, methodology and freshness</summary><p>Each curve uses the last dated row of Treasury’s published calendar-year CSV. Prior comparison is the observation at or before the 30-day target, no more than seven days earlier. Missing maturities stay empty, and historical data never replace failed current-year retrievals. Freshness budget: seven calendar days (operational allowance, not an official publication deadline).</p><p><a href="https://home.treasury.gov/policy-issues/treasury-borrowing/interest-rate-statistics/treasury-yield-curve-methodology" target="_blank" rel="noopener noreferrer">Treasury yield curve methodology</a> · <a href="https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView" target="_blank" rel="noopener noreferrer">Treasury observations and archives</a></p>'+table(payload.sources.map(s=>({Curve:s.kind,Year:s.year,Retrieved:s.retrieved,Status:s.error?'unavailable':'Retrieved',Reason:s.error,Source:s.source_url})))+'</details></section>';
+    return html;
+  }catch(e){return title+notice('The official Treasury curve context could not be verified. Existing rate indicators remain separate.')+'</section>';}
+}
 async function riskView(){
   const domain=catalog.domains[state.view],isCatalog=state.view==='catalog';
   const all=isCatalog?catalog.indicators:domain?catalog.indicators.filter(i=>i.domain===state.view):catalog.indicators.filter(i=>overview.has(i.series_id));
@@ -203,8 +237,10 @@ async function riskView(){
   html+=answerPanel(riskAnswer(summaryItems,isCatalog),latestItemDate(summaryItems));
   html+=indicatorAlertPanel(domain||isCatalog?all:catalog.indicators);
   if(domain)html+=notice(domain[2],true);
+  if(state.view==='rates'&&catalog.treasury_curve_schema===1)html+=await treasuryCurvePanel();
   if(!domain&&!isCatalog)html+=await overviewMetrics();
   else if(domain)html+=await domainMetrics(all);
+  if(state.view==='equity')html+='<p><a href="?view=valuation">Explore corporate valuation and leverage</a></p>';
   if(!domain&&!isCatalog)html+=await overviewCards();
   html+=`<section class="panel"><div class="panel-heading"><div><h2>${isCatalog?'Indicator catalog':domain?'Domain indicators':'At a glance'}</h2><p class="caption">Select an indicator to explore its history and interpretation.</p></div>${download('Export readings',observationRows(all),'mosaic-observations.csv')}</div><div class="toolbar"><input type="search" id="search" placeholder="Search indicators or series IDs" aria-label="Search indicators" value="${esc(state.search)}"><label><input type="checkbox" id="details" ${state.details?'checked':''}> Detailed columns</label></div><div class="toolbar filters">${['All','Fresh','Needs attention','Known gaps','Watch'].map(v=>`<button data-filter="${v}" class="${state.filter===v?'active':''}" aria-pressed="${state.filter===v}">${v==='Fresh'?'Up to date':v}</button>`).join('')}</div>`;
   let sp500Level=null;
@@ -417,6 +453,24 @@ async function healthView(){
         researchHealth+='<section class="panel"><h2>'+esc(title)+'</h2>'+contextWarnings(data)+'<p><a href="?view='+view+'">Open source context and limitations</a></p></section>';
       }catch(e){researchHealth+='<section class="panel"><h2>'+esc(title)+'</h2>'+notice('Source context unavailable or belongs to another release.')+'</section>';}
     }
+  }
+  if(catalog.treasury_curve_schema===1){
+    const heading='<section class="panel"><h2>Treasury yield curves</h2>';
+    try{
+      const data=await load('treasury-curve');
+      const entries=['nominal','real'].map(kind=>({label:kind==='nominal'?'Nominal Treasury':'TIPS real Treasury',summary:curveSummary(data,kind)}));
+      researchHealth+=heading+entries.map(({label,summary})=>
+        (summary.status!=='current'?notice(label+' curve: '+(summary.status==='partial'?'one or more latest maturities missing':summary.status==='late'?'past update window':'current observations unavailable')+'.'):'')+
+        (summary.historyIncomplete?notice(label+' prior calendar-year history is incomplete.'):'')
+      ).join('')+table(entries.map(({label,summary})=>({Curve:label,Status:summary.status,'Last observed':summary.latest?.date??null,'Prior calendar-year history':summary.historyIncomplete?'Incomplete':'Available'})))+'<p><a href="?view=rates">Open Treasury yield curves and methodology</a></p></section>';
+    }catch(e){researchHealth+=heading+notice('Treasury curve source context unavailable or belongs to another release.')+'</section>';}
+  }
+  if(catalog.corporate_valuation_schema===1){
+    try{
+      const data=await load('corporate-valuation');
+      if(data.generated!==catalog.generated||data.schema!==1||data.metrics?.length!==3)throw new Error('Release mismatch');
+      researchHealth+='<section class="panel"><h2>Corporate valuation</h2>'+contextWarnings(data)+'<p><a href="?view=valuation">Open source context and limitations</a></p></section>';
+    }catch(e){researchHealth+='<section class="panel"><h2>Corporate valuation</h2>'+notice('Source context unavailable or belongs to another release.')+'</section>';}
   }
   return intro('DATA HEALTH','Know when the picture is complete.','See warnings first, then review source age, feed availability, known gaps, and published snapshot coverage.')+
     (expiry(catalog)?notice('This snapshot has expired. Current watch and direction assessments are withheld until a successful update is published.'): '')+
@@ -665,6 +719,27 @@ function contextChart(data,ids,title,unit){
   const series=ms.map((m,i)=>({metric:m,color:palette[i],points:clip(m.points||[],state.years)})).filter(m=>m.points.some(p=>Number.isFinite(p.value)));
   return '<section class="panel"><h2>'+esc(title)+'</h2>'+keysHtml(series.map(x=>x.metric.name),series.map(x=>x.color))+(series.length?plot(series.map(x=>line(x.points,'value',x.metric.name,x.color,{mode:'lines+markers',marker:{size:5}})),{yaxis:{title:{text:unit}}},false,true,title):empty('No source observations in this history window.'))+'</section>';
 }
+async function valuationView(){
+  let html=intro('EQUITY CONDITIONS','Corporate valuation','Explore U.S. nonfinancial corporations’ market equity relative to net worth and debt, using quarterly Federal Reserve Financial Accounts.');
+  if(catalog.corporate_valuation_schema!==1)return html+notice('Corporate valuation data are not included in this snapshot.');
+  let data;
+  const ids=['NCBCEPNW','NCBCMDPNWMV','NCBCMDPMVCE'];
+  try{
+    data=await load('corporate-valuation');
+    if(data.generated!==catalog.generated||data.schema!==1||data.metrics?.length!==ids.length||ids.some(id=>!data.metrics.some(m=>m.id===id)))throw new Error('Release mismatch');
+  }catch(e){return html+notice('The corporate valuation snapshot could not be loaded or belongs to a different release.');}
+  html+=contextWarnings(data);
+  const equityNet=data.metrics.find(m=>m.id==='NCBCEPNW');
+  const latest=equityNet.points?.at(-1);
+  const current=contextMetricStatus(equityNet,data.generated)==='current'&&Number.isFinite(latest?.value);
+  html+=answerPanel(current?'Market equity was '+fmt(latest.value/100,2)+' times net worth for U.S. nonfinancial corporations. This is a balance-sheet ratio, not a market-wide P/E.':'Current corporate valuation cannot be verified. Historical observations remain visible where available.',current?latest.date:'');
+  html+='<div class="metrics">'+ids.map(id=>contextTile(data.metrics.find(m=>m.id===id),data)).join('')+'</div>';
+  html+=contextChart(data,['NCBCEPNW'],'How has market equity compared with net worth?','Percent of net worth');
+  html+=contextChart(data,['NCBCMDPNWMV'],'How much debt is there relative to net worth?','Percent of net worth');
+  html+=contextChart(data,['NCBCMDPMVCE'],'How much debt is there relative to market equity?','Percent of market equity');
+  html+='<section class="panel"><details><summary>Source dates, definitions and limitations</summary><p>'+esc(data.method)+'</p><p><a href="https://www.federalreserve.gov/releases/Z1/current/html/S11_1_b.htm">Federal Reserve Z.1 table S11.1.b</a> · <a href="https://fred.stlouisfed.org/series/NCBCEPNW">Market equity / net worth</a> · <a href="https://fred.stlouisfed.org/series/NCBCMDPNWMV">Debt / net worth</a> · <a href="https://fred.stlouisfed.org/series/NCBCMDPMVCE">Debt / market equity</a></p>'+table(data.metrics.map(m=>({Measure:m.name,Publisher:m.publisher,Denominator:m.denominator,Observation:m.latest_observation,Status:contextMetricStatus(m,data.generated),Retrieved:m.retrieved,Reason:m.error})))+'</details></section>';
+  return html;
+}
 async function householdView(){
   let data;
   let html=intro('HOUSEHOLD CONDITIONS','Household financial stress','Mortgage exposure, observed delinquency and a transparent adjustable-rate payment scenario.');
@@ -713,7 +788,7 @@ async function render(){
   rendering=true;
   const current=++task;plots=[];downloads=new Map();nav();
   try{
-    let html=state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='cycles'?await cyclesView():state.view==='health'?await healthView():state.view==='sovereign'?await sovereignView():state.view==='household'?await householdView():state.view==='macro'?await macroWatchView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():['cpi','gdp'].includes(state.view)?await macroView():await riskView();
+    let html=state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='cycles'?await cyclesView():state.view==='health'?await healthView():state.view==='sovereign'?await sovereignView():state.view==='valuation'?await valuationView():state.view==='household'?await householdView():state.view==='macro'?await macroWatchView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():['cpi','gdp'].includes(state.view)?await macroView():await riskView();
     if(current!==task)return;
     $('#content').innerHTML=html;
     $('#snapshot-status').innerHTML=['history','portfolio','compare','method','health','jst','cycles'].includes(state.view)?'':expiry(catalog)?notice('The current-data snapshot is overdue. Previously retrieved readings remain visible; watch conditions and direction are withheld. Historical tools still work.'):catalog.mode==='offline'?notice('Current feeds are not connected yet. Historical cases and portfolio tools use verified bundled data.'): `<div class="snapshot">Data snapshot retrieved ${esc(date(catalog.generated))} <button id="reload" style="margin-left:10px;font-size:.75rem;min-height:30px;padding:3px 9px">Check for update</button></div>`;

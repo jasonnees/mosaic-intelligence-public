@@ -38,6 +38,8 @@ def export(output, offline=False):
     from cpi_approximation import approximate_october_2025, current_cpi_estimate, SOURCE, METHOD
     from macro_watch import build_macro_watch
     from research_context import household_context, sovereign_context, validate_context, HOUSEHOLD_METRICS, BIS_METRICS
+    from treasury_curve import build_curve_context, validate_curve_context
+    from corporate_valuation import valuation_context, validate_valuation
     now = datetime.now(timezone.utc)
     generated = now.isoformat()
     service = RiskDataService()
@@ -68,7 +70,7 @@ def export(output, offline=False):
             print(f'Prepared {n + 1}/{len(INDICATORS)} indicators', flush=True)
     write(output / 'catalog.json', {'schema': 1, 'generated': generated,
           'expires': (now + timedelta(hours=36)).isoformat(),
-          'mode': 'offline' if offline else 'scheduled', 'research_context_schema': 2, 'domains': DOMAINS, 'indicators': indicators})
+          'mode': 'offline' if offline else 'scheduled', 'research_context_schema': 2, 'treasury_curve_schema': 1, 'corporate_valuation_schema': 1, 'domains': DOMAINS, 'indicators': indicators})
     data = history.load_history()
     cases = []
     for regime in REGIMES:
@@ -116,9 +118,17 @@ def export(output, offline=False):
     sovereign = sovereign_context(now, offline=offline)
     validate_context(sovereign, BIS_METRICS, datetime.now(timezone.utc), generated)
     write(output / 'global-sovereign.json', sovereign)
+    curve = build_curve_context(now, offline=offline)
+    validate_curve_context(curve, datetime.now(timezone.utc), generated)
+    write(output / 'treasury-curve.json', curve)
+    valuation = valuation_context(now, offline=offline)
+    validate_valuation(valuation, datetime.now(timezone.utc), generated)
+    write(output / 'corporate-valuation.json', valuation)
     good = sum(row['live_ok'] is True for row in indicators)
     manifest = {'schema': 1, 'generated': generated, 'live_feeds': good, 'total_feeds': len(indicators),
                 'research_context_schema': 2,
+                'treasury_curve_schema': 1,
+                'corporate_valuation_schema': 1,
                 'macro_watch_sources_current': sum(s.get('status') == 'current' for s in macro_watch['sources']),
                 'macro_watch_sources_total': len(macro_watch['sources']),
                 'files': {str(p.relative_to(output)): hashlib.sha256(p.read_bytes()).hexdigest()

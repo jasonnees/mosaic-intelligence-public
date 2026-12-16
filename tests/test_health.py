@@ -527,3 +527,36 @@ def test_research_context_schema_requires_same_known_marker_on_catalog_and_manif
     r=health.Report(NOW)
     health.inspect_bundle(r,'test',files.__getitem__)
     assert gate(r,'.manifest.coverage')['status']=='FAIL'
+from corporate_valuation import validate_valuation
+
+
+@pytest.mark.parametrize('filename,marker', [
+    ('treasury-curve.json', 'treasury_curve_schema'),
+    ('corporate-valuation.json', 'corporate_valuation_schema'),
+])
+@pytest.mark.parametrize('catalog_marker,manifest_marker,listed,expected', [
+    (None,None,False,'PASS'), # genuinely legacy bundle
+    (None,None,True,'FAIL'), # silently hiding published context
+    (1,None,True,'FAIL'),
+    (None,1,True,'FAIL'),
+    (1,1,False,'FAIL'),
+    (True,1,True,'FAIL'),
+    (1,1,True,'PASS'), # coverage only; separate gate validates contents
+])
+def test_new_context_manifest_marker_consistency(filename,marker,catalog_marker,manifest_marker,listed,expected):
+    files=bundle()
+    cat=json.loads(files['catalog.json'])
+    manifest=json.loads(files['manifest.json'])
+    if catalog_marker is not None:
+        cat[marker]=catalog_marker
+    if manifest_marker is not None:
+        manifest[marker]=manifest_marker
+    files['catalog.json']=json.dumps(cat).encode()
+    manifest['files']['catalog.json']=hashlib.sha256(files['catalog.json']).hexdigest()
+    if listed:
+        files[filename]=b'{}'
+        manifest['files'][filename]=hashlib.sha256(files[filename]).hexdigest()
+    files['manifest.json']=json.dumps(manifest).encode()
+    report=health.Report(NOW)
+    health.inspect_bundle(report,'test',files.__getitem__)
+    assert gate(report,'.manifest.coverage')['status']==expected
