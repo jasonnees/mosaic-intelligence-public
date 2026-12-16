@@ -1,7 +1,8 @@
 import {test,expect,openView} from './fixtures.mjs';
+import {ERP_METADATA} from '../../web/js/implied-erp.js';
 
 const ids=['NCBCEPNW','NCBCMDPNWMV','NCBCMDPMVCE'];
-async function mockValuation(page,{status='current',empty=false,mismatch=false,complete=false,gap=false}={}){
+async function mockValuation(page,{status='current',empty=false,mismatch=false,complete=false,gap=false,erp=null}={}){
   const generated=new Date().toISOString();
   const recent=new Date();recent.setUTCDate(recent.getUTCDate()-30);
   const historical=new Date(recent);historical.setUTCFullYear(historical.getUTCFullYear()-2);
@@ -14,8 +15,22 @@ async function mockValuation(page,{status='current',empty=false,mismatch=false,c
     const res=await route.fetch(),catalog=await res.json();
     delete catalog.release_id;catalog.generated=generated;catalog.expires=new Date(Date.now()+3600000).toISOString();
     catalog.corporate_valuation_schema=1;
+    delete catalog.implied_erp_schema;
+    if(erp){catalog.implied_erp_schema=1;delete catalog.research_context_schema;delete catalog.treasury_curve_schema;delete catalog.twse_valuation_schema;}
     await route.fulfill({response:res,json:catalog});
   });
+  if(erp){
+    await page.route('**/data/macro-watch.json',route=>route.fulfill({json:{schema:1,generated,sources:[],watches:{},series:{},domain_health:{}}}));
+    const clock=new Date(),end=new Date(Date.UTC(clock.getUTCFullYear(),clock.getUTCMonth()-(erp==='late'?3:0),1)),points=[];
+    for(let d=new Date('2008-09-01');d<=end;d.setUTCMonth(d.getUTCMonth()+1)){
+      const date=d.toISOString().slice(0,10);
+      points.push({date,value:date<'2016-01-01'||(erp==='gap'&&date==='2020-01-01')?null:d.getTime()===end.getTime()?5:4});
+    }
+    await page.route('**/data/implied-erp.json',route=>route.fulfill({json:{
+      schema:1,generated:erp==='mismatch'?new Date(Date.now()-86400000).toISOString():generated,...ERP_METADATA,
+      points,retrieved:generated,source_sha256:'a'.repeat(64),error:null
+    }}));
+  }
   await page.route('**/data/corporate-valuation.json',route=>route.fulfill({json:{
     schema:1,generated:mismatch?new Date(Date.now()-86400000).toISOString():generated,
     method:'Synthetic browser fixture. Not a public-stock P/E.',
@@ -77,4 +92,42 @@ test('A missing reference quarter suppresses percentile without hiding current r
   await expect(page.locator('#content .notice').first()).toContainText('20-year historical comparison unavailable');
   await expect(page.getByText('Historical percentile',{exact:true})).toHaveCount(0);
   await expect(page.locator('.answer-panel')).toContainText('2.50 times net worth');
+});
+
+
+test('Implied ERP distinguishes the model estimate, prior reference and known leading blanks',async ({page},testInfo)=>{
+  await mockValuation(page,{erp:'current'});
+  await openView(page,'valuation','Corporate valuation');
+  const panel=page.getByRole('region',{name:'Implied equity risk premium'});
+  await expect(panel.getByText('Latest monthly model estimate')).toBeVisible();
+  await expect(panel.getByText('5.00%',{exact:true})).toBeVisible();
+  await expect(panel.getByText('Prior monthly median')).toBeVisible();
+  await expect(panel.getByText('100.0%',{exact:true})).toBeVisible();
+  await expect(panel).toContainText('earlier calendar entries are intentionally blank');
+  await expect(panel).toContainText('Not a realized excess return');
+  await expect(panel.getByRole('link',{name:'Author’s reuse statement'})).toBeVisible();
+  await page.getByLabel('History',{exact:true}).selectOption('1');
+  await expect(panel.getByText('100.0%',{exact:true})).toBeVisible();
+  await page.screenshot({path:testInfo.outputPath('erp-valuation.png'),fullPage:true});
+});
+
+test('ERP gap, stale model and mismatched release never show a current comparison',async ({page})=>{
+  for(const scenario of ['gap','late','mismatch']){
+    await mockValuation(page,{erp:scenario});
+    await openView(page,'valuation','Corporate valuation');
+    const panel=page.getByRole('region',{name:'Implied equity risk premium'});
+    await expect(panel.locator('.notice')).toContainText(scenario==='gap'?'historical percentile withheld':scenario==='late'?'historical, not current':'could not be verified');
+    await expect(panel.getByText('Latest monthly model estimate')).toHaveCount(0);
+    await expect(panel.getByText('Historical percentile',{exact:true})).toHaveCount(0);
+    await page.unrouteAll({behavior:'wait'});
+  }
+});
+
+
+test('ERP source health exposes missing model months',async ({page})=>{
+  await mockValuation(page,{erp:'gap'});
+  await openView(page,'health','Data health');
+  const panel=page.locator('section.panel').filter({has:page.getByRole('heading',{name:'Implied equity risk premium',exact:true})});
+  await expect(panel.locator('.notice')).toContainText('1 missing month(s)');
+  await expect(panel.getByRole('link',{name:'Open implied risk premium history and method'})).toBeVisible();
 });

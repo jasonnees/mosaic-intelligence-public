@@ -653,6 +653,7 @@ from corporate_valuation import validate_valuation
     ('treasury-curve.json', 'treasury_curve_schema'),
     ('corporate-valuation.json', 'corporate_valuation_schema'),
     ('twse-valuation.json', 'twse_valuation_schema'),
+    ('implied-erp.json', 'implied_erp_schema'),
 ])
 @pytest.mark.parametrize('catalog_marker,manifest_marker,listed,expected', [
     (None,None,False,'PASS'), # genuinely legacy bundle
@@ -732,3 +733,28 @@ def test_twse_independent_context_health_offline_or_invalid(corrupt, addressed):
     if not corrupt:
         assert gate(r,'.context_freshness.twse-valuation')['status']=='WARN'
     assert gate(r,'.availability')['status']=='PASS'
+
+
+@pytest.mark.parametrize('addressed', [False,True])
+@pytest.mark.parametrize('corrupt', [False,True])
+def test_erp_independent_context_health_offline_or_invalid(corrupt,addressed):
+    from implied_erp import build_erp
+    files=addressed_bundle()[0] if addressed else bundle()
+    c=json.loads(files['catalog.json']); m=json.loads(files['manifest.json'])
+    c['implied_erp_schema']=m['implied_erp_schema']=1
+    payload=build_erp(NOW,offline=True)
+    if corrupt:payload['points']=[{'date':'2026-01-01','value':3}]
+    files['catalog.json']=json.dumps(c).encode()
+    files['implied-erp.json']=json.dumps(payload).encode()
+    for name in ['catalog.json','implied-erp.json']:
+        m['files'][name]=hashlib.sha256(files[name]).hexdigest()
+    if addressed:
+        alias='releases/'+m['release_id']+'/implied-erp.json'
+        files[alias]=files['implied-erp.json']
+        m['files'][alias]=m['files']['implied-erp.json']
+    files['manifest.json']=json.dumps(m).encode()
+    r=health.Report(NOW);health.inspect_bundle(r,'test',files.__getitem__)
+    assert gate(r,'.manifest.coverage')['status']=='PASS'
+    if addressed:assert gate(r,'.release.companions')['status']=='PASS'
+    assert gate(r,'.context.implied-erp')['status']==('FAIL' if corrupt else 'PASS')
+    if not corrupt:assert gate(r,'.context_freshness.implied-erp')['status']=='WARN'

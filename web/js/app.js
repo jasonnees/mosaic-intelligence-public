@@ -9,6 +9,7 @@ import {MATURITIES, curveSummary} from './treasury-curve.js';
 import {equityHistoryReference} from './equity-history.js';
 import {treasuryHistory} from './treasury-history.js';
 import {twseStatus,twseProvenance,TWSE_METADATA,TWSE_LISTINGS} from './twse-valuation.js';
+import {erpSummary,ERP_METADATA} from './implied-erp.js';
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -494,6 +495,13 @@ async function healthView(){
       researchHealth+='<section class="panel"><h2>Corporate valuation</h2>'+contextWarnings(data)+'<p><a href="?view=valuation">Open source context and limitations</a></p></section>';
     }catch(e){researchHealth+='<section class="panel"><h2>Corporate valuation</h2>'+notice('Source context unavailable or belongs to another release.')+'</section>';}
   }
+  if(catalog.implied_erp_schema===1){
+    const heading='<section class="panel"><h2>Implied equity risk premium</h2>';
+    try{
+      const data=await load('implied-erp'),result=erpSummary(data,catalog);
+      researchHealth+=heading+erpWarning(result)+table([{Status:result.status,'Latest estimate':result.latest?.date??'Unavailable','Missing model months':result.missing,Retrieved:data.retrieved??'Unavailable'}])+'<p><a href="?view=valuation">Open implied risk premium history and method</a></p></section>';
+    }catch(e){researchHealth+=heading+notice('Implied ERP model history unavailable or from another release.')+'</section>';}
+  }
   if(catalog.twse_valuation_schema===1){
     const heading='<section class="panel"><h2>Taiwan-listed stock valuation</h2>';
     try{
@@ -749,15 +757,34 @@ function contextChart(data,ids,title,unit){
   const series=ms.map((m,i)=>({metric:m,color:palette[i],points:clip(m.points||[],state.years)})).filter(m=>m.points.some(p=>Number.isFinite(p.value)));
   return '<section class="panel"><h2>'+esc(title)+'</h2>'+keysHtml(series.map(x=>x.metric.name),series.map(x=>x.color))+(series.length?plot(series.map(x=>line(x.points,'value',x.metric.name,x.color,{mode:'lines+markers',marker:{size:5}})),{yaxis:{title:{text:unit}}},false,true,title):empty('No source observations in this history window.'))+'</section>';
 }
+function erpWarning(r){
+  return r.status==='within_window'?'':notice(r.status==='late'?'Past update or unverified snapshot window. The last model estimate is historical, not current.'+(r.missing?' Model history also has '+r.missing+' missing month(s); historical percentile withheld.':''):r.status==='partial'?'Model history has '+r.missing+' missing month(s); historical percentile withheld.':'The model history is unavailable or could not be verified.');
+}
+async function erpPanel(){
+  const title='<section class="panel" aria-label="Implied equity risk premium"><h2>U.S. implied equity risk premium</h2>';
+  const sources='<p class="caption">'+esc(ERP_METADATA.attribution)+' <a href="'+ERP_METADATA.source_url+'">Author’s latest estimates</a> · <a href="'+ERP_METADATA.rights_url+'">Author’s reuse statement</a>.</p>';
+  try{
+    const data=await load('implied-erp'),r=erpSummary(data,catalog);
+    let html=title+erpWarning(r);
+    if(r.latest){
+      html+='<div class="metrics">'+metric(r.status==='within_window'?'Latest monthly model estimate':'Last reported model estimate',fmt(r.latest.value,2)+'%',date(r.latest.date));
+      if(r.reference)html+=metric('Prior monthly median',fmt(r.reference.median,2)+'%',r.reference.n+' prior model estimates')+metric('Historical percentile',fmt(r.reference.percentile,1)+'%',date(r.reference.first)+'–'+date(r.reference.last));
+      html+='</div>';
+      html+=plot([line(clip(data.points,state.years),'value','Implied ERP',palette[0],{mode:'lines+markers',marker:{size:4}})],{yaxis:{title:{text:'Implied premium (%)'}}},false,true,'Sustainable-payout implied equity risk premium history');
+    }
+    html+='<p class="caption">Monthly model estimate based on the S&P 500. Not a realized excess return or a Mosaic return forecast. Model output begins January 2016; earlier calendar entries are intentionally blank. The reference excludes the latest estimate and uses the prior available model history, independent of the chart history selector.</p>';
+    return html+'<details><summary>Source, method and freshness</summary><p>'+esc(ERP_METADATA.method)+'</p><p>Percentile is the share of earlier model estimates below the latest, plus half the share tied. Missing months suppress the comparison. The 40-day age window is operational, not proof of the latest publication. '+esc(ERP_METADATA.cadence)+'.</p><p>'+esc(ERP_METADATA.reuse)+'</p>'+table([{Retrieved:data.retrieved??'Unavailable','Model coverage start':r.latest?'Jan 2016':'Unavailable','Latest estimate date':r.latest?.date??'Unavailable'}])+'</details>'+sources+'</section>';
+  }catch(e){return title+notice('Implied ERP model history could not be verified.')+sources+'</section>';}
+}
 async function valuationView(){
-  let html=intro('EQUITY CONDITIONS','Corporate valuation','Explore U.S. nonfinancial corporations’ market equity relative to net worth and debt, using quarterly Federal Reserve Financial Accounts.');
-  if(catalog.corporate_valuation_schema!==1)return html+notice('Corporate valuation data are not included in this snapshot.');
+  let html=intro('EQUITY CONDITIONS','Corporate valuation','Explore U.S. nonfinancial corporations’ market equity relative to net worth and debt, plus separately modeled implied risk premiums when available.');
+  if(catalog.corporate_valuation_schema!==1)return html+notice('Corporate valuation data are not included in this snapshot.')+(catalog.implied_erp_schema===1?await erpPanel():'');
   let data;
   const ids=['NCBCEPNW','NCBCMDPNWMV','NCBCMDPMVCE'];
   try{
     data=await load('corporate-valuation');
     if(data.generated!==catalog.generated||data.schema!==1||data.metrics?.length!==ids.length||ids.some(id=>!data.metrics.some(m=>m.id===id)))throw new Error('Release mismatch');
-  }catch(e){return html+notice('The corporate valuation snapshot could not be loaded or belongs to a different release.');}
+  }catch(e){return html+notice('The corporate valuation snapshot could not be loaded or belongs to a different release.')+(catalog.implied_erp_schema===1?await erpPanel():'');}
   html+=contextWarnings(data);
   const equityNet=data.metrics.find(m=>m.id==='NCBCEPNW');
   const latest=equityNet.points?.at(-1);
@@ -767,6 +794,7 @@ async function valuationView(){
   html+=answerPanel(current?'Market equity was '+fmt(latest.value/100,2)+' times net worth for U.S. nonfinancial corporations. This is a balance-sheet ratio, not a market-wide P/E.':'Current corporate valuation cannot be verified. Historical observations remain visible where available.',current?latest.date:'');
   html+='<div class="metrics">'+ids.map(id=>contextTile(data.metrics.find(m=>m.id===id),data)).join('')+'</div>';
   if(reference)html+='<section class="panel"><h2>How unusual is market equity relative to net worth?</h2><div class="metrics">'+metric('Historical percentile',fmt(reference.percentile,2)+'%','As of '+date(reference.observation))+metric('Prior 20-year median',fmt(reference.median,2)+'% of net worth',reference.n+' observed quarters')+'</div><p class="caption">Reference: '+esc(quarter(reference.first))+'–'+esc(quarter(reference.last))+'. Percentile is the share of prior readings below the latest plus half the share tied. The latest quarter is excluded; the chart history selector does not change this fixed comparison. Federal Reserve Z.1, revised historical data, not a market-wide P/E, fair value estimate or return forecast.</p></section>';
+  if(catalog.implied_erp_schema===1)html+=await erpPanel();
   html+=contextChart(data,['NCBCEPNW'],'How has market equity compared with net worth?','Percent of net worth');
   html+=contextChart(data,['NCBCMDPNWMV'],'How much debt is there relative to net worth?','Percent of net worth');
   html+=contextChart(data,['NCBCMDPMVCE'],'How much debt is there relative to market equity?','Percent of market equity');
