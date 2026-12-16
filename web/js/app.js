@@ -3,6 +3,8 @@ import {assessPublication} from './ecb-calendar.js';
 import {mortgageReset, contextMetricStatus, publicationCoverageLabel} from './household.js';
 import {JST_SHA256, verifiedJstAudit} from './jst-audit.js';
 import {ReleaseMismatch, verifySnapshot} from './release-data.js';
+import {readRoute, routeSearch, isPlainLinkClick} from './navigation.js';
+import {inflationBreadth,breadthStatus} from './inflation-breadth.js';
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -16,14 +18,15 @@ const month=v=>new Date(v).toLocaleDateString('en-US',{year:'numeric',month:'sho
 const quarter=v=>`${new Date(v).getUTCFullYear()} Q${Math.floor(new Date(v).getUTCMonth()/3)+1}`;
 const palette=['#315e8e','#5995b0','#8164a3','#d79b45','#3a8c7b','#bd6379','#7797bc','#a58c63','#64856e'];
 const cache=new Map();let catalog,task=0,plots=[],downloads=new Map(),rendering=false,rerender=false,refreshEpoch=0;
-const params=new URLSearchParams(location.search);
 const aliases={'Overview':'overview','CPI & components':'cpi','GDP & components':'gdp','Market history':'history','Portfolio Stress Lab':'portfolio','Portfolio implications':'portfolio','Data catalog':'catalog','Equity risk':'equity','Recession & growth risk':'growth','Inflation risk':'inflation','Interest-rate risk':'rates','Credit stress':'credit','Housing conditions':'housing'};
-const initialView=aliases[params.get('view')]||params.get('view')||'overview';
-const state={view:initialView,years:Number(params.get('years')??(initialView==='cpi'?20:5)),yearsCustomized:params.has('years'),filter:'All',search:'',series:params.get('series'),details:false,
-  regime:params.get('regime')||'gfc',pre:false,months:12,macroRecent:true,cpiApproximate:true,cpiSeries:['Headline CPI','Core CPI','Shelter','Energy'],
+const names={overview:'Overview',equity:'Equity risk',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',household:'Household financial stress',sovereign:'Global sovereign debt',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
+const initialRoute=readRoute(location.search,names,aliases);
+const state={...initialRoute,filter:'All',search:'',details:false,
+  pre:false,months:12,macroRecent:true,cpiApproximate:true,cpiSeries:['Headline CPI','Core CPI','Shelter','Energy'],
   weights:{stocks:60,treasuries:30,cash:10},balance:100000,real:false,scenario:4,start:1928,end:2025,highlight:'60/40',log:true};
 const resetInputs={balance:250000,months:300,current:3.5,index:4,margin:2.5,periodicCap:2,lifetimeCap:5,initial:3.5,floor:0};
-const names={overview:'Overview',equity:'Equity risk',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',household:'Household financial stress',sovereign:'Global sovereign debt',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
+const mobileNavigation=window.matchMedia('(max-width: 800px)');
+let navigationView=null,pendingFocus=initialRoute.series?'detail':null;
 const overview=new Set(['SP500','VIXCLS','UNRATE','IC4WSA','A191RL1Q225SBEA','CPIAUCSL','GASREGW','DGS10','T10Y2Y','STLFSI4','NFCI','MORTGAGE30US','HOUST']);
 async function load(name){
   const expected=catalog?.generated, epoch=refreshEpoch;
@@ -91,8 +94,12 @@ function movement(i){
 function observationRows(items){return items.map(i=>{const o=obs(i),e=estimate(i);return {Indicator:i.name,Series:i.series_id,Value:o.value,Units:i.unit,Observation:o.observed_at,Status:o.status,Watch:o.watch,Direction:movement(i),Source:i.provenance,Retrieved:i.retrieved,Deadline:i.timing.deadline,Notes:o.detail,'Unofficial estimate':e?.value,'Estimate adjustment':e?.adjustment,'Estimate method':e?.method,'Estimate source':e?.source};});}
 function nav(){
   const link=(v,icon,cls='')=>'<a href="?view='+v+'" class="'+(state.view===v?'active ':'')+cls+'"'+(state.view===v?' aria-current="page"':'')+'>'+(icon?'<span class="nav-icon" aria-hidden="true">'+icon+'</span>':'')+esc(names[v])+'</a>';
-  const group=(title,views)=>'<details class="nav-group" '+(views.includes(state.view)?'open':'')+'><summary>'+esc(title)+'</summary>'+views.map(v=>link(v,'','nav-subitem')).join('')+'</details>';
-  $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('sovereign','')+link('health','◉')+link('catalog','▤')+group('Risk areas',['equity','growth','inflation','rates','credit','housing','household'])+group('Explore history',['cpi','gdp','jst','cycles','history'])+group('Portfolio tools',['portfolio','compare'])+group('Reference',['method']);
+  const openGroups=new Set([...$('#navigation').querySelectorAll('.nav-group[open]')].map(g=>g.dataset.group));
+  const group=(title,views)=>'<details class="nav-group" data-group="'+esc(title)+'" '+(views.includes(state.view)||openGroups.has(title)?'open':'')+'><summary>'+esc(title)+'</summary>'+views.map(v=>link(v,'','nav-subitem')).join('')+'</details>';
+  if(navigationView!==state.view){
+    $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('sovereign','')+link('health','◉')+link('catalog','▤')+group('Risk areas',['equity','growth','inflation','rates','credit','housing','household'])+group('Explore history',['cpi','gdp','jst','cycles','history'])+group('Portfolio tools',['portfolio','compare'])+group('Reference',['method']);
+    navigationView=state.view;
+  }
   $('#breadcrumb').textContent='Mosaic Income / '+(names[state.view]||'Overview');
   $('#history-control').hidden=['history','portfolio','compare','method','health','jst','cycles'].includes(state.view);
   $('#history').value=String(state.years);
@@ -176,12 +183,23 @@ async function riskView(){
   const all=isCatalog?catalog.indicators:domain?catalog.indicators.filter(i=>i.domain===state.view):catalog.indicators.filter(i=>overview.has(i.series_id));
   let items=all.filter(i=>`${i.name} ${i.series_id}`.toLowerCase().includes(state.search.toLowerCase()));
   items=items.filter(i=>state.filter==='All'||state.filter==='Fresh'&&obs(i).status==='fresh'||state.filter==='Needs attention'&&issue(i)||state.filter==='Known gaps'&&obs(i).known_limitation||state.filter==='Watch'&&obs(i).watch==='Watch');
-  if(!items.some(i=>i.series_id===state.series))state.series=items[0]?.series_id;
+  // A deep-linked series can be absent from this view (e.g. an obsolete ID).
+  // Do not silently land the person on a different indicator.
+  const linkedSeries=new URLSearchParams(location.search).get('series');
+  const unresolvedLink=linkedSeries&&!all.some(i=>i.series_id===linkedSeries);
+  if(unresolvedLink)state.series=null;
+  else if(!items.some(i=>i.series_id===state.series)){
+    state.series=items[0]?.series_id||null;
+    // Filtering an explicitly selected indicator can select another row or
+    // leave none. A copied URL must describe the displayed detail, not the old one.
+    if(linkedSeries)history.replaceState({},'',routeSearch(state));
+  }
   const selected=items.find(i=>i.series_id===state.series);
   let html=intro(isCatalog?'THE DATA BEHIND THE PICTURE':domain?'CURRENT CONDITIONS':'THE BIG PICTURE',
     isCatalog?'Every indicator, with its source.':domain?'What is changing in '+domain[0].toLowerCase()+'?':'What stands out in the latest market data?',
     isCatalog?'Find the measures, definitions, and source links behind Mosaic Income.':domain?domain[1]:'The readings that matter first, with detailed source and rule notes below.',isCatalog?'77 public-data indicators':'Six connected perspectives');
   const summaryItems=domain||isCatalog?all:catalog.indicators;
+  if(unresolvedLink)html+=notice('The linked indicator is not available in this view. Select another indicator below.');
   html+=answerPanel(riskAnswer(summaryItems,isCatalog),latestItemDate(summaryItems));
   html+=indicatorAlertPanel(domain||isCatalog?all:catalog.indicators);
   if(domain)html+=notice(domain[2],true);
@@ -205,7 +223,7 @@ async function indicatorDetail(i){
   const data=await load(`series/${i.series_id}`),points=clip(data.points,state.years),o=obs(i),e=estimate(i),fresh=o.status==='fresh',isSP500=i.series_id==='SP500',sp500Level=isSP500?latestSP500Level(data):null;
   const threshold=i.rule?[{type:'line',xref:'paper',x0:0,x1:1,y0:i.rule[1],y1:i.rule[1],line:{color:'#c38b37',dash:'dot',width:1.5}}]:[];
   const chartFinding=isSP500?'S&P 500 growth over 12 months'+(fresh&&i.direction.label==='Falling'?' slowed':fresh&&i.direction.label==='Rising'?' strengthened':''):o.status!=='fresh'?i.name+' history · '+o.status:o.watch==='Watch'?i.name+' is outside its watch condition':i.rule?i.name+' remains within its watch range':i.name+' · latest reading '+valueWithUnit(o.value??e?.value,i.unit);
-  return `<section class="panel" id="indicator-detail"><div class="panel-heading"><div><div class="eyebrow">INDICATOR DETAIL</div><h2>${esc(i.name)}</h2><p class="caption">${esc(i.series_id)} · ${esc(i.frequency)} · ${esc(i.provenance)}</p></div>${download('Download history',points,`${i.series_id}-history.csv`)}</div>${e?notice('An unofficial estimate is available using the BLS-described geometric mean for the missing October 2025 index. Watch and direction remain unavailable.',true):''}${!fresh?notice(o.detail):o.watch==='Watch'?notice(o.detail):''}<div class="grid-two"><div>${points.some(p=>p[i.series_id]!=null)?plot([line(points,i.series_id,isSP500?'12-month growth':i.name)],{title:{text:chartFinding},yaxis:{title:{text:i.unit}},shapes:threshold}):empty('No usable observations in this history window. Missing data is never replaced with a signal.')}<p class="caption">${points.length?`Displayed coverage: ${date(points[0].date)} – ${date(points.at(-1).date)}. `:''}${i.rule?`Dotted line: watch reference at ${esc(i.rule[1])} ${esc(i.unit)}.`:'No fixed warning threshold is assigned.'}</p></div><div><div class="reading">${isSP500?(sp500Level?fmt(sp500Level.SP500,0):'—'):fmt(o.value??e?.value)}</div>${e?'<p class="caption">Unofficial estimate · seasonally adjusted · BLS-described method</p>':''}<div class="reading-unit">${esc(isSP500?'index points':i.unit)} · ${date(isSP500?(sp500Level?.date||o.observed_at):o.observed_at)}</div>${isSP500&&o.value!=null?`<p class="caption">12-month growth: ${fmt(o.value,1)}%.</p>`:''}<span class="badge ${esc(o.status)}">${esc(statusLabel(o.status))}</span><div class="guidance"><strong>${esc(movement(i))}</strong><p>${esc(fresh?i.direction.explanation:'Direction is withheld while current data quality is unverified.')}</p>${fresh&&i.direction.change!=null?`<span class="caption">${fmt(i.direction.change)} ${esc(i.unit.includes('%')?'percentage points':i.unit)} · ${esc(i.direction.prior_date)} to ${esc(i.direction.current_date)}</span>`:''}</div><dl class="detail-meta"><div><dt>Observation age</dt><dd>${o.age_days==null?'Unknown':`${o.age_days} days`}</dd></div><div><dt>Source class</dt><dd>${esc(i.reliability)}</dd></div><div><dt>Retrieved</dt><dd>${date(i.retrieved)}</dd></div><div><dt>Publication / age budget</dt><dd>${i.timing.deadline?esc(i.timing.deadline):`${i.max_age_days} days`}</dd></div></dl><a href="${esc(i.source_url)}" target="_blank" rel="noopener noreferrer">View source & definition</a>${e?`<p class="caption">Estimated October 2025 index: √(${fmt(e.base.previous_value,3)} × ${fmt(e.base.next_value,3)}) = ${fmt(e.base.value,3)}. This history chart and its download retain observed data only. <a href="${esc(e.source)}" target="_blank" rel="noopener noreferrer">BLS approximation method</a></p>`:''}</div></div><details><summary>Rules, sources and interpretation</summary><div class="grid-equal source-notes"><div><strong>If rising</strong><p>${esc(i.guide.rising)}.</p><strong>If falling</strong><p>${esc(i.guide.falling)}.</p></div><div><strong>Use with care</strong><p>${esc(i.guide.caution)}</p>${i.rule?`<p>Watch condition: unrounded value ${i.rule[0]==='gt'?'greater than':'less than'} ${esc(i.rule[1])} ${esc(i.unit)}.</p><a href="${esc(i.rule_source[1])}" target="_blank" rel="noopener noreferrer">${esc(i.rule_source[0])}</a><p>${esc(i.rule_source[2])}</p>`:''}</div></div>${i.error?notice(i.error):''}${i.warnings.map(v=>notice(v)).join('')}</details></section>`;
+  return `<section class="panel" id="indicator-detail"><div class="panel-heading"><div><div class="eyebrow">INDICATOR DETAIL</div><h2 tabindex="-1">${esc(i.name)}</h2><p class="caption">${esc(i.series_id)} · ${esc(i.frequency)} · ${esc(i.provenance)}</p></div>${download('Download history',points,`${i.series_id}-history.csv`)}</div>${e?notice('An unofficial estimate is available using the BLS-described geometric mean for the missing October 2025 index. Watch and direction remain unavailable.',true):''}${!fresh?notice(o.detail):o.watch==='Watch'?notice(o.detail):''}<div class="grid-two"><div>${points.some(p=>p[i.series_id]!=null)?plot([line(points,i.series_id,isSP500?'12-month growth':i.name)],{title:{text:chartFinding},yaxis:{title:{text:i.unit}},shapes:threshold}):empty('No usable observations in this history window. Missing data is never replaced with a signal.')}<p class="caption">${points.length?`Displayed coverage: ${date(points[0].date)} – ${date(points.at(-1).date)}. `:''}${i.rule?`Dotted line: watch reference at ${esc(i.rule[1])} ${esc(i.unit)}.`:'No fixed warning threshold is assigned.'}</p></div><div><div class="reading">${isSP500?(sp500Level?fmt(sp500Level.SP500,0):'—'):fmt(o.value??e?.value)}</div>${e?'<p class="caption">Unofficial estimate · seasonally adjusted · BLS-described method</p>':''}<div class="reading-unit">${esc(isSP500?'index points':i.unit)} · ${date(isSP500?(sp500Level?.date||o.observed_at):o.observed_at)}</div>${isSP500&&o.value!=null?`<p class="caption">12-month growth: ${fmt(o.value,1)}%.</p>`:''}<span class="badge ${esc(o.status)}">${esc(statusLabel(o.status))}</span><div class="guidance"><strong>${esc(movement(i))}</strong><p>${esc(fresh?i.direction.explanation:'Direction is withheld while current data quality is unverified.')}</p>${fresh&&i.direction.change!=null?`<span class="caption">${fmt(i.direction.change)} ${esc(i.unit.includes('%')?'percentage points':i.unit)} · ${esc(i.direction.prior_date)} to ${esc(i.direction.current_date)}</span>`:''}</div><dl class="detail-meta"><div><dt>Observation age</dt><dd>${o.age_days==null?'Unknown':`${o.age_days} days`}</dd></div><div><dt>Source class</dt><dd>${esc(i.reliability)}</dd></div><div><dt>Retrieved</dt><dd>${date(i.retrieved)}</dd></div><div><dt>Publication / age budget</dt><dd>${i.timing.deadline?esc(i.timing.deadline):`${i.max_age_days} days`}</dd></div></dl><a href="${esc(i.source_url)}" target="_blank" rel="noopener noreferrer">View source & definition</a>${e?`<p class="caption">Estimated October 2025 index: √(${fmt(e.base.previous_value,3)} × ${fmt(e.base.next_value,3)}) = ${fmt(e.base.value,3)}. This history chart and its download retain observed data only. <a href="${esc(e.source)}" target="_blank" rel="noopener noreferrer">BLS approximation method</a></p>`:''}</div></div><details><summary>Rules, sources and interpretation</summary><div class="grid-equal source-notes"><div><strong>If rising</strong><p>${esc(i.guide.rising)}.</p><strong>If falling</strong><p>${esc(i.guide.falling)}.</p></div><div><strong>Use with care</strong><p>${esc(i.guide.caution)}</p>${i.rule?`<p>Watch condition: unrounded value ${i.rule[0]==='gt'?'greater than':'less than'} ${esc(i.rule[1])} ${esc(i.unit)}.</p><a href="${esc(i.rule_source[1])}" target="_blank" rel="noopener noreferrer">${esc(i.rule_source[0])}</a><p>${esc(i.rule_source[2])}</p>`:''}</div></div>${i.error?notice(i.error):''}${i.warnings.map(v=>notice(v)).join('')}</details></section>`;
 }
 
 function cpiCoverageNotice(data){
@@ -241,6 +259,27 @@ function cpiCoverageNotice(data){
     return '<li><strong>'+esc(gap.label)+'</strong>: '+esc(span+exact)+'.</li>';
   }).join('')+'</ul></details>':'';
   return '<div class="notice'+(gaps.length?'':' info')+'" data-cpi-coverage><p>'+esc(text)+'</p>'+detail+'</div>';
+}
+
+function breadthPanel(data,snapshot){
+  const result=inflationBreadth(data.indexes,data.groups,state.months),rows=clip(result.rows,state.years);
+  const last=rows.at(-1),status=breadthStatus(last,snapshot,data.retrieved);
+  let finding='Inflation breadth is unavailable in this window.';
+  if(last&&status==='unavailable')finding='Inflation breadth is unavailable for '+month(last.date)+'.';
+  if(last&&status!=='unavailable')finding=(status==='historical'?'Historical: ':'')+last.rising+' of 8 major CPI groups had higher prices in '+month(last.date)+'.';
+  const interval=state.months===12?'12-month':'1-month';
+  let html='<section class="panel" data-cpi-breadth><h2>'+esc(finding)+'</h2>';
+  if(result.error)html+=notice(result.error);
+  else if(last&&status==='unavailable')html+=notice(last.available+' of 8 major groups have both observed index values for this '+interval+' comparison. No latest breadth count is shown; missing periods remain blank.');
+  else if(status==='historical')html+=notice('Snapshot timing or observation age prevents verification of current conditions. The dated reading is historical.');
+  if(last&&status!=='unavailable')html+='<p>'+esc(last.rising+' rising · '+last.flat+' unchanged · '+last.falling+' falling · as of '+month(last.date))+'</p>';
+  html+='<p class="caption">BLS CPI-U major groups · '+interval+' change · unadjusted · observed only, regardless of the estimate toggle. Each group counts once; this is not its spending weight, share of individual prices, or a forecast.</p>';
+  if(rows.some(r=>r.rising!==null)){
+    html+=plot([line(rows,'rising','Groups with higher prices','#315e8e')],{yaxis:{range:[0,8],dtick:2,title:{text:'Number of groups (out of 8)'}}},false,true,'History of observed CPI breadth: number of eight groups with rising prices');
+    html+='<p class="caption">Blank segments lack a full common-period comparison. Monthly changes reflect seasonality; historical values use the latest retrieved index vintage, not an as-published archive.</p>';
+  }else html+=empty('No complete eight-group comparison in this history window.');
+  if(rows.length)html+='<div class="download-row">'+download('Download observed breadth history',rows,'cpi-observed-breadth.csv')+'</div>';
+  return html+'<p class="caption"><a href="https://www.bls.gov/cpi/questions-and-answers.htm" target="_blank" rel="noopener noreferrer">BLS CPI group definitions</a> · Source: '+esc(data.source||'BLS CPI-U via FRED')+' · Retrieved: '+esc(data.retrieved||'Unavailable')+'</p></section>';
 }
 
 async function macroView(){
@@ -288,6 +327,7 @@ async function macroView(){
       ? `${leader.name} has the highest selected ${state.months}-month inflation rate at ${fmt(leader.reading.value)}%.`
       : 'No selected CPI series has a usable latest reading.';
     html+=`<section class="panel"><h2>${esc(comparisonFinding)}</h2><p class="caption">Each series uses its latest available ${state.months}-month reading; dates can differ when source observations are missing.</p><div class="toolbar">${choices.map(k=>`<label class="check"><input type="checkbox" data-cpi-series="${esc(k)}" ${state.cpiSeries.includes(k)?'checked':''}>${esc(k)}</label>`).join('')}</div>${keysHtml(state.cpiSeries)}${state.cpiSeries.length?plot(state.cpiSeries.map((k,n)=>cpiLine(rates,k,palette[n%palette.length])),{title:{text:comparisonFinding},yaxis:{title:{text:`${state.months}-month change (%)`}}}):empty('Select at least one component to compare.')}</section>`;
+    html+=breadthPanel(d,data);
     html+=macroTable(rates,'CPI component changes (%)','cpi-rates.csv');
     if(approximations?.indexes?.length)html+=`<div class="download-row">${download('Download approximated indexes and sources',approximations.indexes,'cpi-approximated-indexes.csv')}</div>`;
     html+=`<section class="panel source-notes"><h2>How the estimates work</h2><p>Price-updated December relative-importance weights are applied to unadjusted indexes. Intervals spanning an annual basket change are calculated in separate segments. Rounded weights and indexes leave a residual; it is never normalized away. The optional approximation fills only the documented October 2025 gap when both adjacent indexes exist. Original observations are preserved. Resulting percent changes are unofficial estimates, not published BLS rates. Other missing months stay blank.</p><p>Verified weight years: ${Object.keys(d.weights).join(', ')}. Each basket expires after one year. Monthly changes contain seasonality and are not annualized. CPI is not the Federal Reserve’s PCE inflation target.</p><a href="https://www.bls.gov/cpi/tables/relative-importance/" target="_blank" rel="noopener noreferrer">BLS relative-importance tables</a></section>`;
@@ -677,16 +717,53 @@ async function render(){
     if(current!==task)return;
     $('#content').innerHTML=html;
     $('#snapshot-status').innerHTML=['history','portfolio','compare','method','health','jst','cycles'].includes(state.view)?'':expiry(catalog)?notice('The current-data snapshot is overdue. Previously retrieved readings remain visible; watch conditions and direction are withheld. Historical tools still work.'):catalog.mode==='offline'?notice('Current feeds are not connected yet. Historical cases and portfolio tools use verified bundled data.'): `<div class="snapshot">Data snapshot retrieved ${esc(date(catalog.generated))} <button id="reload" style="margin-left:10px;font-size:.75rem;min-height:30px;padding:3px 9px">Check for update</button></div>`;
+    let focusTarget=null;
+    if(pendingFocus){
+      const target=pendingFocus==='detail'?$('#indicator-detail h2')||$('#content h1'):$('#content h1');
+      pendingFocus=null;
+      if(target&&!$('#main').inert){
+        focusTarget=target;target.setAttribute('tabindex','-1');
+        target.focus({preventScroll:true});target.scrollIntoView({block:'start'});
+      }
+    }
     for(const p of plots){if(current!==task)break;const el=document.getElementById(p.id);if(el?.closest('details:not([open])'))continue;await mountPlot(p);}
+    // Plotly may increase the height of charts above the detail after initial
+    // focus. Keep the browsed heading visible unless the person moved focus.
+    if(current===task&&focusTarget&&document.activeElement===focusTarget)focusTarget.scrollIntoView({block:'start'});
   }catch(e){if(current===task)$('#content').innerHTML=notice(e.message)+`<button id="retry">Try again</button>`;if(!(e instanceof ReleaseMismatch))console.error(e);}
   finally{rendering=false;if(rerender){rerender=false;render();}}
 }
-function navigate(view,extra={}){if(!state.yearsCustomized)state.years=view==='cpi'?20:5;state.view=view;state.filter='All';state.search='';state.series=null;Object.assign(state,extra);const u=new URL(location.href);u.search='';u.searchParams.set('view',view);if(state.regime&&view==='history')u.searchParams.set('regime',state.regime);history.pushState({},'',u);$('#sidebar').classList.remove('open');$('#menu-toggle').setAttribute('aria-expanded','false');window.scrollTo(0,0);render();}
+function setMenu(open,restoreFocus=false){
+  const show=open&&mobileNavigation.matches;
+  $('#sidebar').classList.toggle('open',show);
+  $('#menu-toggle').setAttribute('aria-expanded',String(show));
+  $('#menu-backdrop').hidden=!show;
+  $('#main').inert=show;
+  if(show){
+    const target=$('#navigation [aria-current="page"]')||$('#navigation a');
+    const group=target?.closest('details');if(group)group.open=true;
+    target?.focus();
+  }
+  else if(restoreFocus&&mobileNavigation.matches)$('#menu-toggle').focus();
+}
+function navigate(query){
+  const route=readRoute(query,names,aliases,{inheritedYears:state.yearsCustomized?state.years:null,inheritedRegime:state.regime});
+  Object.assign(state,route,{filter:'All',search:''});
+  history.pushState({},'',routeSearch(state));
+  setMenu(false);
+  $('#main').focus({preventScroll:true});
+  pendingFocus=route.series?'detail':'heading';
+  window.scrollTo(0,0);
+  render();
+}
 document.addEventListener('toggle',e=>{if(e.target?.tagName!=='DETAILS'||!e.target.open)return;for(const p of plots){const el=document.getElementById(p.id);if(el&&e.target.contains(el))mountPlot(p);}},true);
 document.addEventListener('click',e=>{
-  const a=e.target.closest('a[href^="?view="]');if(a&&!e.metaKey&&!e.ctrlKey){e.preventDefault();navigate(new URL(a.href).searchParams.get('view'));return;}
+  const a=e.target.closest('a[href^="?view="]');if(a&&isPlainLinkClick(e)&&!a.target&&!a.hasAttribute('download')){e.preventDefault();navigate(new URL(a.href).search);return;}
   const downloadButton=e.target.closest('[data-download]');if(downloadButton){const d=downloads.get(downloadButton.dataset.download);if(d){const url=URL.createObjectURL(new Blob([toCSV(d.rows)],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=d.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}return;}
-  const row=e.target.closest('[data-series]');if(row){state.series=row.dataset.series;const u=new URL(location.href);u.searchParams.set('series',state.series);history.replaceState({},'',u);render();return;}
+  const row=e.target.closest('[data-series]');
+  if(row&&!e.target.closest('a,input,select,textarea')&&(!e.target.closest('button')||e.target.closest('button[data-series]'))){
+    state.series=row.dataset.series;history.replaceState({},'',routeSearch(state));pendingFocus='detail';render();return;
+  }
   const filter=e.target.closest('[data-filter]');if(filter){state.filter=filter.dataset.filter;render();return;}
   const months=e.target.closest('[data-months]');if(months){state.months=Number(months.dataset.months);render();return;}
   const scenario=e.target.closest('[data-scenario]');if(scenario){state.scenario=Number(scenario.dataset.scenario);render();return;}
@@ -694,10 +771,10 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('change',e=>{
   const t=e.target;
-  if(t.id==='history'){state.yearsCustomized=true;state.years=Number(t.value);const u=new URL(location.href);u.searchParams.set('years',state.years);history.replaceState({},'',u);}
+  if(t.id==='history'){state.yearsCustomized=true;state.years=Number(t.value);history.replaceState({},'',routeSearch({...state,series:new URLSearchParams(location.search).get('series')}));}
   else if(t.id==='search')state.search=t.value;
   else if(t.id==='details')state.details=t.checked;
-  else if(t.id==='regime'){state.regime=t.value;const u=new URL(location.href);u.searchParams.set('regime',t.value);history.replaceState({},'',u);}
+  else if(t.id==='regime'){state.regime=t.value;history.replaceState({},'',routeSearch(state));}
   else if(t.id==='pre-only')state.pre=t.checked;
   else if(t.id==='cpi-approximate')state.cpiApproximate=t.checked;
   else if(t.id==='macro-recent')state.macroRecent=t.checked;
@@ -710,10 +787,20 @@ document.addEventListener('change',e=>{
   else return;
   render();
 });
-$('#menu-toggle').addEventListener('click',()=>{const open=$('#sidebar').classList.toggle('open');$('#menu-toggle').setAttribute('aria-expanded',open);});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#sidebar').classList.remove('open');$('#menu-toggle').setAttribute('aria-expanded','false');}});
-window.addEventListener('popstate',()=>{const p=new URLSearchParams(location.search);state.view=aliases[p.get('view')]||p.get('view')||'overview';state.regime=p.get('regime')||state.regime;state.series=p.get('series');state.yearsCustomized=p.has('years');state.years=Number(p.get('years')??(state.view==='cpi'?20:5));render();});
+$('#menu-toggle').addEventListener('click',()=>{const open=$('#sidebar').classList.contains('open');setMenu(!open,open);});
+$('#menu-backdrop').addEventListener('click',()=>setMenu(false,true));
+mobileNavigation.addEventListener('change',()=>setMenu(false));
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&$('#sidebar').classList.contains('open')){e.preventDefault();setMenu(false,true);}
+});
+window.addEventListener('popstate',()=>{
+  const route=readRoute(location.search,names,aliases);
+  Object.assign(state,route,{filter:'All',search:''});
+  setMenu(false);
+  pendingFocus=route.series?'detail':'heading';
+  render();
+});
 $('#year').textContent=new Date().getFullYear();
-try{catalog=await load('catalog');if(!names[state.view])state.view='overview';await render();}catch(e){$('#content').innerHTML=notice('The explorer could not load its data. Please reload or try again later.');console.error(e);}
+try{catalog=await load('catalog');await render();}catch(e){$('#content').innerHTML=notice('The explorer could not load its data. Please reload or try again later.');console.error(e);}
 let lastFreshnessStamp=catalog?`${new Date().toISOString().slice(0,10)}:${expiry(catalog)}`:'';
 setInterval(()=>{if(!catalog)return;const stamp=`${new Date().toISOString().slice(0,10)}:${expiry(catalog)}`;if(stamp!==lastFreshnessStamp){lastFreshnessStamp=stamp;render();}},60000);

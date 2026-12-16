@@ -28,3 +28,35 @@ Freshness uses operational 210-day budgets for FHFA/BIS quarterly and 180 days f
 
 ## Source qualification and tests
 Direct downloads verified Dec 15, 2026: FHFA outstanding/new archives, dictionary, both CFPB national data downloads, BIS CSV; an initial FHFA performance archive request returned HTTP 503; the follow-up verified bytes and includes that source with independent fail-closed freshness and schema checks. Release context inventory marker 2 requires the two additional metrics; marker 1 remains readable for existing releases. Synthetic parser tests cover scope, duplicates, malformed schema, future periods, suppressed cells, partial countries, gaps and distinction between count/balance weighting. Browser fixtures are intentionally synthetic and exercise dates, warnings, history dropdown, payment calculator, and mobile width. No live production numbers are fabricated. No raw loan-level records or workbook files are published.
+
+## 4. CPI breadth — common-period observed group coverage
+
+The CPI panel includes an unweighted breadth series across the eight BLS major
+CPI-U expenditure groups (food and beverages, housing, apparel, transportation,
+medical care, recreation, education and communication, and other goods and
+services). [BLS CPI FAQ](https://www.bls.gov/cpi/questions-and-answers.htm),
+consulted 2026-12-15; definitions also appear in the [CPI overview](https://www.bls.gov/cpi/overview.htm).
+The existing BLS via FRED index inventory is reused; no download, API key or
+storage is added. Compare positive, finite original indexes at the selected
+calendar month and exactly one or twelve months before; all eight groups must
+have both values. A group is rising if its current index exceeds its base,
+unchanged if equal, otherwise falling. Missing calendar periods, invalid values,
+and incomplete comparisons never give breadth counts. Report available group
+count and leave rising/unchanged/falling blank in the download. No interpolated
+index is allowed, including the October 2025 gap. No partial denominator,
+basket weight, aggregation of overlapping subgroups, seasonal adjustment,
+official diffusion index, or predictive interpretation is implied. Dates are
+reference periods, not release dates; history uses the latest retrieved
+vintage and may change after source revisions.
+
+Source-evidence recheck on 2026-12-15: checked-in macro snapshot dated
+2026-11-29T21:13:17.399884+00:00, retrieval 2026-11-29T21:14:31+00:00,
+SHA-256 `b511d1859b982fd5820e47600bb21ac06d3dd3f5f07b2de157e9668c14d80f53`
+matches `web/data/manifest.json`. Source label BLS CPI-U via FRED, unadjusted
+monthly indexes; no recorded CPI errors. The exact calculation finds 8 of 8
+rising for September 2026 year-over-year, October 2026 year-over-year is
+unavailable because the October 2025 base is missing, and October 2026
+one-month change is 7 rising, 0 unchanged, 1 falling. This verifies the
+historical fixture, not current production. A production HTTP request in this
+workspace returned 403, so new production coverage remains unverified.
+No existing freshness thresholds or checks are changed.
