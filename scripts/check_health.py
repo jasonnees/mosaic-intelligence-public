@@ -26,6 +26,7 @@ from treasury_curve import validate_curve_context, assess_curve_context, SPECS
 from corporate_valuation import validate_valuation
 from release_paths import release_companions, release_id_for
 from twse_valuation import validate_twse, assess_twse
+from implied_erp import validate_erp, assess_erp
 EXPECTED_FEEDS = 77
 MIN_LIVE_FEEDS = 65
 MAX_SNAPSHOT_HOURS = 36
@@ -275,8 +276,13 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
         len(twse_markers) == 2 and all(type(v) is int and v == 1 for v in twse_markers))
     if twse_markers:
         expected.add('twse-valuation.json')
+    erp_markers = [obj.get('implied_erp_schema') for obj in (manifest, catalog or {}) if 'implied_erp_schema' in obj]
+    erp_valid = (not erp_markers and (not isinstance(files, dict) or 'implied-erp.json' not in files)) or (
+        len(erp_markers) == 2 and all(type(v) is int and v == 1 for v in erp_markers))
+    if erp_markers:
+        expected.add('implied-erp.json')
     valid = isinstance(files, dict) and len(files) <= 200 and all(safe_path(p) and isinstance(h, str) and re.fullmatch(r'[0-9a-f]{64}', h) for p, h in files.items())
-    valid = valid and version_valid and curve_version_valid and valuation_valid and twse_valid and expected <= set(files)
+    valid = valid and version_valid and curve_version_valid and valuation_valid and twse_valid and erp_valid and expected <= set(files)
     report.add(scope + '.manifest.coverage', 'PASS' if valid else 'FAIL',
                'Manifest lists every required data file with a SHA-256 digest',
                {'expected_files': len(expected), 'listed_files': len(files) if isinstance(files, dict) else 0})
@@ -402,6 +408,21 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                        state, alert=state['status'] in ('unavailable','late') or bool(state['missing_listings']))
         except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
             report.add(scope + '.context.twse-valuation', 'FAIL', 'TWSE local listings match release and official source schema')
+    if 'implied-erp.json' in files:
+        try:
+            raw = read('implied-erp.json')
+            if hashlib.sha256(raw).hexdigest() != files['implied-erp.json']:
+                raise ValueError('ERP context changed during validation')
+            payload = json.loads(raw)
+            validate_erp(payload, report.now, manifest['generated'])
+            report.add(scope + '.context.implied-erp', 'PASS', 'Published ERP model history matches release and source schema')
+            state = assess_erp(payload, report.now)
+            report.add(scope + '.context_freshness.implied-erp',
+                       'PASS' if state['status'] == 'within_window' else 'WARN',
+                       'ERP model age and coverage; not an observed return', state,
+                       alert=state['status'] != 'within_window')
+        except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
+            report.add(scope + '.context.implied-erp', 'FAIL', 'Published ERP model history matches release and source schema')
     if catalog and ids:
         malformed = []
         for item in catalog['indicators']:

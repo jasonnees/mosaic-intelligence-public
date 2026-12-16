@@ -197,20 +197,23 @@ def test_offline_export_writes_valid_macro_json_and_manifest_hash(tmp_path):
     canonical = {name for name in manifest['files'] if not name.startswith('releases/')}
     independent = {'catalog.json', 'history.json', 'portfolio.json'}
     assert independent <= canonical
-    assert len(canonical) == 87
+    assert len(canonical) == 88
     companions = canonical - independent
-    assert len(companions) == 84
+    assert len(companions) == 85
     twse = json.loads((output / 'twse-valuation.json').read_text())
     assert twse['generated'] == manifest['generated'] and twse['error']
     assert twse['trading_date'] is None and twse['source_sha256'] is None
     assert all(not row['listed'] for row in twse['listings'])
     assert manifest['twse_valuation_schema'] == json.loads((output / 'catalog.json').read_text())['twse_valuation_schema'] == 1
+    erp = json.loads((output / 'implied-erp.json').read_text())
+    assert erp['generated'] == manifest['generated'] and erp['error'] and erp['points'] == []
+    assert manifest['implied_erp_schema'] == json.loads((output / 'catalog.json').read_text())['implied_erp_schema'] == 1
     for name in companions:
         alias = f'releases/{release_id}/{name}'
         assert (output / alias).read_bytes() == (output / name).read_bytes()
         assert manifest['files'][alias] == manifest['files'][name]
     assert set(manifest['files']) == canonical | {f'releases/{release_id}/{name}' for name in companions}
-    assert len(manifest['files']) == 171  # below the existing 200-file health gate
+    assert len(manifest['files']) == 173  # below the existing 200-file health gate
 
 
 def test_source_timeout_retries_once_then_returns_response(monkeypatch):

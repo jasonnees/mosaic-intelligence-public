@@ -9,7 +9,7 @@ async function mockTwse(page,{missing=false,late=false,mismatch=false,malformed=
   const trading=session.toISOString().slice(0,10),retrieved=invalidRetrieved?new Date(Date.now()+2*86400000).toISOString():generated;
   await page.route('**/data/catalog.json',async route=>{
     const res=await route.fetch(),catalog=await res.json();
-    catalog.release_id=releaseId;catalog.generated=generated;catalog.expires=new Date(Date.now()+3600000).toISOString();catalog.twse_valuation_schema=1;
+    catalog.release_id=releaseId;catalog.generated=generated;catalog.expires=new Date(Date.now()+3600000).toISOString();catalog.twse_valuation_schema=1;delete catalog.implied_erp_schema;
     await route.fulfill({response:res,json:catalog});
   });
   await page.route('**/data/releases/'+releaseId+'/twse-valuation.json',route=>route.fulfill({json:{

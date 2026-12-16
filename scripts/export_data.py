@@ -42,6 +42,7 @@ def export(output, offline=False):
     from treasury_curve import build_curve_context, validate_curve_context
     from corporate_valuation import valuation_context, validate_valuation
     from twse_valuation import build_twse, validate_twse
+    from implied_erp import build_erp, validate_erp
     now = datetime.now(timezone.utc)
     generated = now.isoformat()
     release_id = release_id_for(generated)
@@ -73,7 +74,7 @@ def export(output, offline=False):
             print(f'Prepared {n + 1}/{len(INDICATORS)} indicators', flush=True)
     write(output / 'catalog.json', {'schema': 1, 'generated': generated, 'release_id': release_id,
           'expires': (now + timedelta(hours=36)).isoformat(),
-          'mode': 'offline' if offline else 'scheduled', 'research_context_schema': 2, 'treasury_curve_schema': 1, 'corporate_valuation_schema': 1, 'twse_valuation_schema': 1, 'domains': DOMAINS, 'indicators': indicators})
+          'mode': 'offline' if offline else 'scheduled', 'research_context_schema': 2, 'treasury_curve_schema': 1, 'corporate_valuation_schema': 1, 'twse_valuation_schema': 1, 'implied_erp_schema': 1, 'domains': DOMAINS, 'indicators': indicators})
     data = history.load_history()
     cases = []
     for regime in REGIMES:
@@ -130,10 +131,13 @@ def export(output, offline=False):
     twse = build_twse(now, offline=offline)
     validate_twse(twse, datetime.now(timezone.utc), generated)
     write(output / 'twse-valuation.json', twse)
+    erp = build_erp(now, offline=offline)
+    validate_erp(erp, datetime.now(timezone.utc), generated)
+    write(output / 'implied-erp.json', erp)
     # Keep canonical endpoints for the existing browser and independent monitor.
     # The staging directory holds only this generation; copy bytes, don't reserialize.
     canonical = {'macro.json', 'macro-watch.json', 'household-stress.json',
-                 'global-sovereign.json', 'treasury-curve.json', 'corporate-valuation.json', 'twse-valuation.json',
+                 'global-sovereign.json', 'treasury-curve.json', 'corporate-valuation.json', 'twse-valuation.json', 'implied-erp.json',
                  *[f'series/{item.series_id}.json' for item in INDICATORS]}
     for source, target in release_companions(canonical, release_id).items():
         destination = output / target
@@ -145,6 +149,7 @@ def export(output, offline=False):
                 'treasury_curve_schema': 1,
                 'corporate_valuation_schema': 1,
                 'twse_valuation_schema': 1,
+                'implied_erp_schema': 1,
                 'macro_watch_sources_current': sum(s.get('status') == 'current' for s in macro_watch['sources']),
                 'macro_watch_sources_total': len(macro_watch['sources']),
                 'files': {str(p.relative_to(output)): hashlib.sha256(p.read_bytes()).hexdigest()
