@@ -1,10 +1,12 @@
+import {createHash} from 'node:crypto';
 import {test,expect,openView} from './fixtures.mjs';
 import {syntheticContextMarkers} from './synthetic-catalog.mjs';
 import {ERP_METADATA} from '../../web/js/implied-erp.js';
 
 const ids=['NCBCEPNW','NCBCMDPNWMV','NCBCMDPMVCE'];
-async function mockValuation(page,{status='current',empty=false,mismatch=false,complete=false,gap=false,erp=null}={}){
+async function mockValuation(page,{status='current',empty=false,mismatch=false,complete=false,gap=false,erp=null,addressed=false,malformed=false}={}){
   const generated=new Date().toISOString();
+  const releaseId=addressed?createHash('sha256').update(generated).digest('hex'):null;
   const recent=new Date();recent.setUTCDate(recent.getUTCDate()-30);
   const historical=new Date(recent);historical.setUTCFullYear(historical.getUTCFullYear()-2);
   const quarterEnd=new Date(Date.UTC(recent.getUTCFullYear(),Math.floor(recent.getUTCMonth()/3)*3,0));
@@ -15,6 +17,7 @@ async function mockValuation(page,{status='current',empty=false,mismatch=false,c
   await page.route('**/data/catalog.json',async route=>{
     const res=await route.fetch(),catalog=await res.json();
     delete catalog.release_id;catalog.generated=generated;catalog.expires=new Date(Date.now()+3600000).toISOString();
+    if(addressed)catalog.release_id=releaseId;
     syntheticContextMarkers(catalog,{corporate_valuation_schema:1,...(erp?{implied_erp_schema:1}:{})});
     await route.fulfill({response:res,json:catalog});
   });
@@ -30,14 +33,15 @@ async function mockValuation(page,{status='current',empty=false,mismatch=false,c
       points,retrieved:generated,source_sha256:'a'.repeat(64),error:null
     }}));
   }
-  await page.route('**/data/corporate-valuation.json',route=>route.fulfill({json:{
-    schema:1,generated:mismatch?new Date(Date.now()-86400000).toISOString():generated,
+  await page.route(url=>/^\/data\/(?:releases\/[a-f0-9]{64}\/)?corporate-valuation\.json$/.test(url.pathname),route=>route.fulfill({json:{
+    schema:malformed?2:1,generated:mismatch?new Date(Date.now()-86400000).toISOString():generated,
     method:'Synthetic browser fixture. Not a public-stock P/E.',
     metrics:ids.map((id,i)=>({id,name:['Market equity / net worth','Debt / net worth','Debt / market equity'][i],
       unit:i===2?'% of market equity':'% of net worth',denominator:'Synthetic only',publisher:'Fixture',
       status:empty?'unavailable':i===0?status:'current',latest_observation:empty?null:latest,freshness_budget_days:210,
       points:empty?[]:series(i),retrieved:generated}))
   }}));
+  return releaseId;
 }
 test('Corporate valuation shows dated balance-sheet ratios and honors history',async ({page},testInfo)=>{
   await mockValuation(page);
@@ -73,14 +77,34 @@ test('Unavailable and mismatched snapshots do not invent ratios',async ({page})=
   await expect(archive.locator('.notice')).toContainText('not a current market valuation');
   await expect(archive.getByRole('row').filter({hasText:'Jan 5, 2026'})).toContainText('34.22');
   await page.unrouteAll({behavior:'wait'});
-  await mockValuation(page,{mismatch:true});
+  const paths=[];
+  page.on('request',request=>{
+    const path=new URL(request.url()).pathname;
+    if(path.startsWith('/data/'))paths.push(path);
+  });
+  const releaseId=await mockValuation(page,{mismatch:true,addressed:true});
+  await page.goto('/?view=valuation');
+  await expect(page.getByText('Checking the latest release once in a moment.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Try again',exact:true})).toBeVisible();
+  await expect(page.locator('#content .notice')).toContainText('different snapshot releases');
+  await expect(page.locator('#content .chart')).toHaveCount(0);
+  await expect(page.locator('#content .metric')).toHaveCount(0);
+  await expect(page.locator('#content .answer-panel')).toHaveCount(0);
+  await expect(archive).toHaveCount(0);
+  expect(paths.filter(path=>path==='/data/catalog.json')).toHaveLength(2);
+  expect(paths.filter(path=>path.endsWith('/corporate-valuation.json'))).toEqual(Array(2).fill('/data/releases/'+releaseId+'/corporate-valuation.json'));
+});
+
+test('Ordinary corporate schema failure preserves only the dated historical annual exhibit',async ({page})=>{
+  // A valid-generation but unsupported schema is not a retryable generation mismatch.
+  // Return HTTP 200 so browser diagnostics remain strict about actual HTTP failures.
+  await mockValuation(page,{addressed:true,malformed:true});
   await openView(page,'valuation','Corporate valuation');
-  const mismatchNotice=page.getByText('The corporate valuation snapshot could not be loaded or belongs to a different release.',{exact:true});
-  await expect(mismatchNotice).toBeVisible();
   await expect(page.locator('#content .notice').first()).toHaveText('The corporate valuation snapshot could not be loaded or belongs to a different release.');
   await expect(page.locator('#content .chart')).toHaveCount(0);
   await expect(page.locator('#content .metric')).toHaveCount(0);
   await expect(page.locator('#content .answer-panel')).toHaveCount(0);
+  const archive=page.getByRole('region',{name:'Archived U.S. aggregate earnings valuation'});
   await expect(archive).toBeVisible();
   await expect(archive.locator('.notice')).toContainText('not a current market valuation');
   await expect(archive.getByRole('row').filter({hasText:'Jan 5, 2026'})).toContainText('34.22');
@@ -125,11 +149,17 @@ test('Implied ERP distinguishes the model estimate, prior reference and known le
 test('ERP gap, stale model and mismatched release never show a current comparison',async ({page})=>{
   for(const scenario of ['gap','late','mismatch']){
     await mockValuation(page,{erp:scenario});
-    await openView(page,'valuation','Corporate valuation');
-    const panel=page.getByRole('region',{name:'Implied equity risk premium'});
-    await expect(panel.locator('.notice')).toContainText(scenario==='gap'?'historical percentile withheld':scenario==='late'?'historical, not current':'could not be verified');
-    await expect(panel.getByText('Latest monthly model estimate')).toHaveCount(0);
-    await expect(panel.getByText('Historical percentile',{exact:true})).toHaveCount(0);
+    if(scenario==='mismatch'){
+      await page.goto('/?view=valuation');await expect(page.getByRole('button',{name:'Try again',exact:true})).toBeVisible();
+      await expect(page.locator('#content .notice')).toContainText('different snapshot releases');
+      await expect(page.getByRole('region',{name:'Implied equity risk premium'})).toHaveCount(0);
+    }else{
+      await openView(page,'valuation','Corporate valuation');
+      const panel=page.getByRole('region',{name:'Implied equity risk premium'});
+      await expect(panel.locator('.notice')).toContainText(scenario==='gap'?'historical percentile withheld':'historical, not current');
+      await expect(panel.getByText('Latest monthly model estimate')).toHaveCount(0);
+      await expect(panel.getByText('Historical percentile',{exact:true})).toHaveCount(0);
+    }
     await page.unrouteAll({behavior:'wait'});
   }
 });

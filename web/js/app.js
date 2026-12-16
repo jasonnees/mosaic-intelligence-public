@@ -2,7 +2,7 @@ import {simulate, PRESETS, effectiveObservation, clip, toCSV, latestAvailableRea
 import {assessPublication} from './ecb-calendar.js';
 import {mortgageReset, contextMetricStatus, publicationCoverageLabel} from './household.js';
 import {JST_SHA256, verifiedJstAudit} from './jst-audit.js';
-import {ReleaseMismatch, verifySnapshot, fetchSnapshot} from './release-data.js';
+import {ReleaseMismatch, ViewSuperseded, ReleaseRetryBudget, RELEASE_RETRY_DELAY_MS, assertViewCurrent, settleViewLoads, requireAddressedCatalog, verifySnapshot, fetchSnapshot} from './release-data.js';
 import {readRoute, routeSearch, isPlainLinkClick} from './navigation.js';
 import {inflationBreadth,breadthStatus} from './inflation-breadth.js';
 import {MATURITIES, curveSummary} from './treasury-curve.js';
@@ -28,6 +28,8 @@ const month=v=>new Date(v).toLocaleDateString('en-US',{year:'numeric',month:'sho
 const quarter=v=>`${new Date(v).getUTCFullYear()} Q${Math.floor(new Date(v).getUTCMonth()/3)+1}`;
 const palette=['#315e8e','#5995b0','#8164a3','#d79b45','#3a8c7b','#bd6379','#7797bc','#a58c63','#64856e'];
 const cache=new Map();let catalog,task=0,plots=[],downloads=new Map(),rendering=false,rerender=false,refreshEpoch=0;
+let activeView=null,refreshing=false,addressedSeen=false;
+const retryBudget=new ReleaseRetryBudget();
 const aliases={'Overview':'overview','CPI & components':'cpi','GDP & components':'gdp','Market history':'history','Portfolio Stress Lab':'portfolio','Portfolio implications':'portfolio','Data catalog':'catalog','Equity risk':'equity','Recession & growth risk':'growth','Inflation risk':'inflation','Interest-rate risk':'rates','Credit stress':'credit','Housing conditions':'housing'};
 const names={overview:'Overview',equity:'Equity risk',valuation:'Corporate valuation',stocks:'Listed-stock valuation',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',household:'Household financial stress',sovereign:'Global sovereign debt',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
 const initialRoute=readRoute(location.search,names,aliases);
@@ -38,32 +40,55 @@ const resetInputs={balance:250000,months:300,current:3.5,index:4,margin:2.5,peri
 const mobileNavigation=window.matchMedia('(max-width: 800px)');
 let navigationView=null,pendingFocus=initialRoute.series?'detail':null;
 const overview=new Set(['SP500','VIXCLS','UNRATE','IC4WSA','A191RL1Q225SBEA','CPIAUCSL','GASREGW','DGS10','T10Y2Y','STLFSI4','NFCI','MORTGAGE30US','HOUST']);
+function rethrowViewError(e){if(e instanceof ViewSuperseded||(e instanceof ReleaseMismatch&&e.retryable))throw e;}
 async function load(name){
-  if(name!=='catalog'&&!catalog)throw new ReleaseMismatch();
-  const expected=catalog?.generated, epoch=refreshEpoch;
+  const view=activeView;
+  assertViewCurrent(view,task,refreshEpoch,catalog);
+  const expected=view.catalog.generated;
   if(cache.has(name)){
     try{return verifySnapshot(name,cache.get(name),expected);}
     catch(e){cache.delete(name);throw e;}
   }
-  const v=await fetchSnapshot(name,catalog);
-  // A refresh may finish while a previous request is still in flight.
-  if(epoch!==refreshEpoch||(name!=='catalog'&&expected!==catalog?.generated))throw new ReleaseMismatch();
+  let v;
+  try{v=await fetchSnapshot(name,view.catalog);}catch(e){assertViewCurrent(view,task,refreshEpoch,catalog);throw e;}
+  assertViewCurrent(view,task,refreshEpoch,catalog);
   cache.set(name,v);return v;
 }
-async function refreshSnapshot(){
-  const epoch=++refreshEpoch;
-  task++; cache.clear();
-  try {
-    const next=await load('catalog');
+function invalidateRelease(){
+  refreshEpoch++;task++;catalog=null;cache.clear();plots=[];downloads=new Map();
+}
+function releaseFailure(e,previous=null){
+  invalidateRelease();
+  $('#snapshot-status').innerHTML='';
+  const message=e instanceof ReleaseMismatch?e.message:previous?
+    'Update verification failed. The last verified catalog was retrieved '+date(previous.generated)+'. The latest release is unverified. Previous readings are withheld until an update can be verified.':
+    'The explorer could not load its data. Please try again.';
+  $('#content').innerHTML=notice(message)+'<button id="retry">Try again</button>';
+}
+async function refreshSnapshot({automatic=false,cause=null}={}){
+  // All catalog requests bypass the view cache. Only a verified catalog may
+  // launch a new view; an addressed session cannot downgrade to legacy URLs.
+  const previous=catalog;
+  invalidateRelease();const epoch=refreshEpoch;
+  refreshing=true;nav();
+  if(!automatic)retryBudget.reset();
+  if(cause?.reason==='catalog-pointer-mismatch')addressedSeen=true;
+  $('#snapshot-status').innerHTML='';
+  $('#content').innerHTML=automatic?notice(cause.message+' Checking the latest release once in a moment.'): '<div class="loading">Checking for an updated data snapshot…</div>';
+  try{
+    if(automatic)await new Promise(resolve=>setTimeout(resolve,RELEASE_RETRY_DELAY_MS));
     if(epoch!==refreshEpoch)return;
-    catalog=next; cache.clear(); cache.set('catalog',next); render();
+    const next=requireAddressedCatalog(await fetchSnapshot('catalog',null),addressedSeen);
+    if(epoch!==refreshEpoch)return;
+    addressedSeen=addressedSeen||Object.hasOwn(next,'release_id');
+    catalog=next;cache.set('catalog',next);refreshing=false;render();
   }catch(e){
     if(epoch!==refreshEpoch)return;
-    if(!catalog||e instanceof ReleaseMismatch){
-      catalog=null;cache.clear();$('#snapshot-status').innerHTML='';
-      $('#content').innerHTML=notice(e instanceof ReleaseMismatch?e.message:'The explorer could not load its data. Please try again.')+'<button id="retry">Try again</button>';return;
-    }
-    render();
+    refreshing=false;
+    if(retryBudget.claim(e)){void refreshSnapshot({automatic:true,cause:e});return;}
+    // A failed update may leave the old catalog's specialized panels showing
+    // current conditions. Withhold all content instead of restoring it.
+    releaseFailure(e,previous);
   }
 }
 function metric(label,value,note=''){return `<div class="metric"><div class="metric-label">${esc(label)}</div><div class="metric-value">${esc(value)}</div><div class="metric-note">${esc(note)}</div></div>`;}
@@ -143,10 +168,10 @@ function latestItemDate(items){return items.map(i=>obs(i).observed_at).filter(Bo
 async function overviewMetrics(){
   const ids=['SP500','PCEPI','UNRATE','DGS10'];
   const selected=ids.map(id=>catalog.indicators.find(i=>i.series_id===id)).filter(Boolean);
-  const values=await Promise.all(selected.map(async i=>{
+  const values=await settleViewLoads(selected.map(async i=>{
     const o=obs(i);
     if(i.series_id==='SP500'){
-      try{const d=await load('series/'+i.series_id),level=latestSP500Level(d);return metric('S&P 500 index level',level?fmt(level.SP500,0):'—',(level?'Index points':'Index level unavailable')+(o.value==null?' · 12-month change unavailable':' · '+fmt(o.value,1)+'% change over 12 months')+' · '+date(level?.date||o.observed_at));}catch(e){return metric('S&P 500 index level','—','Index level unavailable');}
+      try{const d=await load('series/'+i.series_id),level=latestSP500Level(d);return metric('S&P 500 index level',level?fmt(level.SP500,0):'—',(level?'Index points':'Index level unavailable')+(o.value==null?' · 12-month change unavailable':' · '+fmt(o.value,1)+'% change over 12 months')+' · '+date(level?.date||o.observed_at));}catch(e){rethrowViewError(e);return metric('S&P 500 index level','—','Index level unavailable');}
     }
     const label=i.series_id==='PCEPI'?'PCE inflation':i.series_id==='UNRATE'?'Unemployment rate':'10-year Treasury yield';
     const note=i.series_id==='PCEPI'?(o.watch==='Watch'?'Above the 2% reference · ':'Compared with the 2% reference · ')+date(o.observed_at):date(o.observed_at)+' · '+(o.status==='fresh'?'latest reading':'reading needs an update');
@@ -156,7 +181,7 @@ async function overviewMetrics(){
 }
 async function overviewCards(){
   const preferred={equity:'SP500',growth:'UNRATE',inflation:'PCEPI',rates:'DGS10',credit:'NFCI',housing:'MORTGAGE30US'};
-  const cards=await Promise.all(Object.entries(catalog.domains).map(async ([id,d])=>{
+  const cards=await settleViewLoads(Object.entries(catalog.domains).map(async ([id,d])=>{
     const pool=catalog.indicators.filter(i=>i.domain===id);
     const watched=pool.filter(i=>obs(i).status==='fresh'&&obs(i).watch==='Watch').sort((a,b)=>a.name.localeCompare(b.name));
     const driver=watched[0]||pool.find(i=>i.series_id===preferred[id])||pool[0];
@@ -169,11 +194,11 @@ async function overviewCards(){
       const series=await load('series/'+driver.series_id);
       points=(series.points||[]).filter(p=>Number.isFinite(p[driver.series_id]));
       if(points.length){const cutoff=new Date(Date.parse(points.at(-1).date));cutoff.setUTCFullYear(cutoff.getUTCFullYear()-3);points=points.filter(p=>Date.parse(p.date)>=cutoff.getTime());}
-    }catch(e){}
+    }catch(e){rethrowViewError(e);}
     let reading=o.value==null?'—':valueWithUnit(o.value,driver.unit,1);
     let note=date(o.observed_at)+' · '+driver.name;
     let level=null;
-    if(driver.series_id==='SP500'){try{level=latestSP500Level(await load('series/SP500'));}catch(e){}reading=level?fmt(level.SP500,0)+' index points':'Index level unavailable';note=(o.value==null?'12-month change unavailable':fmt(o.value,1)+'% change over 12 months')+' · '+date(level?.date||o.observed_at);}
+    if(driver.series_id==='SP500'){try{level=latestSP500Level(await load('series/SP500'));}catch(e){rethrowViewError(e);}reading=level?fmt(level.SP500,0)+' index points':'Index level unavailable';note=(o.value==null?'12-month change unavailable':fmt(o.value,1)+'% change over 12 months')+' · '+date(level?.date||o.observed_at);}
     const chart=points.length?plot([line(points,driver.series_id,driver.series_id==='SP500'?'12-month growth':driver.name,onWatch?'#b36d25':'#4f88a5')],{title:{text:driver.series_id==='SP500'?'S&P 500 growth over 12 months':driver.name+' recent history'},height:112,showlegend:false,margin:{t:2,r:4,b:3,l:4},hovermode:'x',xaxis:{autorange:true,showticklabels:false,showgrid:false,zeroline:false},yaxis:{showticklabels:false,showgrid:false,zeroline:false}},true):'<p class="caption">History is unavailable.</p>';
     return '<article class="domain-card"><div class="domain-card-top"><h3><a href="?view='+id+'">'+esc(d[0])+'</a></h3><span class="badge '+stateClass+'">'+stateLabel+'</span></div><p class="domain-driver">'+esc(driver.name)+'</p><strong class="domain-reading">'+esc(reading)+'</strong><p class="domain-note">'+esc(note)+'</p>'+chart+'</article>';
   }));
@@ -181,7 +206,7 @@ async function overviewCards(){
 }
 async function domainMetrics(items){
   let sp500Level=null;
-  if(items.some(i=>i.series_id==='SP500')){try{sp500Level=latestSP500Level(await load('series/SP500'));}catch(e){}}
+  if(items.some(i=>i.series_id==='SP500')){try{sp500Level=latestSP500Level(await load('series/SP500'));}catch(e){rethrowViewError(e);}}
   const ranked=[...items].sort((a,b)=>(obs(b).watch==='Watch')-(obs(a).watch==='Watch')||(obs(b).status==='fresh')-(obs(a).status==='fresh')).slice(0,4);
   return '<div class="metrics">'+ranked.map(i=>{const o=obs(i);
     if(i.series_id==='SP500')return metric('S&P 500 index level',sp500Level?fmt(sp500Level.SP500,0):'—',(sp500Level?'Index points':'Index level unavailable')+(o.value==null?' · 12-month change unavailable':' · '+fmt(o.value,1)+'% change over 12 months')+' · '+date(sp500Level?.date||o.observed_at));
@@ -212,7 +237,7 @@ async function equitySizePanel(healthOnly=false){
       html+='<p class="caption">Chart follows the History selection; table remains the latest completed-year comparison. Comparable calendar years do not imply comparable business mixes or listing structures. Lines break at missing values.</p>'+keysHtml(Object.values(EQUITY_SIZE_COUNTRIES))+(history.length?plot(Object.entries(EQUITY_SIZE_COUNTRIES).map(([cid,name],i)=>line(history,cid,name,palette[i],history.length===1?{mode:'markers'}:{})),{xaxis:{title:{text:'Calendar year'},dtick:history.length<=10?1:undefined},yaxis:{title:{text:'% of GDP'}},height:320},false,false,'Annual listed equity market capitalization relative to GDP by market'):empty('No annual periods in this selected history.'));
     }
     return html+'<p class="caption">Source: <a href="https://databank.worldbank.org/metadataglossary/world-development-indicators/series/CM.MKT.LCAP.GD.ZS" target="_blank" rel="noopener noreferrer">World Bank World Development Indicators, CM.MKT.LCAP.GD.ZS</a>, originating with the World Federation of Exchanges. <a href="https://datacatalog.worldbank.org/public-licenses#cc-by" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>. Excludes investment funds and holding-only companies; may include foreign companies exclusively listed on a domestic exchange. WDI replaced the prior S&amp;P series with WFE data in December 2015; definitions and accounting practices can differ by market. WDI annual data may be revised.</p></section>';
-  }catch(e){return heading+notice('Official WDI context unavailable, unverified, or belongs to another release.')+'</section>';}
+  }catch(e){rethrowViewError(e);return heading+notice('Official WDI context unavailable, unverified, or belongs to another release.')+'</section>';}
 }
 
 async function inventoryPanel(healthOnly=false){
@@ -240,7 +265,7 @@ async function inventoryPanel(healthOnly=false){
       html+='<details><summary>Five exact reference weeks</summary>'+table(reference.reference.map(p=>({Week:date(p.date),'Million barrels':p.value===null?null:p.value/1000})))+'</details>';
     }
     return html+'<p class="caption">Source: <a href="https://www.eia.gov/dnav/pet/hist/LeafHandler.ashx?n=PET&amp;s=WCESTUS1&amp;f=W" target="_blank" rel="noopener noreferrer">U.S. Energy Information Administration (EIA), WCESTUS1</a>. <a href="https://www.eia.gov/about/copyrights_reuse.php" target="_blank" rel="noopener noreferrer">EIA reuse terms</a>. Weekly estimates may be revised. Comparison uses EIA’s <a href="https://www.eia.gov/petroleum/supply/weekly/pdf/wpsr-methodology.pdf" target="_blank" rel="noopener noreferrer">seasonal offsets</a> of 52, 104, 157, 209 and 261 weeks. Only weeks from October 7, 2016 onward are compared because of the <a href="https://www.eia.gov/TODAYinEnergy/detail.php?id=28292" target="_blank" rel="noopener noreferrer">lease stocks definition change</a>.</p></section>';
-  }catch(e){return heading+notice('Official EIA inventory context unavailable or belongs to another release.')+'</section>';}
+  }catch(e){rethrowViewError(e);return heading+notice('Official EIA inventory context unavailable or belongs to another release.')+'</section>';}
 }
 
 async function treasuryCurvePanel(){
@@ -274,13 +299,13 @@ async function treasuryCurvePanel(){
     }
     html+='<details><summary>Source, methodology and freshness</summary><p>Each curve uses the last dated row of Treasury’s published calendar-year CSV. Prior comparison is the observation at or before the 30-day target, no more than seven days earlier. Missing maturities stay empty, and historical data never replace failed current-year retrievals. Freshness budget: seven calendar days (operational allowance, not an official publication deadline).</p><p><a href="https://home.treasury.gov/policy-issues/treasury-borrowing/interest-rate-statistics/treasury-yield-curve-methodology" target="_blank" rel="noopener noreferrer">Treasury yield curve methodology</a> · <a href="https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView" target="_blank" rel="noopener noreferrer">Treasury observations and archives</a></p>'+table(payload.sources.map(s=>({Curve:s.kind,Year:s.year,Retrieved:s.retrieved,Status:s.error?'unavailable':'Retrieved',Reason:s.error,Source:s.source_url})))+'</details></section>';
     return html;
-  }catch(e){return title+notice('The official Treasury curve context could not be verified. Existing rate indicators remain separate.')+'</section>';}
+  }catch(e){rethrowViewError(e);return title+notice('The official Treasury curve context could not be verified. Existing rate indicators remain separate.')+'</section>';}
 }
 async function treasuryHistoryPanel(){
   const title='<section class="panel" aria-label="Historical Treasury yield context"><h2>How do 10-year Treasury yields compare with history?</h2>';
   const source='<p class="caption">Sources: Federal Reserve Board, via FRED — <a href="https://fred.stlouisfed.org/series/DGS10" target="_blank" rel="noopener noreferrer">10-year nominal yield (DGS10)</a> · <a href="https://fred.stlouisfed.org/series/DFII10" target="_blank" rel="noopener noreferrer">10-year inflation-protected real yield (DFII10)</a>.</p>';
   try{
-    const payloads=await Promise.all(['DGS10','DFII10'].map(id=>load('series/'+id)));
+    const payloads=await settleViewLoads(['DGS10','DFII10'].map(id=>load('series/'+id)));
     const result=treasuryHistory(catalog,payloads);
     if(result.status!=='current')return title+notice('Historical yield comparison withheld. '+result.reason)+source+'</section>';
     const {latestDate,benchmarkStart,benchmarkEnd,n,nominal,real}=result;
@@ -290,13 +315,13 @@ async function treasuryHistoryPanel(){
     return title+'<p>Latest paired observation: <strong>'+esc(date(latestDate))+'</strong>. Benchmark: '+esc(date(benchmarkStart))+'–'+esc(date(benchmarkEnd))+' · '+n+' paired monthly observations.</p>'+
       table(rows)+'<p class="caption">A higher percentile means the yield is higher relative to its own historical observations. Yields are annualized percentages, not investment returns or forecasts.</p>'+
       '<details><summary>Comparison method</summary><p>From January 2003, each prior completed month contributes its last common reported daily observation within seven calendar days of month end. The latest observation month is excluded. Percentiles are the share of historical yields below the latest reading plus half the share tied; the two yield distributions use the same dates. Missing months, stale readings or unmatched dates invalidate the comparison; no observations are carried forward.</p></details>'+source+'</section>';
-  }catch(e){return title+notice('Historical yield comparison withheld. The series could not be verified.')+source+'</section>';}
+  }catch(e){rethrowViewError(e);return title+notice('Historical yield comparison withheld. The series could not be verified.')+source+'</section>';}
 }
 async function treasuryRegimesPanel(){
   const title='<section class="panel" aria-label="Historical Treasury curve regimes"><h2>How often has the Treasury curve been inverted?</h2>';
   const source='<p class="caption">Source: Federal Reserve Board H.15, via FRED — <a href="https://fred.stlouisfed.org/series/DGS10" target="_blank" rel="noopener noreferrer">10-year (DGS10)</a> · <a href="https://fred.stlouisfed.org/series/DGS2" target="_blank" rel="noopener noreferrer">2-year (DGS2)</a> · <a href="https://fred.stlouisfed.org/series/DGS3MO" target="_blank" rel="noopener noreferrer">3-month (DGS3MO)</a>.</p>';
   try{
-    const payloads=await Promise.all(['DGS10','DGS2','DGS3MO'].map(id=>load('series/'+id)));
+    const payloads=await settleViewLoads(['DGS10','DGS2','DGS3MO'].map(id=>load('series/'+id)));
     const r=treasuryRegimes(catalog,payloads);
     if(r.status!=='current')return title+notice('Historical curve comparison withheld. '+r.reason)+source+'</section>';
     const rows=[['10-year minus 2-year',r.two],['10-year minus 3-month',r.three]].map(([name,v])=>({
@@ -305,7 +330,7 @@ async function treasuryRegimesPanel(){
     return title+'<p>Latest matched observation: <strong>'+esc(date(r.latestDate))+'</strong>. Historical sample: '+esc(date(r.benchmarkStart))+'–'+esc(date(r.benchmarkEnd))+' · '+r.n+' matched monthly observations.</p>'+
       table(rows)+'<p class="caption">A negative slope is inverted; zero is flat. Counts describe selected historical observations, not time spent inverted, a recession probability, a forecast or an investment return.</p>'+
       '<details><summary>Curve history method</summary><p>Subtract the shorter-term nominal yield from the 10-year nominal yield, on the same date, in basis points (100 bps = 1 percentage point). From January 1982, select the last date of each month where all three yields were reported, within seven calendar days of month end. The latest observation month is excluded. Missing months, stale or unmatched latest readings invalidate the comparison; no observations are carried forward.</p></details>'+source+'</section>';
-  }catch(e){return title+notice('Historical curve comparison withheld. The series could not be verified.')+source+'</section>';}
+  }catch(e){rethrowViewError(e);return title+notice('Historical curve comparison withheld. The series could not be verified.')+source+'</section>';}
 }
 async function riskView(){
   const domain=catalog.domains[state.view],isCatalog=state.view==='catalog';
@@ -342,7 +367,7 @@ async function riskView(){
   if(!domain&&!isCatalog)html+=await overviewCards();
   html+=`<section class="panel"><div class="panel-heading"><div><h2>${isCatalog?'Indicator catalog':domain?'Domain indicators':'At a glance'}</h2><p class="caption">Select an indicator to explore its history and interpretation.</p></div>${download('Export readings',observationRows(all),'mosaic-observations.csv')}</div><div class="toolbar"><input type="search" id="search" placeholder="Search indicators or series IDs" aria-label="Search indicators" value="${esc(state.search)}"><label><input type="checkbox" id="details" ${state.details?'checked':''}> Detailed columns</label></div><div class="toolbar filters">${['All','Fresh','Needs attention','Known gaps','Watch'].map(v=>`<button data-filter="${v}" class="${state.filter===v?'active':''}" aria-pressed="${state.filter===v}">${v==='Fresh'?'Up to date':v}</button>`).join('')}</div>`;
   let sp500Level=null;
-  if(items.some(i=>i.series_id==='SP500')){try{sp500Level=latestSP500Level(await load('series/SP500'));}catch(e){}}
+  if(items.some(i=>i.series_id==='SP500')){try{sp500Level=latestSP500Level(await load('series/SP500'));}catch(e){rethrowViewError(e);}}
   if(!items.length)html+=empty('No indicators match this filter. Try another filter or search.');
   else html+=`<div class="table-wrap"><table><thead><tr><th scope="col">Indicator</th><th scope="col">Latest reading</th><th scope="col">Data status</th><th scope="col">Watch condition</th><th scope="col">Direction</th>${state.details?'<th scope="col">Observation</th><th scope="col">Source</th><th scope="col">Frequency</th><th scope="col">Interpretation / limitation</th>':''}</tr></thead><tbody>${items.map(i=>{const o=obs(i),e=estimate(i);
     const displayedValue=i.series_id==='SP500'?(sp500Level?fmt(sp500Level.SP500,0):'—'):fmt(o.value??e?.value);
@@ -541,7 +566,7 @@ function methodView(){return intro('KNOW WHAT YOU ARE LOOKING AT','Clear methods
 async function healthView(){
   const verified=catalog.indicators.filter(i=>i.live_ok===true),fresh=catalog.indicators.filter(i=>obs(i).status==='fresh'),gaps=catalog.indicators.filter(i=>obs(i).known_limitation),attention=catalog.indicators.filter(issue);
   let macroHealth='';
-  try{const macro=await load('macro-watch');const sources=(macro.sources||[]).map(s=>{const age=s.latest_observation?Math.floor((Date.now()-Date.parse(s.latest_observation+'T00:00:00Z'))/86400000):null;const observationStatus=s.status==='unavailable'||s.status==='invalid'?s.status:expiry(catalog)||age==null||!Number.isFinite(age)?'late':age<0?'invalid':age>s.freshness_budget_days?'late':'current';const publication=s.id?.startsWith('currency:')?assessPublication(s):{};const status=observationStatus==='current'&&publication.publication_status?publication.publication_status:observationStatus;return {...s,...publication,age,observationStatus,status};});const bad=sources.filter(s=>s.status!=='current');const rank={unavailable:0,invalid:1,late:2};bad.sort((x,y)=>(rank[x.status]??3)-(rank[y.status]??3));macroHealth='<section class="panel"><h2>Global Macro Watch feeds</h2>'+(bad.length?'<div class="health-card-grid">'+bad.map(s=>'<article class="health-card"><strong>'+esc(statusLabel(s.status))+' · '+esc(s.name)+'</strong><p>'+esc(s.latest_observation||'Observation unavailable')+' · '+(s.age==null?'last seen at unknown age':'last seen '+s.age+' days ago')+' · expected within '+esc(String(s.freshness_budget_days))+' days</p><p class="caption">'+esc(s.note||s.error||'Review source availability and publication timing.')+'</p></article>').join('')+'</div>':'<p>No Global Macro Watch source warnings.</p>')+'<details><summary>Domain health and source coverage ('+Object.keys(macro.domain_health||{}).length+')</summary>'+table(Object.entries(macro.domain_health||{}).map(([domain,h])=>({Domain:domain,Status:h.status,'Current sources':h.current_sources,'Sources checked':h.source_count,Quorum:h.quorum_met?'Met':'Not met',Meaning:h.meaning})))+'</details><details><summary>All source retrieval and freshness details ('+sources.length+')</summary>'+table(sources.map(s=>({Source:s.name,Publisher:s.publisher,Status:s.status,Observation:s.latest_observation,Age:s.age==null?'—':s.age+' days',Budget:s.freshness_budget_days+' days',Retrieved:s.retrieved,Notes:s.error||s.note})))+'</details></section>';}catch(e){macroHealth='<section class="panel"><h2>Global Macro Watch feeds</h2><p>Source health is unavailable because the snapshot could not be loaded.</p></section>';}
+  try{const macro=await load('macro-watch');const sources=(macro.sources||[]).map(s=>{const age=s.latest_observation?Math.floor((Date.now()-Date.parse(s.latest_observation+'T00:00:00Z'))/86400000):null;const observationStatus=s.status==='unavailable'||s.status==='invalid'?s.status:expiry(catalog)||age==null||!Number.isFinite(age)?'late':age<0?'invalid':age>s.freshness_budget_days?'late':'current';const publication=s.id?.startsWith('currency:')?assessPublication(s):{};const status=observationStatus==='current'&&publication.publication_status?publication.publication_status:observationStatus;return {...s,...publication,age,observationStatus,status};});const bad=sources.filter(s=>s.status!=='current');const rank={unavailable:0,invalid:1,late:2};bad.sort((x,y)=>(rank[x.status]??3)-(rank[y.status]??3));macroHealth='<section class="panel"><h2>Global Macro Watch feeds</h2>'+(bad.length?'<div class="health-card-grid">'+bad.map(s=>'<article class="health-card"><strong>'+esc(statusLabel(s.status))+' · '+esc(s.name)+'</strong><p>'+esc(s.latest_observation||'Observation unavailable')+' · '+(s.age==null?'last seen at unknown age':'last seen '+s.age+' days ago')+' · expected within '+esc(String(s.freshness_budget_days))+' days</p><p class="caption">'+esc(s.note||s.error||'Review source availability and publication timing.')+'</p></article>').join('')+'</div>':'<p>No Global Macro Watch source warnings.</p>')+'<details><summary>Domain health and source coverage ('+Object.keys(macro.domain_health||{}).length+')</summary>'+table(Object.entries(macro.domain_health||{}).map(([domain,h])=>({Domain:domain,Status:h.status,'Current sources':h.current_sources,'Sources checked':h.source_count,Quorum:h.quorum_met?'Met':'Not met',Meaning:h.meaning})))+'</details><details><summary>All source retrieval and freshness details ('+sources.length+')</summary>'+table(sources.map(s=>({Source:s.name,Publisher:s.publisher,Status:s.status,Observation:s.latest_observation,Age:s.age==null?'—':s.age+' days',Budget:s.freshness_budget_days+' days',Retrieved:s.retrieved,Notes:s.error||s.note})))+'</details></section>';}catch(e){rethrowViewError(e);macroHealth='<section class="panel"><h2>Global Macro Watch feeds</h2><p>Source health is unavailable because the snapshot could not be loaded.</p></section>';}
   let researchHealth='';
   if([1,2].includes(catalog.research_context_schema)){
     for(const [key,view,title] of [['household-stress','household','Household financial stress'],['global-sovereign','sovereign','Global sovereign debt']]){
@@ -549,7 +574,7 @@ async function healthView(){
         const data=await load(key);
         if(data.generated!==catalog.generated)throw new Error('Release mismatch');
         researchHealth+='<section class="panel"><h2>'+esc(title)+'</h2>'+contextWarnings(data)+'<p><a href="?view='+view+'">Open source context and limitations</a></p></section>';
-      }catch(e){researchHealth+='<section class="panel"><h2>'+esc(title)+'</h2>'+notice('Source context unavailable or belongs to another release.')+'</section>';}
+      }catch(e){rethrowViewError(e);researchHealth+='<section class="panel"><h2>'+esc(title)+'</h2>'+notice('Source context unavailable or belongs to another release.')+'</section>';}
     }
   }
   if(catalog.treasury_curve_schema===1){
@@ -561,21 +586,21 @@ async function healthView(){
         (summary.status!=='current'?notice(label+' curve: '+(summary.status==='partial'?'one or more latest maturities missing':summary.status==='late'?'past update window':'current observations unavailable')+'.'):'')+
         (summary.historyIncomplete?notice(label+' prior calendar-year history is incomplete.'):'')
       ).join('')+table(entries.map(({label,summary})=>({Curve:label,Status:summary.status,'Last observed':summary.latest?.date??null,'Prior calendar-year history':summary.historyIncomplete?'Incomplete':'Available'})))+'<p><a href="?view=rates">Open Treasury yield curves and methodology</a></p></section>';
-    }catch(e){researchHealth+=heading+notice('Treasury curve source context unavailable or belongs to another release.')+'</section>';}
+    }catch(e){rethrowViewError(e);researchHealth+=heading+notice('Treasury curve source context unavailable or belongs to another release.')+'</section>';}
   }
   if(catalog.corporate_valuation_schema===1){
     try{
       const data=await load('corporate-valuation');
       if(data.generated!==catalog.generated||data.schema!==1||data.metrics?.length!==3)throw new Error('Release mismatch');
       researchHealth+='<section class="panel"><h2>Corporate valuation</h2>'+contextWarnings(data)+'<p><a href="?view=valuation">Open source context and limitations</a></p></section>';
-    }catch(e){researchHealth+='<section class="panel"><h2>Corporate valuation</h2>'+notice('Source context unavailable or belongs to another release.')+'</section>';}
+    }catch(e){rethrowViewError(e);researchHealth+='<section class="panel"><h2>Corporate valuation</h2>'+notice('Source context unavailable or belongs to another release.')+'</section>';}
   }
   if(catalog.implied_erp_schema===1){
     const heading='<section class="panel"><h2>Implied equity risk premium</h2>';
     try{
       const data=await load('implied-erp'),result=erpSummary(data,catalog);
       researchHealth+=heading+erpWarning(result)+table([{Status:result.status,'Latest estimate':result.latest?.date??'Unavailable','Missing model months':result.missing,Retrieved:data.retrieved??'Unavailable'}])+'<p><a href="?view=valuation">Open implied risk premium history and method</a></p></section>';
-    }catch(e){researchHealth+=heading+notice('Implied ERP model history unavailable or from another release.')+'</section>';}
+    }catch(e){rethrowViewError(e);researchHealth+=heading+notice('Implied ERP model history unavailable or from another release.')+'</section>';}
   }
   if(catalog.twse_valuation_schema===1){
     const heading='<section class="panel"><h2>Taiwan-listed stock valuation</h2>';
@@ -583,7 +608,7 @@ async function healthView(){
       const data=await load('twse-valuation'),state=twseStatus(data,Date.now(),catalog.expires);
       const proof=twseProvenance(data,state);
       researchHealth+=heading+twseWarning(state)+table([{'Trading date':proof.tradingDate??'Unavailable','Status':twseLabel(state.status),'Age (Taipei days)':proof.age??'Unavailable','Expected session':'Not calendar-assessed'}])+'<p><a href="?view=stocks">Open selected Taiwan-listed valuations and methodology</a></p></section>';
-    }catch(e){researchHealth+=heading+notice('TWSE source context unavailable or belongs to another release.')+'</section>';}
+    }catch(e){rethrowViewError(e);researchHealth+=heading+notice('TWSE source context unavailable or belongs to another release.')+'</section>';}
   }
   if(catalog.wdi_equity_size_schema===1)researchHealth+=await equitySizePanel(true);
   if(catalog.commodity_inventory_schema===1)researchHealth+=await inventoryPanel(true);
@@ -620,7 +645,7 @@ function jstView(){
 
 async function cyclesView(){
   let payload=null;
-  try{payload=await load('cycles-source-audit');}catch(e){}
+  try{payload=await load('cycles-source-audit');}catch(e){rethrowViewError(e);}
   const audit=verifiedJstAudit(payload);
   const rows=[
     {Hypothesis:'Credit expansion contains information about systemic banking crises.',Test:'Replicate the published credit-growth crisis specification on its documented sample; then use it as a locked benchmark.',Result:'Not run. The calibration and empirical tests are pending.',Verdict:'Pending'},
@@ -711,7 +736,7 @@ function directLine(points,key,label,color){
 
 async function macroWatchView(){
   let data;
-  try{data=await load('macro-watch');}catch(e){return intro('GLOBAL CONDITIONS','Global Macro Watch','Monitor currency pressure, maritime disruption, and global temperature anomalies with source dates and freshness shown for every feed.')+notice(e instanceof ReleaseMismatch?e.message:'The macro-watch snapshot could not be loaded. Check the data refresh and try again.')+(e instanceof ReleaseMismatch?'<button id="retry">Try again</button>':'');}
+  try{data=await load('macro-watch');}catch(e){rethrowViewError(e);return intro('GLOBAL CONDITIONS','Global Macro Watch','Monitor currency pressure, maritime disruption, and global temperature anomalies with source dates and freshness shown for every feed.')+notice(e instanceof ReleaseMismatch?e.message:'The macro-watch snapshot could not be loaded. Check the data refresh and try again.')+(e instanceof ReleaseMismatch?'<button id="retry">Try again</button>':'');}
   const snapshotExpired=expiry(catalog);
   const sources=(data.sources||[]).map(s=>{
     const age=s.latest_observation?Math.floor((Date.now()-Date.parse(`${s.latest_observation}T00:00:00Z`))/86400000):null;
@@ -851,7 +876,7 @@ async function erpPanel(){
     }
     html+='<p class="caption">Monthly model estimate based on the S&P 500. Not a realized excess return or a Mosaic return forecast. Model output begins January 2016; earlier calendar entries are intentionally blank. The reference excludes the latest estimate and uses the prior available model history, independent of the chart history selector.</p>';
     return html+'<details><summary>Source, method and freshness</summary><p>'+esc(ERP_METADATA.method)+'</p><p>Percentile is the share of earlier model estimates below the latest, plus half the share tied. Missing months suppress the comparison. The 40-day age window is operational, not proof of the latest publication. '+esc(ERP_METADATA.cadence)+'.</p><p>'+esc(ERP_METADATA.reuse)+'</p>'+table([{Retrieved:data.retrieved??'Unavailable','Model coverage start':r.latest?'Jan 2016':'Unavailable','Latest estimate date':r.latest?.date??'Unavailable'}])+'</details>'+sources+'</section>';
-  }catch(e){return title+notice('Implied ERP model history could not be verified.')+sources+'</section>';}
+  }catch(e){rethrowViewError(e);return title+notice('Implied ERP model history could not be verified.')+sources+'</section>';}
 }
 function annualEarningsPanel(){
   const header='<section class="panel" aria-label="Archived U.S. aggregate earnings valuation"><h2>Archived U.S. aggregate earnings valuation</h2>';
@@ -872,7 +897,7 @@ async function valuationView(){
   try{
     data=await load('corporate-valuation');
     if(data.generated!==catalog.generated||data.schema!==1||data.metrics?.length!==ids.length||ids.some(id=>!data.metrics.some(m=>m.id===id)))throw new Error('Release mismatch');
-  }catch(e){return html+notice('The corporate valuation snapshot could not be loaded or belongs to a different release.')+annualEarningsPanel()+(catalog.implied_erp_schema===1?await erpPanel():'');}
+  }catch(e){rethrowViewError(e);return html+notice('The corporate valuation snapshot could not be loaded or belongs to a different release.')+annualEarningsPanel()+(catalog.implied_erp_schema===1?await erpPanel():'');}
   html+=contextWarnings(data);
   const equityNet=data.metrics.find(m=>m.id==='NCBCEPNW');
   const latest=equityNet.points?.at(-1);
@@ -901,7 +926,7 @@ async function stockValuationView(){
   if(catalog.twse_valuation_schema!==1)return html+notice('Taiwan-listed valuation data are not included in this snapshot.');
   let data,state;
   try{data=await load('twse-valuation');state=twseStatus(data,Date.now(),catalog.expires);}
-  catch(e){return html+notice('The TWSE valuation snapshot could not be verified or belongs to a different release.');}
+  catch(e){rethrowViewError(e);return html+notice('The TWSE valuation snapshot could not be verified or belongs to a different release.');}
   const proof=twseProvenance(data,state);
   html+=twseWarning(state);
   html+=answerPanel(state.status==='within_window'||state.status==='partial'?'Latest downloaded trading-day observations. The exact latest exchange session is not calendar-verified.':state.status==='late'?'The latest exchange session cannot be verified; prior readings remain visible.':'No trading-day observations are available.',proof.tradingDate);
@@ -913,7 +938,7 @@ async function stockValuationView(){
 async function householdView(){
   let data;
   let html=intro('HOUSEHOLD CONDITIONS','Household financial stress','Mortgage exposure, observed delinquency and a transparent adjustable-rate payment scenario.');
-  try{data=await load('household-stress');if(data.generated!==catalog.generated)throw new Error('Release mismatch');}catch(e){data={generated:null,metrics:[]};html+=notice(e instanceof ReleaseMismatch?e.message:'Mortgage context data could not be loaded.');}
+  try{data=await load('household-stress');if(data.generated!==catalog.generated)throw new Error('Release mismatch');}catch(e){rethrowViewError(e);data={generated:null,metrics:[]};html+=notice(e instanceof ReleaseMismatch?e.message:'Mortgage context data could not be loaded.');}
   const get=id=>data.metrics.find(m=>m.id===id);
   html+=contextWarnings(data);
   const arm=get('arm_count_share'),balance=get('arm_balance_share');
@@ -942,7 +967,7 @@ async function householdView(){
 async function sovereignView(){
   let data;
   let html=intro('SOVEREIGN CONDITIONS','Global sovereign debt','Compare general-government core debt relative to GDP using a consistent BIS definition.');
-  try{data=await load('global-sovereign');if(data.generated!==catalog.generated)throw new Error('Release mismatch');}catch(e){return html+notice(e instanceof ReleaseMismatch?e.message:'The sovereign debt snapshot could not be loaded.');}
+  try{data=await load('global-sovereign');if(data.generated!==catalog.generated)throw new Error('Release mismatch');}catch(e){rethrowViewError(e);return html+notice(e instanceof ReleaseMismatch?e.message:'The sovereign debt snapshot could not be loaded.');}
   html+=contextWarnings(data);
   const current=data.metrics.filter(m=>contextMetricStatus(m,data.generated)==='current');
   // Do not compare asynchronous quarter observations as if they were contemporaneous.
@@ -954,10 +979,11 @@ async function sovereignView(){
   return html;
 }
 async function render(){
-  if(!catalog)return;
+  nav();
+  if(refreshing||!catalog)return;
   if(rendering){rerender=true;task++;return;}
   rendering=true;
-  const current=++task;plots=[];downloads=new Map();nav();
+  const current=++task;activeView={task:current,epoch:refreshEpoch,catalog};plots=[];downloads=new Map();
   try{
     let html=state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='cycles'?await cyclesView():state.view==='health'?await healthView():state.view==='sovereign'?await sovereignView():state.view==='valuation'?await valuationView():state.view==='stocks'?await stockValuationView():state.view==='household'?await householdView():state.view==='macro'?await macroWatchView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():['cpi','gdp'].includes(state.view)?await macroView():await riskView();
     if(current!==task)return;
@@ -976,8 +1002,14 @@ async function render(){
     // Plotly may increase the height of charts above the detail after initial
     // focus. Keep the browsed heading visible unless the person moved focus.
     if(current===task&&focusTarget&&document.activeElement===focusTarget)focusTarget.scrollIntoView({block:'start'});
-  }catch(e){if(current===task){$('#content').innerHTML=notice(e.message)+`<button id="retry">Try again</button>`;if(!(e instanceof ReleaseMismatch))console.error(e);}}
-  finally{rendering=false;if(rerender){rerender=false;render();}}
+    if(current===task)retryBudget.reset();
+  }catch(e){
+    if(current===task&&!(e instanceof ViewSuperseded)){
+      if(retryBudget.claim(e))void refreshSnapshot({automatic:true,cause:e});
+      else if(e instanceof ReleaseMismatch)releaseFailure(e);
+      else{$('#content').innerHTML=notice(e.message)+'<button id="retry">Try again</button>';console.error(e);}
+    }
+  }finally{activeView=null;rendering=false;if(rerender){rerender=false;render();}}
 }
 function setMenu(open,restoreFocus=false){
   const show=open&&mobileNavigation.matches;
@@ -1013,7 +1045,7 @@ document.addEventListener('click',e=>{
   const filter=e.target.closest('[data-filter]');if(filter){state.filter=filter.dataset.filter;render();return;}
   const months=e.target.closest('[data-months]');if(months){state.months=Number(months.dataset.months);render();return;}
   const scenario=e.target.closest('[data-scenario]');if(scenario){state.scenario=Number(scenario.dataset.scenario);render();return;}
-  if(e.target.id==='reload'||e.target.id==='retry')refreshSnapshot();
+  if(e.target.id==='reload'||e.target.id==='retry')void refreshSnapshot();
 });
 document.addEventListener('change',e=>{
   const t=e.target;
@@ -1047,6 +1079,6 @@ window.addEventListener('popstate',()=>{
   render();
 });
 $('#year').textContent=new Date().getFullYear();
-try{catalog=await load('catalog');await render();}catch(e){$('#content').innerHTML=notice(e instanceof ReleaseMismatch?e.message:'The explorer could not load its data. Please reload or try again later.')+'<button id="retry">Try again</button>';if(!(e instanceof ReleaseMismatch))console.error(e);}
+await refreshSnapshot();
 let lastFreshnessStamp=catalog?`${new Date().toISOString().slice(0,10)}:${expiry(catalog)}`:'';
 setInterval(()=>{if(!catalog)return;const stamp=`${new Date().toISOString().slice(0,10)}:${expiry(catalog)}`;if(stamp!==lastFreshnessStamp){lastFreshnessStamp=stamp;render();}},60000);

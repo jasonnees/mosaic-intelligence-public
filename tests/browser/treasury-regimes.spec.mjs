@@ -1,6 +1,7 @@
 import {test,expect,openView} from './fixtures.mjs';
 
-async function mockRegimes(page,{missing=false}={}){
+async function mockRegimes(page,{missing=false,mixedOnce=false}={}){
+  let mixed=mixedOnce;
   const now=new Date(),generated=now.toISOString(),ids=['DGS10','DGS2','DGS3MO'];
   function weekdayOnOrBefore(d){
     const x=new Date(d);
@@ -26,7 +27,9 @@ async function mockRegimes(page,{missing=false}={}){
       const points=rows.map((date,index)=>({date,[id]:id==='DGS10'?3:id==='DGS2'?4:3}));
       if(missing&&id==='DGS3MO')points[0][id]=null;
       points.push({date:latest,[id]:id==='DGS10'?4:id==='DGS2'?4.25:3.5});
-      await route.fulfill({json:{series_id:id,generated,points}});
+      const generation=mixed&&id==='DGS3MO'?'2020-01-01T00:00:00Z':generated;
+      if(id==='DGS3MO')mixed=false;
+      await route.fulfill({json:{series_id:id,generated:generation,points}});
     }else{
       const response=await route.fetch(),data=await response.json();
       data.generated=generated;await route.fulfill({response,json:data});
@@ -59,4 +62,19 @@ test('A missing common month warns before explaining sources and removes all his
   const panel=page.getByRole('region',{name:'Historical Treasury curve regimes'});
   await expect(panel.locator('.notice')).toContainText((n-1)+' of '+n+' expected matched months');
   await expect(panel.getByRole('table')).toHaveCount(0);
+});
+
+
+test('A mixed curve release retries the whole view before drawing any historical context',async({page})=>{
+  const n=await mockRegimes(page,{mixedOnce:true});
+  const paths=[];page.on('request',req=>paths.push(new URL(req.url()).pathname));
+  await page.goto('/?view=rates');
+  await expect(page.getByText('Checking the latest release once in a moment.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Historical Treasury curve regimes'})).toHaveCount(0);
+  await expect(page.locator('#content .chart')).toHaveCount(0);
+  const panel=page.getByRole('region',{name:'Historical Treasury curve regimes'});
+  await expect(panel).toContainText(n+' matched monthly observations');
+  expect(paths.filter(path=>path==='/data/catalog.json')).toHaveLength(2);
+  expect(paths.filter(path=>path==='/data/series/DGS3MO.json')).toHaveLength(2);
+  await expect(page.getByRole('button',{name:'Try again',exact:true})).toHaveCount(0);
 });
