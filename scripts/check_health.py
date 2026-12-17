@@ -30,6 +30,7 @@ from release_paths import release_companions, release_id_for
 from twse_valuation import validate_twse, assess_twse
 from implied_erp import validate_erp, assess_erp
 from source_rights import WITHHELD_IDS, withheld_row, withheld_series, unmanifested_held_histories
+from nyfed_reference_rights import REFERENCE_RATE_IDS, reference_rate_rights, history_reference_rights_errors
 EXPECTED_FEEDS = 77
 MIN_LIVE_FEEDS = 65
 MAX_SNAPSHOT_HOURS = 36
@@ -110,6 +111,13 @@ def check_catalog(report, scope, catalog):
                'PASS' if valid_holds == WITHHELD_IDS else 'FAIL',
                'Rights-held sources have only reviewed metadata and explicitly unavailable values',
                {'series': sorted(WITHHELD_IDS), 'invalid_holds': sorted(WITHHELD_IDS-valid_holds)})
+    reference_rows = {i['series_id']: i for i in indicators if isinstance(i.get('series_id'), str) and i['series_id'] in REFERENCE_RATE_IDS}
+    missing_notices = sorted(sid for sid in REFERENCE_RATE_IDS
+                             if reference_rows.get(sid, {}).get('reference_rate_rights') != reference_rate_rights(sid)
+                             or reference_rows.get(sid, {}).get('source_url') != 'https://fred.stlouisfed.org/series/' + sid)
+    report.add(scope + '.reference_rate_rights.catalog', 'FAIL' if missing_notices else 'PASS',
+               'SOFR and DFF catalog rows contain exact New York Fed notices and source lineage',
+               {'invalid_series': missing_notices})
     stale, missing, invalid, known, bad_retrieval, inconsistent = [], [], [], [], [], []
     for item in indicators:
         sid = item.get('series_id', 'unknown')
@@ -339,6 +347,13 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                    'Release-addressed data inventory matches the canonical release and digests',
                    {'expected_files': expected_count, 'listed_files': len(addressed)})
 
+    # Reuse the first digest-verified bytes for attribution checks; a second
+    # request could mask a mixed-generation or stale-cache failure.
+    reference_bytes = {}
+    reference_paths = {f'series/{sid}.json' for sid in REFERENCE_RATE_IDS}
+    if advertised and companion_valid:
+        reference_paths |= set(release_companions(reference_paths, manifest['release_id']).values())
+
     def verify(entry):
         name, digest = entry
         detail = {'path': name[:240], 'expected_sha256': digest,
@@ -347,6 +362,8 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
             raw = read(name)
             actual = hashlib.sha256(raw).hexdigest()
             if actual == digest:
+                if name == 'history.json' or name in reference_paths:
+                    reference_bytes[name] = raw
                 return None
             detail.update(reason='digest_mismatch', actual_sha256=actual, actual_bytes=len(raw))
             metadata = getattr(raw, 'response_metadata', {})
@@ -510,6 +527,24 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                    'FAIL' if hold_errors else 'PASS',
                    'Canonical and release-addressed rights-held histories contain no observations',
                    {'failed_paths': hold_errors})
+        # Digest integrity alone cannot prove exact publisher attribution.
+        reference_errors = []
+        if advertised and not companion_valid:
+            reference_errors.append('unverified release companion inventory')
+        for name in sorted(reference_paths):
+            sid = name.rsplit('/', 1)[-1].removesuffix('.json')
+            try:
+                if name not in files or json.loads(reference_bytes[name]).get('reference_rate_rights') != reference_rate_rights(sid):
+                    raise ValueError('Reference-rate attribution missing or malformed')
+            except (KeyError, ValueError, TypeError, OSError, AttributeError):
+                reference_errors.append(name)
+        try:
+            reference_errors.extend(history_reference_rights_errors(json.loads(reference_bytes['history.json'])))
+        except (KeyError, ValueError, TypeError, OSError, AttributeError):
+            reference_errors.append('history.json')
+        report.add(scope + '.reference_rate_rights.histories', 'FAIL' if reference_errors else 'PASS',
+                   'Canonical, release-addressed and DFF teaching histories contain exact publisher notices',
+                   {'invalid_locations': sorted(set(reference_errors))})
         malformed = []
         for item in catalog['indicators']:
             sid = item['series_id']

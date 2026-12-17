@@ -386,6 +386,12 @@
         "observation_end": "2026-10-22",
         "limit": 100000,
         "sort_order": "asc"
+      },
+      "reference_rate_rights": {
+        "notice": "The Effective Federal Funds Rate (EFFR) is subject to the Terms of Use posted at newyorkfed.org. The New York Fed is not responsible for publication of the Effective Federal Funds Rate (EFFR) by Mosaic Income, does not endorse any particular republication, and has no liability for your use.",
+        "terms_url": "https://www.newyorkfed.org/privacy/termsofuse",
+        "source_lineage": "Federal Reserve Board H.15 via FRED (DFF), Daily, 7-Day; the New York Fed publishes EFFR for the prior business day. From March 1, 2016, H.15 uses the FR 2420 volume-weighted median methodology; earlier DFF observations use the volume-weighted mean of brokered trades.",
+        "publisher_url": "https://www.newyorkfed.org/markets/reference-rates/effr"
       }
     },
     "BUSLOANS": {

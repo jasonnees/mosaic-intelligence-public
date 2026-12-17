@@ -39,27 +39,45 @@ def test_frequency_specific_freshness(sid, age, status):
 
 @pytest.mark.parametrize('values', [[None], ['.'], [float('inf')], ['bad']])
 def test_unusable_is_missing_not_neutral(values):
-    result = assess(frame('VIXCLS',['2026-10-07'],values), BY_ID['VIXCLS'],'2026-10-08')
+    sid = 'T10Y2Y'
+    result = assess(frame(sid,['2026-10-07'],values), BY_ID[sid],'2026-10-08')
     assert result.status == 'missing'
     assert result.value is None
     assert result.watch == 'Unavailable'
 
 
 def test_future_observation_is_invalid():
-    result = assess(frame('VIXCLS',['2026-10-09'],[10]), BY_ID['VIXCLS'],'2026-10-08')
+    sid = 'T10Y2Y'
+    result = assess(frame(sid,['2026-10-09'],[10]), BY_ID[sid],'2026-10-08')
     assert result.status == 'invalid'
     assert result.value is None
 
 
 @pytest.mark.parametrize('value,watch', [(29,'Not triggered'),(30,'Not triggered'),(31,'Watch')])
-def test_watch_threshold(value, watch):
-    result = assess(frame('VIXCLS',['2026-10-07'],[value]), BY_ID['VIXCLS'],'2026-10-08')
+def test_watch_threshold(value, watch, monkeypatch):
+    # Preserve strict-greater-than boundary coverage without re-enabling a
+    # rights-held production series or attaching a synthetic rule to live data.
+    import risk_data
+    sid = 'SYNTHETIC_DAILY_WATCH'
+    indicator = replace(BY_ID['DGS10'], series_id=sid, name='Synthetic test index')
+    monkeypatch.setitem(risk_data.WATCH_RULES, sid, ('gt', 30, 'Synthetic test threshold'))
+    result = assess(frame(sid,['2026-10-07'],[value]), indicator,'2026-10-08')
     assert result.watch == watch
 
 
 def test_stale_watch_cannot_trigger():
-    result = assess(frame('VIXCLS',['2020-01-01'],[80]), BY_ID['VIXCLS'],'2026-10-08')
-    assert result.watch == 'Unavailable'
+    # An inverted eligible Treasury spread would trigger if freshly observed.
+    sid = 'T10Y2Y'
+    assert assess(frame(sid,['2026-10-07'],[-1]), BY_ID[sid],'2026-10-08').watch == 'Watch'
+    result = assess(frame(sid,['2020-01-01'],[-1]), BY_ID[sid],'2026-10-08')
+    assert (result.status, result.watch) == ('stale', 'Unavailable')
+
+
+@pytest.mark.parametrize('value', [29, 30, 31])
+def test_vix_never_reports_observation_or_threshold_even_with_a_synthetic_fresh_value(value):
+    result = assess(frame('VIXCLS',['2026-10-07'],[value]), BY_ID['VIXCLS'],'2026-10-08')
+    assert (result.status, result.value, result.observed_at, result.watch) == (
+        'rights-withheld', None, None, 'Unavailable')
 
 
 def test_zero_is_valid():
@@ -124,12 +142,14 @@ def test_api_revisions_override_archive_and_history_preserved():
 
 def test_failed_api_can_use_stale_archive_but_not_signal():
     archive, fred = Mock(), Mock()
-    archive.get_fred_series.return_value = frame('VIXCLS',['2026-09-01'],[50])
+    sid = 'T10Y2Y'
+    archive.get_fred_series.return_value = frame(sid,['2026-09-01'],[-1])
     fred.get_series.side_effect = RuntimeError('api_key=secret')
-    result = RiskDataService(fred=fred,archive=archive).fetch(BY_ID['VIXCLS'],365,'2026-10-08')
+    result = RiskDataService(fred=fred,archive=archive).fetch(BY_ID[sid],365,'2026-10-08')
     assert result.provenance == 'S3 archive'
     assert 'secret' not in result.error
-    assert assess(result.frame,BY_ID['VIXCLS'],'2026-10-08').watch == 'Unavailable'
+    obs = assess(result.frame,BY_ID[sid],'2026-10-08')
+    assert (obs.status, obs.watch) == ('stale', 'Unavailable')
 
 
 def test_api_failure_without_archive_remains_missing():
@@ -154,7 +174,11 @@ def test_leap_day_transform_restores_chronological_order():
 
 def test_case_shiller_current_release_is_not_mistaken_for_a_stale_feed(monkeypatch):
     import risk_data
+    import indicator_guidance
+    # Synthetic cadence fixtures only: exercise independent calendar logic
+    # beneath the publication guard, which remains separately tested.
     monkeypatch.setattr(risk_data, 'WITHHELD_IDS', risk_data.WITHHELD_IDS - {'CSUSHPINSA'})
+    monkeypatch.setattr(indicator_guidance, 'WITHHELD_IDS', indicator_guidance.WITHHELD_IDS - {'CSUSHPINSA'})
     from risk_data import freshness_context
     from indicator_guidance import data_warning, direction
     sid = 'CSUSHPINSA'

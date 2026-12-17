@@ -40,7 +40,7 @@ export function simulate(data, weights, start, end, balance=100000, real=false) 
     annualized:(endingValue/balance)**(1/selected.length)-1,volatility};
 }
 export function effectiveObservation(item, snapshot, now=new Date()) {
-  if(publicationHeld(item.series_id))return heldObservation();
+  if(publicationHeld(item.series_id))return heldObservation(item.series_id);
   const o={...item.observation};
   const expired=!Number.isFinite(Date.parse(snapshot.expires)) || now.getTime()>Date.parse(snapshot.expires) || (snapshot.generated && Date.parse(snapshot.generated)>now.getTime()+300000);
   if(o.observed_at) o.age_days=Math.floor((Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate())-Date.parse(o.observed_at))/86400000);

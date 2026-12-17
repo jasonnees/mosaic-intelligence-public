@@ -5,6 +5,7 @@ import math
 import pandas as pd
 from risk_catalog import BY_ID
 from risk_data import assess, transform_frame
+from source_rights import WITHHELD_IDS, withheld_reason
 
 
 @dataclass(frozen=True)
@@ -19,7 +20,7 @@ _ROWS = '''
 SP500|Large-cap price growth strengthened|Large-cap price growth weakened|Price return excludes dividends; a rising index does not establish fair valuation.
 NASDAQCOM|Nasdaq price growth strengthened|Nasdaq price growth weakened|Index concentration can dominate the move; price return excludes dividends.
 DJIA|Dow price growth strengthened|Dow price growth weakened|A price-weighted 30-stock index is not the whole equity market; dividends are excluded.
-VIXCLS|Options imply more near-term volatility|Options imply less near-term volatility|VIX is non-directional; 30 is an app watch threshold, not a Cboe crisis boundary.
+VIXCLS|Options imply more near-term volatility|Options imply less near-term volatility|VIX is non-directional; the configured app watch threshold of 30 is not a Cboe crisis boundary and is not evaluated while publication is withheld.
 A191RL1Q225SBEA|Annualized quarterly real growth improved|Annualized quarterly real growth weakened|One negative quarter does not by itself establish a recession; annualized growth is not year-over-year growth.
 PAYEMS|Payroll job growth strengthened|Payroll job growth slowed|This is growth in jobs, not people; payrolls are revised and slowing growth may remain positive.
 UNRATE|The unemployment share increased|The unemployment share decreased|Participation changes matter; a lower rate alone does not prove a stronger labor market.
@@ -108,7 +109,8 @@ class Direction:
 
 
 def direction(frame, indicator, now=None, observation=None):
-    observation = observation if observation is not None else assess(frame, indicator, now)
+    observation = (assess(frame, indicator, now) if indicator.series_id in WITHHELD_IDS
+                   or observation is None else observation)
     if observation.status != 'fresh':
         return Direction('Not evaluated', None, None, observation.observed_at,
                          f'{observation.status.capitalize()}: {observation.detail}. Direction is withheld.')
@@ -133,6 +135,8 @@ def direction(frame, indicator, now=None, observation=None):
 
 def data_warning(observation, indicator):
     """An actionable data warning for every invalid state; no market inference."""
+    if indicator.series_id in WITHHELD_IDS:
+        return withheld_reason(indicator.series_id)
     if observation.status == 'rights-withheld':
         return observation.detail
     if observation.status == 'unverified':

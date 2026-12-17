@@ -8,10 +8,31 @@ from pathlib import Path
 # Nasdaq Composite carries FRED's third-party pre-approval label.
 # No public redistribution authorization is documented in this repository.
 # Keep the inventory visible but do not retrieve or transform these sources.
+# EIA source documentation reviewed 2026-12-17 identifies licensed private-
+# provider spot prices; the FRED public-domain label does not resolve downstream
+# publication rights. Hold those exact three series pending verified permission.
+ENERGY_HELD_EVIDENCE = {
+    'DCOILWTICO': 'https://www.eia.gov/analysis/handbook/pdf/STEO_Crude_Oil_Price.pdf',
+    'DCOILBRENTEU': 'https://www.eia.gov/analysis/handbook/pdf/STEO_Crude_Oil_Price.pdf',
+    'DHHNGSP': 'https://www.eia.gov/dnav/ng/TblDefs/ng_pri_fut_tbldef2.asp',
+}
+# Cboe's copyright and reprint permission appear in FRED's exact series notes;
+# Cboe's direct content policy requires an executed license. FRED's license
+# terms and downstream permission for this site are not documented.
+VIX_HELD_EVIDENCE = {'VIXCLS': 'https://www.cboe.com/use-of-content'}
 WITHHELD_IDS = frozenset({'BAMLC0A0CM', 'BAMLH0A0HYM2',
-                          'SP500', 'DJIA', 'NASDAQCOM', 'CSUSHPINSA'})
+                          'SP500', 'DJIA', 'NASDAQCOM', 'CSUSHPINSA',
+                          *ENERGY_HELD_EVIDENCE, *VIX_HELD_EVIDENCE})
 # Keep this metadata standard-library-only for the scheduled health runner.
 HELD_GUIDES = {
+    'VIXCLS': ('Options imply more near-term volatility', 'Options imply less near-term volatility',
+               'VIX is non-directional; the configured app watch threshold of 30 is not a Cboe crisis boundary and is not evaluated while publication is withheld.'),
+    'DCOILWTICO': ('WTI crude became more expensive', 'WTI crude became less expensive',
+                   'Oil can move on demand or supply; a lower price can reflect economic weakness rather than benign inflation.'),
+    'DCOILBRENTEU': ('Brent crude became more expensive', 'Brent crude became less expensive',
+                     'Brent is a global crude benchmark; taxes, refining and distribution separate it from retail fuel costs.'),
+    'DHHNGSP': ('US wholesale natural gas became more expensive', 'US wholesale natural gas became less expensive',
+                'Henry Hub is not a household utility tariff; weather and storage cause large seasonal moves.'),
     'SP500': ('Large-cap price growth strengthened', 'Large-cap price growth weakened',
               'Price return excludes dividends; a rising index does not establish fair valuation.'),
     'NASDAQCOM': ('Nasdaq price growth strengthened', 'Nasdaq price growth weakened',
@@ -34,9 +55,33 @@ WITHHELD_REASON = (
 )
 
 
-def withheld_observation():
+ENERGY_WITHHELD_REASON = (
+    'Publication withheld: upstream EIA source notes identify licensed private-provider spot prices, '
+    "despite FRED's public-domain label. Downstream redistribution permission has not been verified; "
+    'no observation, historical value or substitute signal is shown. Consult the linked source notes.'
+)
+
+
+VIX_WITHHELD_REASON = (
+    'Publication withheld: FRED cites copyrighted Cboe data reprinted with permission, and Cboe publishes source-specific licensing terms. '
+    'Downstream redistribution permission has not been verified; no observation, historical value or substitute signal is shown. '
+    'The VIX watch is not evaluated. Consult the linked source notes.'
+)
+
+
+def withheld_reason(sid):
+    if sid not in WITHHELD_IDS:
+        raise ValueError('Series has no publication hold')
+    if sid in ENERGY_HELD_EVIDENCE:
+        return ENERGY_WITHHELD_REASON
+    if sid in VIX_HELD_EVIDENCE:
+        return VIX_WITHHELD_REASON
+    return WITHHELD_REASON
+
+
+def withheld_observation(sid):
     return dict(value=None, observed_at=None, age_days=None, status='rights-withheld',
-                watch='Unavailable', detail=WITHHELD_REASON, known_limitation=None)
+                watch='Unavailable', detail=withheld_reason(sid), known_limitation=None)
 
 
 def withheld_row(sid, generated):
@@ -45,17 +90,23 @@ def withheld_row(sid, generated):
         raise ValueError('Series has no publication hold')
     from risk_catalog import BY_ID
     item = BY_ID[sid]
+    reason = withheld_reason(sid)
+    policy = {'status': 'withheld', 'checked_at': generated,
+              'source_url': item.source_url, 'reason': reason}
+    if sid in ENERGY_HELD_EVIDENCE:
+        policy['upstream_source_url'] = ENERGY_HELD_EVIDENCE[sid]
+    elif sid in VIX_HELD_EVIDENCE:
+        policy['upstream_source_url'] = VIX_HELD_EVIDENCE[sid]
     return {**asdict(item), 'unit': item.unit, 'source_url': item.source_url,
-            'max_age_days': item.max_age_days, 'observation': withheld_observation(),
+            'max_age_days': item.max_age_days, 'observation': withheld_observation(sid),
             'direction': dict(label='Not evaluated', change=None, prior_date=None,
-                              current_date=None, explanation=WITHHELD_REASON),
-            'guide': dict(zip(('rising', 'falling', 'caution'), HELD_GUIDES[sid])), 'warning': WITHHELD_REASON,
+                              current_date=None, explanation=reason),
+            'guide': dict(zip(('rising', 'falling', 'caution'), HELD_GUIDES[sid])), 'warning': reason,
             'timing': {'method': 'publication rights withheld'},
             'provenance': 'Publication withheld', 'retrieved': None, 'live_ok': False,
-            'error': WITHHELD_REASON, 'warnings': [], 'rule': None, 'rule_source': None,
+            'error': reason, 'warnings': [], 'rule': None, 'rule_source': None,
             'estimate': None,
-            'rights_policy': {'status': 'withheld', 'checked_at': generated,
-                              'source_url': item.source_url, 'reason': WITHHELD_REASON}}
+            'rights_policy': policy}
 
 
 def withheld_series(sid, generated):

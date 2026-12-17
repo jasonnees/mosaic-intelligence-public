@@ -98,17 +98,21 @@ test('invalid refresh blocks later dependent requests from a delayed old render'
     const response=await route.fetch(),data=await response.json();
     syntheticContextMarkers(data);data.release_id=invalid?'0'.repeat(64):createHash('sha256').update(data.generated).digest('hex');
     data.mode='scheduled';data.expires=new Date(Date.now()+3600000).toISOString();
+    // This synthetic fixture must select a known unheld domain history; the
+    // entire equity domain is on publication hold. Prevent unrelated active
+    // inflation watches from replacing the PCEPI driver in this fixture only.
+    for(const item of data.indicators.filter(i=>i.domain==='inflation'))if(item.observation?.watch==='Watch')item.observation.watch='Not triggered';
     await route.fulfill({response,json:data});
   });
   await page.route(url=>/^\/data\/releases\/[a-f0-9]{64}\/.*\.json$/.test(url.pathname),async route=>{
     const child=new URL(route.request().url()).pathname.replace(/^\/data\/releases\/[a-f0-9]{64}\//,'/data/');
-    if(child==='/data/series/VIXCLS.json'&&!delayed){delayed=true;await delay;}
+    if(child==='/data/series/PCEPI.json'&&!delayed){delayed=true;await delay;}
     const response=await route.fetch({url:new URL(child,route.request().url()).href});
     await route.fulfill({response});
   });
   await page.goto('/?view=cpi');
   await expect(page.locator('#content .chart').first().locator('svg.main-svg').first()).toBeAttached();
-  const pending=page.waitForRequest(request=>/\/releases\/[a-f0-9]{64}\/series\/VIXCLS\.json$/.test(new URL(request.url()).pathname));
+  const pending=page.waitForRequest(request=>/\/releases\/[a-f0-9]{64}\/series\/PCEPI\.json$/.test(new URL(request.url()).pathname));
   // Keep the preceding snapshot's refresh button while the next view is loading.
   await page.locator('#navigation a[href="?view=overview"]').evaluate(link=>link.click());
   const oldRequest=await pending;
