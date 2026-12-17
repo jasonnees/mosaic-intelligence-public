@@ -336,9 +336,10 @@ HOUSEHOLD_METRICS = {**HOUSEHOLD_V1_METRICS,**PERFORMANCE}
 
 # Nominal (not market) value, percentage of GDP; all sources; general government;
 # break-adjusted core gross debt. Use a single explicit comparable definition.
+# BIS developer terms require the current API version; v2 exact series qualified.
 BIS_COUNTRIES = {'US':'United States','JP':'Japan','GB':'United Kingdom','DE':'Germany',
                  'FR':'France','CA':'Canada','CN':'China','AU':'Australia'}
-BIS_URL = ('https://stats.bis.org/api/v1/data/BIS,WS_TC,2.0/Q.'
+BIS_URL = ('https://stats.bis.org/api/v2/data/dataflow/BIS/WS_TC/2.0/Q.'
            + '+'.join(BIS_COUNTRIES) + '.G.A.N.770.A?format=csv')
 BIS_SOURCE = 'https://data.bis.org/topics/TOTAL_CREDIT'
 BIS_METRICS = {code:(name,'% of GDP','General government gross core debt / GDP') for code,name in BIS_COUNTRIES.items()}
