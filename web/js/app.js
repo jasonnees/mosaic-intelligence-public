@@ -323,13 +323,17 @@ async function treasuryHistoryPanel(){
     const payloads=await settleViewLoads(['DGS10','DFII10'].map(id=>load('series/'+id)));
     const result=treasuryHistory(catalog,payloads);
     if(result.status!=='current')return title+notice('Historical yield comparison withheld. '+result.reason)+source+'</section>';
-    const {latestDate,benchmarkStart,benchmarkEnd,n,nominal,real}=result;
+    const {latestDate,benchmarkStart,benchmarkEnd,n,nominal,real,realRegime}=result;
     const rows=[['Nominal Treasury yield',nominal],['TIPS real yield',real]].map(([name,v])=>({
       Yield:name,'Latest yield':fmt(v.current,2)+'%','Historical median':fmt(v.median,2)+'%','Historical percentile':fmt(v.percentile,1)+'%'
     }));
     return title+'<p>Latest paired observation: <strong>'+esc(date(latestDate))+'</strong>. Benchmark: '+esc(date(benchmarkStart))+'–'+esc(date(benchmarkEnd))+' · '+n+' paired monthly observations.</p>'+
       table(rows)+'<p class="caption">A higher percentile means the yield is higher relative to its own historical observations. Yields are annualized percentages, not investment returns or forecasts.</p>'+
-      '<details><summary>Comparison method</summary><p>From January 2003, each prior completed month contributes its last common reported daily observation within seven calendar days of month end. The latest observation month is excluded. Percentiles are the share of historical yields below the latest reading plus half the share tied; the two yield distributions use the same dates. Missing months, stale readings or unmatched dates invalidate the comparison; no observations are carried forward.</p></details>'+source+'</section>';
+      '<h3>How often were 10-year real yields negative?</h3><p>The latest 10-year TIPS real yield is <strong>'+esc(realRegime.current)+'</strong>. In the same '+n+' matched historical months:</p>'+
+      '<ul>'+[['Negative','negative'],['Zero','zero'],['Positive','positive']].map(([label,key])=>'<li>'+label+': '+realRegime.counts[key]+' ('+fmt(100*realRegime.counts[key]/n,1)+'%)</li>').join('')+'</ul>'+
+      (realRegime.priorYear?'<p>Exactly one calendar year earlier: '+fmt(realRegime.priorYear.value,2)+'% on '+esc(date(realRegime.priorYear.date))+'. Change to latest observation: <strong>'+(realRegime.priorYear.changeBps>0?'+':'')+fmt(realRegime.priorYear.changeBps,0)+' bps</strong>.</p>':'<p class="caption">No matched observation on the exact same calendar date one year earlier; the annual change is withheld.</p>')+
+      '<p class="caption">The counts are shares of sampled months, not continuous time in each regime or future probabilities. TIPS real yields are market yields, not realized inflation-adjusted investment returns; liquidity and term premiums matter.</p>'+
+      '<details><summary>Comparison method</summary><p>From January 2003, each prior completed month contributes its last common reported daily observation within seven calendar days of month end. The latest observation month is excluded, regardless of the history dropdown. Percentiles are the share of historical yields below the latest reading plus half the share tied; the two yield distributions use the same dates. The real-yield regime counts classify those same real observations by sign. Annual change is the difference between current and exact same-calendar-date prior-year real yields, only if both nominal and real yields were reported on that date (100 bps = 1 percentage point). Missing months, stale readings or unmatched dates invalidate the comparison; no observations are carried forward.</p></details>'+source+'</section>';
   }catch(e){rethrowViewError(e);return title+notice('Historical yield comparison withheld. The series could not be verified.')+source+'</section>';}
 }
 async function treasuryRegimesPanel(){
