@@ -69,12 +69,12 @@ test('matched compensation ranks, horizon meanings and fixed benchmark fit deskt
   await panel.getByText('Comparison method',{exact:true}).click();
   await expect(panel).toContainText('regardless of the history dropdown');
   await expect(panel).toContainText('no observations are carried forward');
-  const prior=await panel.elementHandle(),before=await panel.getByRole('table').innerText();
+  const prior=await panel.elementHandle(),before=await panel.getByRole('table').locator('th,td').allTextContents();
   await page.locator('#history').selectOption('1');
   await expect(page).toHaveURL(/years=1/);
   await expect.poll(()=>prior.evaluate(el=>el.isConnected)).toBe(false);
   await expect(panel).toContainText(n+' matched monthly observations');
-  await expect(panel.getByRole('table')).toHaveText(before);
+  await expect(panel.getByRole('table').locator('th,td')).toHaveText(before);
   const size=await page.evaluate(()=>[document.documentElement.scrollWidth,document.documentElement.clientWidth]);
   expect(size[0]).toBeLessThanOrEqual(size[1]+2);
   await panel.screenshot({path:testInfo.outputPath('inflation-compensation.png')});
