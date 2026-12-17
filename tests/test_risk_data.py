@@ -69,10 +69,10 @@ def test_zero_is_valid():
 
 
 def test_yoy_leap_day_and_daily_holiday_tolerance():
-    values = frame('SP500',['2023-02-28','2024-02-29'],[100,110])
-    assert transform_frame(values,BY_ID['SP500']).iloc[-1]['SP500'] == pytest.approx(10)
-    values = frame('SP500',['2025-10-03','2026-10-05'],[100,110])
-    assert transform_frame(values,BY_ID['SP500']).iloc[-1]['SP500'] == pytest.approx(10)
+    values = frame('SYNTHETIC_DAILY',['2023-02-28','2024-02-29'],[100,110])
+    assert transform_frame(values,replace(BY_ID['SP500'], series_id='SYNTHETIC_DAILY')).iloc[-1]['SYNTHETIC_DAILY'] == pytest.approx(10)
+    values = frame('SYNTHETIC_DAILY',['2025-10-03','2026-10-05'],[100,110])
+    assert transform_frame(values,replace(BY_ID['SP500'], series_id='SYNTHETIC_DAILY')).iloc[-1]['SYNTHETIC_DAILY'] == pytest.approx(10)
 
 
 @pytest.mark.parametrize('prior_date,prior', [('2025-08-01',100),('2025-09-01',0),('2025-09-01',-1)])
@@ -101,7 +101,7 @@ def test_clean_orders_deduplicates_and_discards_bad_dates():
 def test_service_requests_extra_prior_year():
     client = Mock()
     client.get_series.return_value = pd.DataFrame()
-    RiskDataService(fred=client).fetch(BY_ID['SP500'],365,'2026-10-08')
+    RiskDataService(fred=client).fetch(replace(BY_ID['SP500'], series_id='SYNTHETIC_DAILY'),365,'2026-10-08')
     assert pd.Timestamp(client.get_series.call_args.kwargs['start_date']) < pd.Timestamp('2024-10-08')
 
 
@@ -146,13 +146,15 @@ def test_static_data_service_has_no_aws_dependency():
 
 def test_leap_day_transform_restores_chronological_order():
     from risk_data import transform_frame
-    values=frame('SP500',['2023-02-28','2024-02-28','2024-02-29','2024-03-01'],[100,110,111,112])
-    transformed=transform_frame(values,BY_ID['SP500'])
+    values=frame('SYNTHETIC_DAILY',['2023-02-28','2024-02-28','2024-02-29','2024-03-01'],[100,110,111,112])
+    transformed=transform_frame(values,replace(BY_ID['SP500'], series_id='SYNTHETIC_DAILY'))
     assert transformed.date.is_monotonic_increasing
     assert transformed.date.iloc[-1]==pd.Timestamp('2024-03-01')
 
 
-def test_case_shiller_current_release_is_not_mistaken_for_a_stale_feed():
+def test_case_shiller_current_release_is_not_mistaken_for_a_stale_feed(monkeypatch):
+    import risk_data
+    monkeypatch.setattr(risk_data, 'WITHHELD_IDS', risk_data.WITHHELD_IDS - {'CSUSHPINSA'})
     from risk_data import freshness_context
     from indicator_guidance import data_warning, direction
     sid = 'CSUSHPINSA'
@@ -174,7 +176,9 @@ def test_case_shiller_current_release_is_not_mistaken_for_a_stale_feed():
     assert assess(frame('UNRATE', ['2026-07-01'], [4.]), BY_ID['UNRATE'], '2026-10-23').status == 'stale'
 
 
-def test_case_shiller_release_rollovers_and_missing_data_fail_closed():
+def test_case_shiller_release_rollovers_and_missing_data_fail_closed(monkeypatch):
+    import risk_data
+    monkeypatch.setattr(risk_data, 'WITHHELD_IDS', risk_data.WITHHELD_IDS - {'CSUSHPINSA'})
     from risk_data import freshness_context
     sid = 'CSUSHPINSA'
     # October's successor is November, released the following January.

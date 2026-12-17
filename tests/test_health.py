@@ -20,7 +20,7 @@ def catalog():
                             'max_age_days': 100, 'timing': {},
                             'observation': {'value': 4.5, 'observed_at': '2026-11-01',
                                             'status': 'fresh', 'watch': 'No fixed threshold'}}
-                           for i in range(77) if i not in (70,71)] +
+                           for i in range(77) if i not in range(70, 70 + len(WITHHELD_IDS))] +
                           [withheld_row(sid, NOW.isoformat()) for sid in sorted(WITHHELD_IDS)]}
 
 
@@ -44,7 +44,7 @@ def test_healthy_catalog_has_only_explicit_rights_hold_warnings():
     assert r.payload()['status'] == 'WARN'
     assert r.payload()['alert_required']
     assert {g['id'] for g in r.gates if g['status'] != 'PASS'} == {'test.feeds','test.availability'}
-    assert gate(r, '.feeds')['details']['live'] == 75
+    assert gate(r, '.feeds')['details']['live'] == 77 - len(WITHHELD_IDS)
     assert set(gate(r, '.availability')['details']['series']) == WITHHELD_IDS
     assert gate(r, '.publication_rights.catalog')['status'] == 'PASS'
 
@@ -101,13 +101,13 @@ def test_partial_and_widespread_feed_failure_have_different_severity():
     r = health.Report(NOW)
     health.check_catalog(r, 'test', c)
     assert gate(r, '.feeds')['status'] == 'WARN'
-    for i in c['indicators'][:10]:
+    for i in c['indicators'][:77-len(WITHHELD_IDS)-65]:
         i['live_ok'] = False
     r = health.Report(NOW)
     health.check_catalog(r, 'test', c)
     assert gate(r, '.feeds')['details']['live'] == 65
     assert gate(r, '.feeds')['status'] == 'WARN'
-    c['indicators'][10]['live_ok'] = False
+    c['indicators'][77-len(WITHHELD_IDS)-65]['live_ok'] = False
     r = health.Report(NOW)
     health.check_catalog(r, 'test', c)
     assert gate(r, '.feeds')['status'] == 'FAIL'
@@ -156,9 +156,9 @@ def bundle():
     files = {'catalog.json': json.dumps(c).encode(), 'macro.json': json.dumps(macro()).encode(),
              'history.json': b'{}', 'portfolio.json': b'{}'}
     files.update({f'series/S{i}.json': json.dumps({'series_id': f'S{i}', 'generated': c['generated'],
-                  'points': [{'date': '2026-11-01', f'S{i}': 4.5}]}).encode() for i in range(77) if i not in (70,71)})
+                  'points': [{'date': '2026-11-01', f'S{i}': 4.5}]}).encode() for i in range(77) if i not in range(70, 70 + len(WITHHELD_IDS))})
     files.update({f'series/{sid}.json': json.dumps(withheld_series(sid, c['generated'])).encode() for sid in WITHHELD_IDS})
-    manifest = {'generated': c['generated'], 'live_feeds': 75, 'total_feeds': 77,
+    manifest = {'generated': c['generated'], 'live_feeds': 77 - len(WITHHELD_IDS), 'total_feeds': 77,
                 'files': {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()}}
     files['manifest.json'] = json.dumps(manifest).encode()
     return files

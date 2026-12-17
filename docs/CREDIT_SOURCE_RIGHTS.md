@@ -22,6 +22,8 @@ empty points. The browser also withholds these series if it encounters a prior
 catalog during update propagation, with no history download or substitute.
 Source links remain available. Other credit conditions are distinct measures.
 
+See the later [equity and housing source review](MARKET_SOURCE_RIGHTS.md), which extends the same publication policy to four additional series.
+
 The core inventory remains 77, with the same minimum of 65 successful live
 feeds; the held series are **not** counted as successful. Missing observations
 and alerting remain visible. Health additionally fails for any nonapproved

@@ -14,7 +14,9 @@ The native Mosaic Income replacement is live on both production hostnames. [PR #
 
 ## Saved review screens
 
-[Desktop overview](screenshots/2026-11-29-overview-desktop-review.png) · [Mobile overview](screenshots/2026-11-29-overview-mobile-review.png) · [CPI](screenshots/2026-11-29-cpi-desktop-review.png) · [Mobile portfolio](screenshots/2026-11-29-portfolio-mobile-review.png)
+Desktop and mobile Overview screenshots are omitted from the current checkout because they showed numeric values from a source now under a [publication hold](MARKET_SOURCE_RIGHTS.md). The historical review finding remains unchanged.
+
+[CPI](screenshots/2026-11-29-cpi-desktop-review.png) · [Mobile portfolio](screenshots/2026-11-29-portfolio-mobile-review.png)
 
 ## Saved errors and fixes
 
@@ -51,7 +53,7 @@ Both production hostnames serve the Cloudflare site over HTTPS. The full product
 
 Two production issues were fixed: an edge-injected analytics beacon conflicted with the existing CSP, resolved with `Cache-Control: no-transform`; a large ending-value amount overflowed its mobile card, resolved with card-relative metric typography. The CSP remains intact. Data and asset cache lifetimes remain 300 and 86,400 seconds, with narrower rules explicitly replacing the general cache header.
 
-[Production desktop](screenshots/2026-11-29-production-overview-desktop.png) · [Production mobile](screenshots/2026-11-29-production-overview-mobile.png) · [Beacon-conflict failure screen](screenshots/2026-11-29-cloudflare-beacon-csp.png) · [Mobile overflow before fix](screenshots/2026-11-29-mobile-ending-value-overflow.png). The beacon error was recorded in browser diagnostics; the screenshot records the rendered page at that failure, not a visible error message.
+The production desktop, mobile and beacon-conflict screenshots are omitted from the current checkout because they showed numeric values from a source now under a [publication hold](MARKET_SOURCE_RIGHTS.md). The beacon error was recorded in browser diagnostics; the omitted screenshot showed the rendered page, not a visible error message. [Mobile overflow before fix](screenshots/2026-11-29-mobile-ending-value-overflow.png) remains as separate evidence.
 
 
 ## CPI approximation and history controls — November 29, 2026

@@ -4,9 +4,9 @@ import {protectHeldCatalog,RIGHTS_NOTICE} from '../web/js/source-rights.js';
 import {effectiveObservation,effectiveEstimate} from '../web/js/model.js';
 import {readFileSync} from 'node:fs';
 
-test('cached unqualified credit readings are withheld without a substitute estimate',()=>{
+test('cached unqualified third-party readings are withheld without a substitute estimate',()=>{
   const catalog=JSON.parse(readFileSync(new URL('../web/data/catalog.json',import.meta.url)));
-  for(const sid of ['BAMLC0A0CM','BAMLH0A0HYM2']){
+  for(const sid of ['BAMLC0A0CM','BAMLH0A0HYM2','SP500','NASDAQCOM','DJIA','CSUSHPINSA']){
     const item=catalog.indicators.find(i=>i.series_id===sid);
     item.live_ok=true;item.observation={value:987654321,observed_at:'2026-11-28',status:'fresh',watch:'Not triggered'};
     item.estimate={value:987654321};item.direction={change:987654321};item.retrieved=catalog.generated;
@@ -25,7 +25,7 @@ test('cached unqualified credit readings are withheld without a substitute estim
     assert.ok(!JSON.stringify(safe).includes('987654321'));
   }
   assert.equal(protectHeldCatalog(catalog).indicators.length,77);
-  assert.equal(protectHeldCatalog(catalog).indicators.filter(i=>i.live_ok).length,75);
+  assert.equal(protectHeldCatalog(catalog).indicators.filter(i=>i.live_ok).length,71);
   const other=catalog.indicators.find(i=>i.series_id==='NFCI');
   assert.equal(protectHeldCatalog(catalog).indicators.find(i=>i.series_id==='NFCI'),other);
 });
