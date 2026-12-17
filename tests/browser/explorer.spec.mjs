@@ -120,21 +120,24 @@ test('mobile navigation opens, changes route, and closes', async ({page, isMobil
 });
 
 test('Global Macro Watch shows ranked currency moves and responsive charts', async ({page}) => {
-  const today = new Date().toISOString().slice(0, 10);
-  const yesterday = assessPublication({latest_observation: '2000-01-03', retrieved: new Date().toISOString()}, new Date()).expected_observation_date;
+  // Freeze a single fixture/browser instant so the ECB deadline cannot roll over.
+  const now = new Date();
+  await page.clock.setFixedTime(now);
+  const today = now.toISOString().slice(0, 10);
+  const yesterday = assessPublication({latest_observation: '2000-01-03', retrieved: now.toISOString()}, now).expected_observation_date;
   await page.route('**/data/catalog.json', async route => {
     const response = await route.fetch();
     const catalog = await response.json();
-    catalog.expires = new Date(Date.now() + 86_400_000).toISOString();
+    catalog.expires = new Date(+now + 86_400_000).toISOString();
     await route.fulfill({response, json: catalog});
   });
   await page.route(url=>/^\/data\/(?:releases\/[a-f0-9]{64}\/)?macro-watch\.json$/.test(url.pathname), route => fulfillMacro(route,{json: {
     schema: 1,
-    generated: new Date().toISOString(),
+    generated: now.toISOString(),
     sources: [
-      {id: 'currency:USD', name: 'ECB daily euro reference rates', status: 'current', latest_observation: yesterday, freshness_budget_days: 5, retrieved: new Date().toISOString(), cadence: 'Working days', note: 'Reference rate'},
-      {id: 'portwatch:chokepoint1', name: 'IMF PortWatch daily chokepoint activity', status: 'current', latest_observation: yesterday, freshness_budget_days: 14, retrieved: new Date().toISOString(), cadence: 'Daily', note: 'AIS transit calls'},
-      {id: 'climate:global', name: 'Copernicus Climate Pulse global air-temperature anomaly', status: 'current', latest_observation: yesterday, freshness_budget_days: 7, retrieved: new Date().toISOString(), cadence: 'Daily', note: 'Global anomaly'},
+      {id: 'currency:USD', name: 'ECB daily euro reference rates', status: 'current', latest_observation: yesterday, freshness_budget_days: 5, retrieved: now.toISOString(), cadence: 'Working days', note: 'Reference rate'},
+      {id: 'portwatch:chokepoint1', name: 'IMF PortWatch daily chokepoint activity', status: 'current', latest_observation: yesterday, freshness_budget_days: 14, retrieved: now.toISOString(), cadence: 'Daily', note: 'AIS transit calls'},
+      {id: 'climate:global', name: 'Copernicus Climate Pulse global air-temperature anomaly', status: 'current', latest_observation: yesterday, freshness_budget_days: 7, retrieved: now.toISOString(), cadence: 'Daily', note: 'Global anomaly'},
     ],
     watches: {
       currencies: [{id: 'USD', source_id: 'currency:USD', name: 'US dollar', quote: 'USD per EUR', latest: 1.08, observed_at: yesterday, status: 'watch', change_30d_pct: 4.2, change_90d_pct: 5.1, rule: 'Currency change screen'}],
@@ -255,18 +258,21 @@ for (const [label, status, ageDays, expected] of [
   ['stale watch', 'watch', 30, 'not evaluated'],
 ]) {
   test(`Global Macro Watch preserves ${label}`, async ({page}) => {
-    const observed = ageDays > 5 ? new Date(Date.now() - ageDays * 86_400_000).toISOString().slice(0, 10) : assessPublication({latest_observation: '2000-01-03', retrieved: new Date().toISOString()}, new Date()).expected_observation_date;
+    // Derive observation, retrieval and expiry from the frozen browser instant.
+    const now = new Date();
+    await page.clock.setFixedTime(now);
+    const observed = ageDays > 5 ? new Date(+now - ageDays * 86_400_000).toISOString().slice(0, 10) : assessPublication({latest_observation: '2000-01-03', retrieved: now.toISOString()}, now).expected_observation_date;
     await page.route('**/data/catalog.json', async route => {
       const response = await route.fetch();
       const catalog = await response.json();
-      catalog.expires = new Date(Date.now() + 86_400_000).toISOString();
+      catalog.expires = new Date(+now + 86_400_000).toISOString();
       await route.fulfill({response, json: catalog});
     });
     await page.route(url=>/^\/data\/(?:releases\/[a-f0-9]{64}\/)?macro-watch\.json$/.test(url.pathname), route => fulfillMacro(route,{json: {
       schema: 1,
-      generated: new Date().toISOString(),
+      generated: now.toISOString(),
       sources: [{id: 'currency:USD', name: 'ECB daily euro reference rates', status: 'current',
-        latest_observation: observed, freshness_budget_days: 5, retrieved: new Date().toISOString()}],
+        latest_observation: observed, freshness_budget_days: 5, retrieved: now.toISOString()}],
       watches: {currencies: [{id: 'USD', source_id: 'currency:USD', name: 'US dollar',
         quote: 'USD per EUR', latest: 1.08, observed_at: observed, status,
         change_30d_pct: status === 'watch' ? 4.2 : 1, change_90d_pct: status === 'no signal' ? 1 : null, rule: 'Currency change screen'}], shipping: [], climate: []},

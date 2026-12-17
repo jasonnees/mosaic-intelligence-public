@@ -18,6 +18,7 @@ import {COUNTRIES as EQUITY_SIZE_COUNTRIES,equitySizeSummary,equitySizeSnapshotS
 import {inventorySummary,inventorySnapshotStatus} from './commodity-inventory.js';
 
 import {ANNUAL_SOURCE,annualEarningsArchive} from './us-equity-earnings-archive.js';
+import {HQM_TNC_SOURCE,hqmTncSpread} from './hqm-tnc-spread.js';
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -375,6 +376,19 @@ async function inflationCompensationPanel(){
       '<details><summary>Comparison method</summary><p>From January 2003, every month before the latest observation month contributes its last common reported daily reading within seven calendar days of month end. All three series share the same dates. The latest observation month is excluded, regardless of the history dropdown. Percentiles use the share of samples below the latest reading plus half the share tied. Missing months, stale or unmatched latest readings invalidate all comparisons; no observations are carried forward.</p></details>'+source+'</section>';
   }catch(e){rethrowViewError(e);return title+notice('Inflation-compensation comparison withheld. The series could not be verified.')+source+'</section>';}
 }
+function hqmTncSpreadPanel(){
+  const title='<section class="panel" aria-label="Dated high-quality corporate spot spread"><h2>What premium do high-quality corporate bonds offer over Treasuries?</h2>';
+  const source='<p class="caption">Source: U.S. Department of the Treasury, <a href="'+esc(HQM_TNC_SOURCE.hqm.url)+'" target="_blank" rel="noopener noreferrer">HQM month-end spot rates</a> · <a href="'+esc(HQM_TNC_SOURCE.tnc.url)+'" target="_blank" rel="noopener noreferrer">TNC month-end spot rates</a> · <a href="'+esc(HQM_TNC_SOURCE.method)+'" target="_blank" rel="noopener noreferrer">XRM methodology</a>. Source workbooks checked '+esc(date(HQM_TNC_SOURCE.checked))+'.</p>';
+  const r=hqmTncSpread(),digest=d=>esc(d).match(/.{1,16}/g).join('<wbr>');
+  if(!r)return title+notice('Dated comparison withheld: the frozen exhibit could not be verified.')+source+'</section>';
+  const comparison='<div class="table-wrap" tabindex="0" role="region" aria-label="High-quality corporate spot spread comparison"><table><thead><tr><th scope="col">Maturity</th><th scope="col">Corporate spot (%)</th><th scope="col">Treasury spot (%)</th><th scope="col">Spread (bp)</th><th scope="col">Median (bp)</th><th scope="col">Historical percentile</th></tr></thead><tbody>'+
+    r.readings.map(v=>'<tr><th scope="row">'+v.years+' years</th><td class="number">'+fmt(v.hqm,2)+'</td><td class="number">'+fmt(v.tnc,2)+'</td><td class="number">'+fmt(v.current,0)+'</td><td class="number">'+fmt(v.median,1)+'</td><td class="number">'+fmt(v.percentile,1)+'</td></tr>').join('')+'</tbody></table></div>';
+  return title+notice('Frozen research exhibit, not an automatically refreshed feed or current market quote.')+
+    '<p>Month-end observation: <strong>'+esc(month(r.latestMonth+'-01'))+'</strong>. Coverage: '+esc(month(r.firstMonth+'-01'))+'–'+esc(month(r.latestMonth+'-01'))+' · '+r.coverage+' matched months. Prior benchmark: '+r.n+' months through '+esc(month(r.priorEnd+'-01'))+'.</p>'+
+    '<p>Modeled zero-coupon yields for U.S. high-quality corporate bonds (A, AA and AAA) versus nominal Treasury notes and bonds at identical maturities. The spread is not an option-adjusted spread (OAS), a high-yield or all-investment-grade index, a default probability or a projected return.</p>'+
+    comparison+'<p class="caption">Scroll within the table to see all columns on smaller screens. 100 basis points (bp) = 1 percentage point. A higher percentile means a wider modeled spread relative to this short, fixed historical sample.</p>'+
+    '<details><summary>Comparison method and limits</summary><p>Treasury XRM estimates spot yields using a common semiannual compounding convention. At each month end, subtract the TNC rate from the HQM rate for the same maturity, in whole basis points. The two curves are Treasury estimates, not directly traded zero-coupon bonds or par yields. HQM changed its model and eligible bond set in February 2024; the comparison begins in March 2024 and does not extrapolate beyond 30 years. Exclude the latest month from the benchmark; percentiles use the share of prior spreads lower than the latest plus half the tied share. All 33 months are paired, with no imputation or skipped months. The fixed vintage and benchmark do not change with the history dropdown. Historical observations may be revised by the source.</p><p class="caption">Workbook SHA-256: HQM '+digest(HQM_TNC_SOURCE.hqm.sha256)+' · TNC '+digest(HQM_TNC_SOURCE.tnc.sha256)+'.</p></details>'+source+'</section>';
+}
 async function riskView(){
   const domain=catalog.domains[state.view],isCatalog=state.view==='catalog';
   const all=isCatalog?catalog.indicators:domain?catalog.indicators.filter(i=>i.domain===state.view):catalog.indicators.filter(i=>overview.has(i.series_id));
@@ -402,6 +416,7 @@ async function riskView(){
   if(domain)html+=notice(domain[2],true);
   if(state.view==='rates'&&catalog.treasury_curve_schema===1)html+=await treasuryCurvePanel();
   if(state.view==='inflation')html+=await inflationCompensationPanel();
+  if(state.view==='credit')html+=hqmTncSpreadPanel();
   if(state.view==='inflation'&&catalog.commodity_inventory_schema===1)html+=await inventoryPanel();
   if(state.view==='equity'&&catalog.wdi_equity_size_schema===1)html+=await equitySizePanel();
   if(state.view==='rates')html+=await treasuryHistoryPanel()+await treasuryRegimesPanel();
