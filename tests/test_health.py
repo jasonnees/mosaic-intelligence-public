@@ -12,15 +12,19 @@ health = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(health)
 NOW = datetime(2026, 11, 29, 12, tzinfo=timezone.utc)
 from source_rights import WITHHELD_IDS, withheld_row, withheld_series
+from nyfed_reference_rights import REFERENCE_RATE_IDS, reference_rate_rights, attach_history_reference_rights
 
 
 def catalog():
+    ids = [f'S{i}' for i in range(77) if i not in range(76 - len(WITHHELD_IDS), 76)]
+    ids[-3:-1] = sorted(REFERENCE_RATE_IDS)
     return {'generated': NOW.isoformat(), 'expires': (NOW + timedelta(hours=36)).isoformat(),
-            'indicators': [{'series_id': f'S{i}', 'live_ok': True, 'retrieved': NOW.isoformat(),
+            'indicators': [{'series_id': sid, 'live_ok': True, 'retrieved': NOW.isoformat(),
+                            **({'reference_rate_rights': reference_rate_rights(sid), 'source_url': 'https://fred.stlouisfed.org/series/' + sid} if sid in REFERENCE_RATE_IDS else {}),
                             'max_age_days': 100, 'timing': {},
                             'observation': {'value': 4.5, 'observed_at': '2026-11-01',
                                             'status': 'fresh', 'watch': 'No fixed threshold'}}
-                           for i in range(77) if i not in range(76 - len(WITHHELD_IDS), 76)] +
+                           for sid in ids] +
                           [withheld_row(sid, NOW.isoformat()) for sid in sorted(WITHHELD_IDS)]}
 
 
@@ -153,10 +157,15 @@ def test_missing_macro_and_expired_weights_are_visible():
 
 def bundle():
     c = catalog()
+    history = attach_history_reference_rights({'manifest': {'sources': {'DFF': {'url': 'https://fred.stlouisfed.org/series/DFF'}}}, 'cases': [
+        {'indicators': ['DFF'], 'variants': {variant: {'indicators': {'DFF': {'definition': {}}},
+          'evidence': [{'Series': 'DFF'}]} for variant in ('pre', 'full')}, 'archives': []}]})
     files = {'catalog.json': json.dumps(c).encode(), 'macro.json': json.dumps(macro()).encode(),
-             'history.json': b'{}', 'portfolio.json': b'{}'}
-    files.update({f'series/S{i}.json': json.dumps({'series_id': f'S{i}', 'generated': c['generated'],
-                  'points': [{'date': '2026-11-01', f'S{i}': 4.5}]}).encode() for i in range(77) if i not in range(76 - len(WITHHELD_IDS), 76)})
+             'history.json': json.dumps(history).encode(), 'portfolio.json': b'{}'}
+    files.update({f'series/{sid}.json': json.dumps({'series_id': sid, 'generated': c['generated'],
+                  'points': [{'date': '2026-11-01', sid: 4.5}],
+                  **({'reference_rate_rights': reference_rate_rights(sid)} if sid in REFERENCE_RATE_IDS else {})}).encode()
+                  for item in c['indicators'] if (sid := item['series_id']) not in WITHHELD_IDS})
     files.update({f'series/{sid}.json': json.dumps(withheld_series(sid, c['generated'])).encode() for sid in WITHHELD_IDS})
     manifest = {'generated': c['generated'], 'live_feeds': 77 - len(WITHHELD_IDS), 'total_feeds': 77,
                 'files': {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()}}

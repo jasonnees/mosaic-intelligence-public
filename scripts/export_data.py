@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'engine'))
 from release_paths import release_companions, release_id_for
 from source_rights import WITHHELD_IDS, withheld_row, withheld_series
+from nyfed_reference_rights import reference_rate_rights, attach_history_reference_rights
 
 
 def records(frame, index=False):
@@ -71,9 +72,14 @@ def export(output, offline=False):
                'live_ok': result.live_ok, 'error': result.error, 'warnings': list(result.warnings),
                'rule': WATCH_RULES.get(item.series_id), 'rule_source': RULE_SOURCES.get(item.series_id),
                'estimate': current_cpi_estimate(result.frame, item, observation) if result.live_ok is True else None}
+        rights = reference_rate_rights(item.series_id)
+        if rights is not None:
+            row['reference_rate_rights'] = rights
         indicators.append(row)
         series_data = {'series_id': item.series_id, 'generated': generated,
                        'points': records(transform_frame(result.frame, item))}
+        if rights is not None:
+            series_data['reference_rate_rights'] = rights
         # Preserve the observed index level alongside the 12-month growth history.
         if item.series_id == 'SP500':
             series_data['raw_points'] = records(result.frame)
@@ -96,7 +102,7 @@ def export(output, offline=False):
                                for sid in regime.indicators}}
         cases.append({**asdict(regime), 'variants': variants,
                       'archives': records(history.archived_rows(data, regime))})
-    write(output / 'history.json', {'cases': cases, 'manifest': data.manifest})
+    write(output / 'history.json', attach_history_reference_rights({'cases': cases, 'manifest': data.manifest}))
     returns, metadata = portfolio.load_history()
     write(output / 'portfolio.json', {'returns': records(returns.reset_index()),
                                       'manifest': metadata, 'scenarios': portfolio.SCENARIOS,

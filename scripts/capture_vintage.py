@@ -5,6 +5,10 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'engine'))
+from nyfed_reference_rights import reference_rate_rights, reference_rate_csv_fields, present_vintage
 
 # Only vetted public official level series, not proprietary equities/index histories.
 SERIES = ('SOFR','DGS10','TDSP','DRSFRMACBS','DRCLACBS','DRCCLACBS','HOUST','MSACSR')
@@ -51,10 +55,16 @@ def capture(data_dir, archive_dir):
         source=read('series/'+sid+'.json')
         if source['series_id']!=sid:
             raise ValueError('Vintage series mismatch')
+        rights = reference_rate_rights(sid)
+        if rights is not None and (i.get('reference_rate_rights') != rights or source.get('reference_rate_rights') != rights
+                                   or i.get('source_url') != 'https://fred.stlouisfed.org/series/' + sid):
+            raise ValueError('Missing or mismatched New York Fed reference-rate attribution: '+sid)
         series[sid]={'source_url':i['source_url'],'unit':i['unit'],
                      'retrieved':i['retrieved'],'live_ok':i['live_ok'],
                      'observation':i['observation'],'points':[
                          {'date':p['date'],'value':p[sid]} for p in source['points']]}
+        if rights is not None:
+            series[sid]['reference_rate_rights'] = rights
     contexts={name:read(name) for name in CONTEXT if name in manifest['files']}
     payload={'schema':1,'release_generated':generated,'captured_at':datetime.now(timezone.utc).isoformat(),'manifest_sha256':digest(manifest_raw),
              'scope':'As retrieved by Mosaic; not first-published or historical point-in-time data before capture began.',
@@ -122,7 +132,7 @@ def compare(older,newer):
     changes=[]
     for sid in sorted(a.keys()|b.keys()):
         if sid not in a or sid not in b:
-            changes.append({'series':sid,'kind':'source_unavailable_or_not_captured','date':None,'before':None,'after':None})
+            changes.append({'series':sid,'kind':'source_unavailable_or_not_captured','date':None,'before':None,'after':None, **reference_rate_csv_fields(sid)})
             continue
         for d in sorted(a[sid].keys()|b[sid].keys()):
             left,right=a[sid].get(d),b[sid].get(d)
@@ -134,7 +144,7 @@ def compare(older,newer):
                 kind='revision' if left is not None and right is not None else 'missingness_changed'
             else:
                 continue
-            changes.append({'series':sid,'kind':kind,'date':d,'before':left,'after':right})
+            changes.append({'series':sid,'kind':kind,'date':d,'before':left,'after':right, **reference_rate_csv_fields(sid)})
     return changes
 
 
@@ -148,7 +158,7 @@ def main():
     if args.command=='capture':
         print(capture(args.data_dir,args.archive_dir))
     elif args.command=='as-of':
-        print(json.dumps(as_of(args.archive_dir,args.cutoff),indent=2,allow_nan=False))
+        print(json.dumps(present_vintage(as_of(args.archive_dir,args.cutoff)),indent=2,allow_nan=False))
     else:
         print(json.dumps(compare(load_capture(args.older),load_capture(args.newer)),indent=2,allow_nan=False))
 
