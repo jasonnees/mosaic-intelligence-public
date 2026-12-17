@@ -1,4 +1,5 @@
 import {test, expect, openView} from './fixtures.mjs';
+import {syntheticContextMarkers} from './synthetic-catalog.mjs';
 import {assessPublication} from '../../web/js/ecb-calendar.js';
 
 const routes = [
@@ -129,6 +130,7 @@ test('Global Macro Watch shows ranked currency moves and responsive charts', asy
   await page.route('**/data/catalog.json', async route => {
     const response = await route.fetch();
     const catalog = await response.json();
+    syntheticContextMarkers(catalog);
     catalog.expires = new Date(+now + 86_400_000).toISOString();
     await route.fulfill({response, json: catalog});
   });
@@ -193,6 +195,7 @@ test('Global Macro Watch renders governed debt, flow and trade panels independen
   const observed = new Date().toISOString().slice(0, 10);
   await page.route('**/data/catalog.json', async route => {
     const response = await route.fetch(), catalog = await response.json();
+    syntheticContextMarkers(catalog);
     catalog.expires = new Date(Date.now() + 86_400_000).toISOString();
     await route.fulfill({response, json: catalog});
   });
@@ -272,6 +275,7 @@ for (const [label, status, ageDays, expected] of [
     await page.route('**/data/catalog.json', async route => {
       const response = await route.fetch();
       const catalog = await response.json();
+      syntheticContextMarkers(catalog);
       catalog.expires = new Date(+now + 86_400_000).toISOString();
       await route.fulfill({response, json: catalog});
     });
@@ -306,6 +310,7 @@ for (const [label, now, retrieved, publication, expectedSignal, observed='2026-1
     await page.clock.setFixedTime(new Date(now));
     await page.route('**/data/catalog.json', async route => {
       const response=await route.fetch(), catalog=await response.json();
+      syntheticContextMarkers(catalog);
       catalog.expires='2026-12-16T00:00:00Z';
       await route.fulfill({response,json:catalog});
     });
@@ -443,6 +448,7 @@ for (const scenario of ['current', 'late', 'unavailable', 'expired']) {
     const point = {date:observed, grand_total_billions:1000, all_other_billions:200, foreign_official_billions:300, countries:positions};
     await page.route('**/data/catalog.json', async route => {
       const response = await route.fetch(), catalog = await response.json();
+      syntheticContextMarkers(catalog);
       catalog.expires = new Date(Date.now() + (scenario==='expired'?-1:1)*86400000).toISOString();
       await route.fulfill({response, json:catalog});
     });

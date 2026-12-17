@@ -786,6 +786,7 @@ from corporate_valuation import validate_valuation
     ('implied-erp.json', 'implied_erp_schema'),
     ('wdi-equity-size.json', 'wdi_equity_size_schema'),
     ('commodity-inventory.json', 'commodity_inventory_schema'),
+    ('real-dollar-index.json', 'real_dollar_schema'),
 ])
 @pytest.mark.parametrize('catalog_marker,manifest_marker,listed,expected', [
     (None,None,False,'PASS'), # genuinely legacy bundle

@@ -17,6 +17,7 @@ import {twseStatus,twseProvenance,TWSE_METADATA,TWSE_LISTINGS} from './twse-valu
 import {erpSummary,ERP_METADATA} from './implied-erp.js';
 import {COUNTRIES as EQUITY_SIZE_COUNTRIES,equitySizeSummary,equitySizeSnapshotStatus} from './wdi-equity-size.js';
 import {inventorySummary,inventorySnapshotStatus} from './commodity-inventory.js';
+import {realDollarSummary} from './real-dollar-index.js';
 
 import {ANNUAL_SOURCE,annualEarningsArchive} from './us-equity-earnings-archive.js';
 import {HQM_TNC_SOURCE,hqmTncSpread} from './hqm-tnc-spread.js';
@@ -686,6 +687,7 @@ async function healthView(){
   }
   if(catalog.wdi_equity_size_schema===1)researchHealth+=await equitySizePanel(true);
   if(catalog.commodity_inventory_schema===1)researchHealth+=await inventoryPanel(true);
+  if(catalog.real_dollar_schema===1)researchHealth+=await realDollarPanel(true);
   return intro('DATA HEALTH','Know when the picture is complete.','See warnings first, then review source age, feed availability, known gaps, and published snapshot coverage.')+
     (expiry(catalog)?notice('This snapshot has expired. Current watch and direction assessments are withheld until a successful update is published.'): '')+
     indicatorAlertPanel(catalog.indicators,true)+
@@ -813,6 +815,32 @@ function directLine(points,key,label,color){
   return {...line(points,key,label,color),mode:'lines+text',text:points.map((p,i)=>i===points.length-1?label:''),textposition:'middle right',textfont:{size:11,color:color}};
 }
 
+async function realDollarPanel(healthOnly=false){
+  const heading='<section class="panel" aria-label="Real broad U.S. dollar history"><h2>How strong is the real broad U.S. dollar relative to its history?</h2>';
+  const attribution='<p class="caption">Source: <a href="https://fred.stlouisfed.org/series/RTWEXBGS">Board of Governors via FRED (RTWEXBGS)</a> · public domain, citation requested. <a href="https://www.federalreserve.gov/releases/H10/summary/default.htm">Federal Reserve H.10 index definitions</a>. Monthly observations may be revised.</p>';
+  try{
+    const data=await load('real-dollar-index'),r=realDollarSummary(data,catalog);
+    let html=heading;
+    if(r.snapshot==='unverified'||r.snapshot==='expired')html+=notice('Published snapshot is expired or its timing is unverified; readings are not current.');
+    if(r.status==='unavailable')return html+notice(r.reason)+attribution+'</section>';
+    if(r.status==='late')html+=notice('Past update window. The latest nonmissing observation is '+r.age+' days old; historical readings are not current.');
+    if(r.latest.value===null)html+=notice('The most recent reference month is missing. No earlier level is substituted.');
+    if(r.missing||!r.benchmark&&r.status==='partial')html+=notice('Historical benchmark incomplete: '+r.missing+' missing month(s) in the returned history, or less than 13 months of coverage. Percentile and median withheld.');
+    if(r.prior?.value==null)html+=notice('The exact twelve-month comparison month is unavailable; no substitute is used.');
+    html+='<p class="caption">Latest returned reference month: '+month(r.latest.date)+' · '+r.referenceAge+' days since the reference-month start'+(r.latestActual.date!==r.latest.date?' · last nonmissing observation '+month(r.latestActual.date)+' ('+r.age+' days old)':'')+' · monthly, not seasonally adjusted. Age budget: 70 days, not a verified release calendar.</p>';
+    if(healthOnly)return html+'<p>Source retrieved '+date(data.retrieved)+'. <a href="?view=macro">Open real dollar history</a>.</p>'+attribution+'</section>';
+    html+='<p>Trade-weighted dollar index against major U.S. trading partners, adjusted using consumer price indexes. A high rank describes relative historical dollar strength; it is not a fair-value, purchasing-power parity, or return forecast.</p>';
+    html+='<div class="metrics">'+metric('Real broad dollar index',fmt(r.latest.value,2),r.snapshot==='within-window'&&r.status!=='late'?'Index Jan 2006=100':'Historical / not current')+
+      metric('Prior-months median',fmt(r.benchmark?.median,2),r.benchmark?r.benchmark.n+' monthly observations':'Benchmark unavailable')+
+      metric('Historical percentile',fmt(r.benchmark?.percentile,1),r.benchmark?'Higher = stronger relative to own history':'Benchmark unavailable')+
+      metric('12-month change',r.yearChange===null?'—':fmt(r.yearChange,2)+'%',r.prior?month(r.prior.date)+' compared with '+month(r.latest.date):'Exact base unavailable')+'</div>';
+    if(r.benchmark)html+='<p class="caption">Fixed benchmark: '+month(r.benchmark.start)+'–'+month(r.benchmark.end)+' · '+r.benchmark.n+' monthly observations; excludes the latest returned month.</p>';
+    html+=plot([line(data.points,'value','Real broad dollar index')],{xaxis:{type:'date'},yaxis:{title:{text:'Index (Jan 2006=100)'}},height:280},false,true,'Monthly real broad U.S. dollar index history');
+    html+='<details><summary>Comparison method</summary><p>The chart follows the History dropdown. The benchmark always uses the complete prior-month history since January 2006, regardless of the history dropdown. Percentile counts observations below the latest level plus half of ties, divided by the number of prior observations. The 12-month percentage change uses the actual index observation in the same reference month one year earlier. No gaps are filled; the benchmark is withheld when any month is missing. Index weights and published values may be revised; historical comparisons use the latest available vintage and do not measure fundamental currency fair value.</p></details>';
+    return html+attribution+'</section>';
+  }catch(e){rethrowViewError(e);return heading+notice('Official real dollar history unavailable or belongs to another release.')+attribution+'</section>';}
+}
+
 async function macroWatchView(){
   let data;
   try{data=await load('macro-watch');}catch(e){rethrowViewError(e);return intro('GLOBAL CONDITIONS','Global Macro Watch','Monitor currency pressure, maritime disruption, and global temperature anomalies with source dates and freshness shown for every feed.')+portwatchNotice()+notice(e instanceof ReleaseMismatch?e.message:'The macro-watch snapshot could not be loaded. Check the data refresh and try again.')+(e instanceof ReleaseMismatch?'<button id="retry">Try again</button>':'');}
@@ -844,6 +872,7 @@ async function macroWatchView(){
       watchAlerts.map(s=>'<li><strong>Active watch · '+esc(s.name)+'</strong><p>'+esc(macroReading(s))+' · '+esc(s.observed_at||'observation date unavailable')+'.</p></li>').join('')+
       '</ul></section>';
   }else html+='<section class="panel data-alerts" aria-label="Global data alerts"><h2>Data warnings</h2><p>No additional warnings among listed sources; shipping remains paused.</p></section>';
+  if(catalog.real_dollar_schema===1)html+=await realDollarPanel();
   const currencyWatches=signals.filter(s=>s.change_90d_pct!=null);
   const largestCurrency=[...currencyWatches].sort((a,b)=>Math.abs(b.change_90d_pct)-Math.abs(a.change_90d_pct))[0];
   const routeWatches=signals.filter(s=>s.id&&s.id.startsWith('chokepoint')&&s.below_baseline_pct!=null);

@@ -1,4 +1,5 @@
 import {test,expect,openView} from './fixtures.mjs';
+import {syntheticContextMarkers} from './synthetic-catalog.mjs';
 
 test('CPI breadth preserves missing base periods, ignores approximations and follows the selected interval',async({page})=>{
   const current=new Date();
@@ -6,7 +7,7 @@ test('CPI breadth preserves missing base periods, ignores approximations and fol
   const base=mk(-14),previous=mk(-2),latest=mk(-1);
   await page.route('**/data/catalog.json',async route=>{
     const response=await route.fetch(),catalog=await response.json();
-    delete catalog.release_id;catalog.generated=current.toISOString();
+    delete catalog.release_id;syntheticContextMarkers(catalog);catalog.generated=current.toISOString();
     catalog.expires=new Date(current.getTime()+36*3600000).toISOString();
     await route.fulfill({response,json:catalog});
   });

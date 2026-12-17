@@ -469,9 +469,9 @@ def test_offline_export_writes_valid_macro_json_and_manifest_hash(tmp_path):
     canonical = {name for name in manifest['files'] if not name.startswith('releases/')}
     independent = {'catalog.json', 'history.json', 'portfolio.json'}
     assert independent <= canonical
-    assert len(canonical) == 90
+    assert len(canonical) == 91
     companions = canonical - independent
-    assert len(companions) == 87
+    assert len(companions) == 88
     twse = json.loads((output / 'twse-valuation.json').read_text())
     assert twse['generated'] == manifest['generated'] and twse['error']
     assert twse['trading_date'] is None and twse['source_sha256'] is None
@@ -487,12 +487,19 @@ def test_offline_export_writes_valid_macro_json_and_manifest_hash(tmp_path):
     assert inventory['generated'] == manifest['generated'] and inventory['error'] and inventory['points'] == []
     assert inventory['published'] is None and inventory['sha256'] is None
     assert manifest['commodity_inventory_schema'] == json.loads((output / 'catalog.json').read_text())['commodity_inventory_schema'] == 1
+    dollar = json.loads((output / 'real-dollar-index.json').read_text())
+    assert dollar['generated'] == manifest['generated'] and dollar['error'] and dollar['points'] == []
+    assert dollar['retrieved'] is None and dollar['sha256'] is None
+    assert manifest['real_dollar_schema'] == json.loads((output / 'catalog.json').read_text())['real_dollar_schema'] == 1
     for name in companions:
         alias = f'releases/{release_id}/{name}'
         assert (output / alias).read_bytes() == (output / name).read_bytes()
         assert manifest['files'][alias] == manifest['files'][name]
     assert set(manifest['files']) == canonical | {f'releases/{release_id}/{name}' for name in companions}
-    assert len(manifest['files']) == 177  # below the existing 200-file health gate
+    assert len(manifest['files']) == 179  # below the existing 200-file health gate
+    # The independent real-dollar context must not displace recently corrected rights holds.
+    from market_history_rights import MARKER as MARKET_HOLD_MARKER, POLICY as MARKET_HOLD_POLICY
+    assert manifest[MARKET_HOLD_MARKER] == json.loads((output / 'catalog.json').read_text())[MARKET_HOLD_MARKER] == MARKET_HOLD_POLICY
     from source_rights import WITHHELD_IDS, withheld_row, withheld_series
     catalog = json.loads((output / 'catalog.json').read_text())
     for sid in WITHHELD_IDS:
@@ -506,9 +513,10 @@ def test_offline_export_writes_valid_macro_json_and_manifest_hash(tmp_path):
     check_health.inspect_bundle(report, 'test', lambda name: (output / name).read_bytes())
     gates = {g['id']: g for g in report.gates}
     for suffix in ['manifest.coverage', 'manifest.integrity', 'release.companions',
-                   'context.twse-valuation', 'context.implied-erp', 'context.wdi-equity-size', 'context.commodity-inventory']:
+                   'publication_rights.daily_market', 'publication_rights.portwatch_paths', 'publication_rights.portwatch',
+                   'context.twse-valuation', 'context.implied-erp', 'context.wdi-equity-size', 'context.commodity-inventory', 'context.real-dollar-index']:
         assert gates['test.' + suffix]['status'] == 'PASS'
-    for suffix in ['twse-valuation', 'implied-erp', 'wdi-equity-size', 'commodity-inventory']:
+    for suffix in ['twse-valuation', 'implied-erp', 'wdi-equity-size', 'commodity-inventory', 'real-dollar-index']:
         assert gates['test.context_freshness.' + suffix]['status'] == 'WARN'
         assert gates['test.context_freshness.' + suffix]['alert'] is True
 

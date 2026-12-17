@@ -1,4 +1,5 @@
 import {test,expect,openView} from './fixtures.mjs';
+import {syntheticContextMarkers} from './synthetic-catalog.mjs';
 
 async function contextFixture(page,file,rows){
   const generated=new Date().toISOString();
@@ -7,7 +8,7 @@ async function contextFixture(page,file,rows){
   const previous=new Date(end);previous.setUTCFullYear(previous.getUTCFullYear()-2);
   await page.route('**/data/catalog.json',async route=>{
     const response=await route.fetch(),data=await response.json();
-    delete data.release_id;data.generated=generated;data.expires=new Date(Date.now()+3600000).toISOString();await route.fulfill({response,json:data});
+    delete data.release_id;syntheticContextMarkers(data,{research_context_schema:1});data.generated=generated;data.expires=new Date(Date.now()+3600000).toISOString();await route.fulfill({response,json:data});
   });
   await page.route('**/data/'+file+'.json',route=>route.fulfill({json:{schema:1,generated,method:'Synthetic browser fixture, not live source data.',metrics:rows.map(([id,name,value,status])=>({id,name,unit:file==='global-sovereign'?'% of GDP':'%',denominator:'Fixture only',status:status||'current',publisher:'Fixture',source_url:'https://example.com',retrieved:generated,freshness_budget_days:210,latest_observation:current,points:[{date:previous.toISOString().slice(0,10),value:value-1},{date:current,value}]}))}}));
 }

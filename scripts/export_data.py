@@ -48,6 +48,7 @@ def export(output, offline=False):
     from implied_erp import build_erp, validate_erp
     from wdi_equity_size import build_size_context, validate_size_context
     from commodity_inventory import build_inventory, validate_inventory
+    from real_dollar_index import build_real_dollar, validate_real_dollar
     now = datetime.now(timezone.utc)
     generated = now.isoformat()
     release_id = release_id_for(generated)
@@ -90,7 +91,7 @@ def export(output, offline=False):
     write(output / 'catalog.json', {'schema': 1, 'generated': generated, 'release_id': release_id,
           'expires': (now + timedelta(hours=36)).isoformat(),
           MARKET_HOLD_MARKER: MARKET_HOLD_POLICY,
-          'mode': 'offline' if offline else 'scheduled', 'research_context_schema': 2, 'treasury_curve_schema': 1, 'corporate_valuation_schema': 1, 'twse_valuation_schema': 1, 'implied_erp_schema': 1, 'wdi_equity_size_schema': 1, 'commodity_inventory_schema': 1, 'domains': DOMAINS, 'indicators': indicators})
+          'mode': 'offline' if offline else 'scheduled', 'research_context_schema': 2, 'treasury_curve_schema': 1, 'corporate_valuation_schema': 1, 'twse_valuation_schema': 1, 'implied_erp_schema': 1, 'wdi_equity_size_schema': 1, 'commodity_inventory_schema': 1, 'real_dollar_schema': 1, 'domains': DOMAINS, 'indicators': indicators})
     data = history.load_history()
     cases = []
     for regime in REGIMES:
@@ -159,10 +160,13 @@ def export(output, offline=False):
     inventory = build_inventory(now, offline=offline)
     validate_inventory(inventory, datetime.now(timezone.utc), generated)
     write(output / 'commodity-inventory.json', inventory)
+    dollar = build_real_dollar(now, offline=offline)
+    validate_real_dollar(dollar, datetime.now(timezone.utc), generated)
+    write(output / 'real-dollar-index.json', dollar)
     # Keep canonical endpoints for the existing browser and independent monitor.
     # The staging directory holds only this generation; copy bytes, don't reserialize.
     canonical = {'macro.json', 'macro-watch.json', 'household-stress.json',
-                 'global-sovereign.json', 'treasury-curve.json', 'corporate-valuation.json', 'twse-valuation.json', 'implied-erp.json', 'wdi-equity-size.json', 'commodity-inventory.json',
+                 'global-sovereign.json', 'treasury-curve.json', 'corporate-valuation.json', 'twse-valuation.json', 'implied-erp.json', 'wdi-equity-size.json', 'commodity-inventory.json', 'real-dollar-index.json',
                  *[f'series/{item.series_id}.json' for item in INDICATORS]}
     for source, target in release_companions(canonical, release_id).items():
         destination = output / target
@@ -178,6 +182,7 @@ def export(output, offline=False):
                 'implied_erp_schema': 1,
                 'wdi_equity_size_schema': 1,
                 'commodity_inventory_schema': 1,
+                'real_dollar_schema': 1,
                 'macro_watch_sources_current': sum(s.get('status') == 'current' for s in macro_watch['sources']),
                 'macro_watch_sources_total': len(macro_watch['sources']),
                 'files': {str(p.relative_to(output)): hashlib.sha256(p.read_bytes()).hexdigest()

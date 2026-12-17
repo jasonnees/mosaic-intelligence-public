@@ -1,4 +1,5 @@
 import {test,expect,openView} from './fixtures.mjs';
+import {syntheticContextMarkers} from './synthetic-catalog.mjs';
 
 async function mockRegimes(page,{missing=false,mixedOnce=false}={}){
   let mixed=mixedOnce;
@@ -14,7 +15,7 @@ async function mockRegimes(page,{missing=false,mixedOnce=false}={}){
   await page.route('**/data/catalog.json',async route=>{
     const response=await route.fetch(),data=await response.json();
     delete data.release_id;
-    for(const key of ['treasury_curve_schema','research_context_schema','corporate_valuation_schema','twse_valuation_schema','implied_erp_schema','wdi_equity_size_schema','commodity_inventory_schema'])delete data[key];
+    syntheticContextMarkers(data);
     data.generated=generated;data.expires=new Date(now.getTime()+3600000).toISOString();
     for(const i of data.indicators.filter(i=>ids.includes(i.series_id))){
       i.live_ok=true;i.observation={...i.observation,observed_at:latest,status:'fresh',value:i.series_id==='DGS10'?4:i.series_id==='DGS2'?4.25:3.5};
