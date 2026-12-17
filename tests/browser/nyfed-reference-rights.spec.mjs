@@ -42,6 +42,14 @@ test('reference-rate detail and exports keep the exact publisher notice even for
   expect(ordinary).not.toContain('Publisher notice');
 });
 test('catalog, health, household, and historical DFF presentation keep the notice visible outside collapsed details',async({page})=>{
+  // The checked-in isolated preview omits these optional live context feeds.
+  // Provide explicit same-generation, empty synthetic context only for that
+  // preview. Production uses the real endpoints; browser diagnostics stay strict.
+  if(process.env.LOCAL_PREVIEW==='true'){
+    const {generated}=JSON.parse(await readFile(new URL('../../web/data/catalog.json',import.meta.url),'utf8'));
+    await page.route('**/data/macro-watch.json',route=>route.fulfill({json:{schema:1,generated,sources:[],watches:{},series:{},domain_health:{}}}));
+    await page.route('**/data/household-stress.json',route=>route.fulfill({json:{schema:1,generated,method:'Synthetic browser fixture, not live source data.',metrics:[]}}));
+  }
   await page.goto('/?view=catalog');
   await expect(page.locator('#content > .reference-rate-notices')).toContainText(notice('SOFR'));
   const definitions=await csv(page,page.getByRole('button',{name:'Export complete definitions'}));
