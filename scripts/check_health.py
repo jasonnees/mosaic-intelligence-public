@@ -7,19 +7,23 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime, format_datetime
 import hashlib
+import http.client
 import json
 import math
+import socket
+import ssl
 import statistics
 from pathlib import Path, PurePosixPath
 import re
 import sys
 import time
 from urllib.parse import urlparse
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'engine'))
-from ecb_calendar import assess_publication
+from ecb_calendar import assess_publication, FRANKFURT, is_target_day
 from macro_sources import (SOURCE_REGISTRY, assess_domain_health, PORTWATCH_IDS,
                            PORTWATCH_LAYER, PORTWATCH_HOLD_REASON, PORTWATCH_RIGHTS_POLICY,
                            PORTWATCH_LABELS, PORTWATCH_WATCH_RULE)
@@ -39,6 +43,38 @@ MIN_LIVE_FEEDS = 65
 MAX_SNAPSHOT_HOURS = 36
 MAX_FETCH_BYTES = 25 * 1024 * 1024
 MAX_INTEGRITY_DIAGNOSTICS = 20
+
+
+def integrity_read_diagnostic(error):
+    """Classify a failed read with bounded types only, never exception text.
+
+    The first read still fails integrity. This metadata neither retries the
+    read nor certifies bytes received during a subsequent consistency check.
+    """
+    try:
+        # HTTPError is also a URLError: check it before unwrapping the latter.
+        if isinstance(error, HTTPError):
+            code = error.code
+            return {'failure_kind': 'http_error', **(
+                {'http_status': code} if type(code) is int and 100 <= code <= 599 else {})}
+        wrapped = isinstance(error, URLError)
+        cause = error.reason if wrapped else error
+        for kind, types in (
+            ('tls', (ssl.SSLError,)),
+            ('timeout', (TimeoutError,)),
+            ('dns', (socket.gaierror,)),
+            ('incomplete_read', (http.client.IncompleteRead,)),
+            ('connection', (ConnectionError, http.client.RemoteDisconnected)),
+            ('protocol', (http.client.HTTPException,)),
+            ('validation', (ValueError,)),
+            ('io', (OSError,)),
+        ):
+            if isinstance(cause, types):
+                return {'failure_kind': kind}
+        return {'failure_kind': 'transport' if wrapped else 'unknown'}
+    except Exception:
+        # A diagnostic accessor itself must not affect the integrity result.
+        return {'failure_kind': 'unknown'}
 
 
 def timestamp(value):
@@ -464,9 +500,10 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
             metadata = getattr(raw, 'response_metadata', {})
             if metadata:
                 detail['response'] = metadata
-        except Exception:
+        except Exception as error:
             # Never include response bodies, URLs, arbitrary headers or exception text.
             detail['reason'] = 'read_failed'
+            detail.update(integrity_read_diagnostic(error))
         return name, detail
 
     if parallel:
@@ -778,12 +815,133 @@ MACRO_BUDGETS = {
 }
 
 
+def _ecb_receipt_details(row, now):
+    """Optional, sanitized diagnostics only; never decide the source gate."""
+    receipt = row.get('ecb_receipt')
+    if not isinstance(receipt, dict):
+        return None
+
+    def observation(value):
+        if isinstance(value, str) and len(value) == 10:
+            try:
+                day = datetime.strptime(value, '%Y-%m-%d').date()
+                if day.isoformat() == value and day <= now.date():
+                    return value
+            except ValueError:
+                pass
+        return None
+
+    def header_timestamp(value):
+        if isinstance(value, str) and len(value) == 25:
+            try:
+                stamp = datetime.fromisoformat(value)
+                if stamp.tzinfo == timezone.utc and stamp.isoformat() == value:
+                    return value
+            except ValueError:
+                pass
+        return None
+
+    dates = {key: observation(receipt.get(key)) for key in (
+        'latest_raw_observation', 'latest_usd_raw_observation', 'latest_paired_observation')}
+    if any(receipt.get(key) is not None and value is None for key, value in dates.items()):
+        return None
+    raw, usd, paired = dates.values()
+    if (paired != row.get('latest_observation')
+            or paired is not None and (raw is None or usd is None or paired > min(raw, usd))):
+        return None
+    response = receipt.get('accepted_response')
+    evidence = None
+    if isinstance(response, dict) and type(response.get('accepted_attempt')) is int and 1 <= response['accepted_attempt'] <= 3:
+        age = response.get('http_age_seconds')
+        evidence = {
+            'accepted_attempt': response['accepted_attempt'],
+            'http_date_utc': header_timestamp(response.get('http_date_utc')),
+            'http_age_seconds': age if type(age) is int and 0 <= age <= 2147483648 else None,
+            'http_last_modified_utc': header_timestamp(response.get('http_last_modified_utc')),
+        }
+    elif response is not None or raw is not None:
+        return None
+    return {**dates, 'accepted_response': evidence}
+
+
+def _ecb_acquisition_assessment(row, payload, usd_row, now):
+    """Verify a declared post-acquisition UTC clock and paired-date lineage.
+
+    This verifies local evidence, not the time a publisher released a fixing.
+    The HTTP headers remain optional diagnostics, never freshness inputs.
+    Legacy snapshots without the new assessment field retain their old checks.
+    """
+    def utc_stamp(value):
+        if not isinstance(value, str):
+            raise ValueError
+        stamp = datetime.fromisoformat(value)
+        if stamp.tzinfo != timezone.utc or stamp.isoformat() != value:
+            raise ValueError
+        return stamp
+
+    def day(value):
+        return datetime.strptime(value, '%Y-%m-%d').date() if value is not None else None
+
+    try:
+        generated = utc_stamp(payload['generated'])
+        assessed = utc_stamp(row['ecb_assessed_at'])
+        retrieved = utc_stamp(row['retrieved'])
+        usd_retrieved = utc_stamp(usd_row['retrieved'])
+        if (not generated <= retrieved <= assessed <= now + timedelta(minutes=5)
+                or not generated <= usd_retrieved <= assessed
+                or assessed - generated > timedelta(hours=MAX_SNAPSHOT_HOURS)
+                or utc_stamp(usd_row['ecb_assessed_at']) != assessed):
+            return None
+        receipt = _ecb_receipt_details(row, assessed)
+        usd_receipt = _ecb_receipt_details(usd_row, assessed)
+        if (receipt is None or usd_receipt is None or receipt != row.get('ecb_receipt')
+                or usd_receipt != usd_row.get('ecb_receipt')):
+            return None
+        raw = receipt['latest_raw_observation']
+        usd = receipt['latest_usd_raw_observation']
+        paired = receipt['latest_paired_observation']
+        if usd != usd_receipt['latest_raw_observation'] or usd != usd_receipt['latest_usd_raw_observation']:
+            return None
+        # The inverted USD history preserves its validated source dates. If
+        # the pair's latest raw date exists here it must survive intersection.
+        usd_dates = [point['date'] for point in payload['series']['currencies']['USD']]
+        if (usd_dates != sorted(set(usd_dates)) or max(usd_dates, default=None) != usd
+                or paired is not None and paired not in usd_dates
+                or raw is not None and raw in usd_dates and paired != raw
+                or row['id'] == 'currency:USD' and not (raw == usd == paired)):
+            return None
+        for raw_date, receipt_clock in ((day(raw), retrieved), (day(usd), usd_retrieved)):
+            if raw_date is not None and (not is_target_day(raw_date)
+                                        or raw_date > receipt_clock.astimezone(FRANKFURT).date()):
+                return None
+        observed = day(row['latest_observation'])
+        publication = assess_publication(observed, retrieved, assessed, row.get('error'))
+        if any(row.get(key) != value for key, value in publication.items()):
+            return None
+        age = (assessed.date() - observed).days if observed is not None else None
+        observation_status = ('unavailable' if age is None else 'invalid' if age < 0
+                              else 'current' if age <= MACRO_BUDGETS[row['id']] else 'late')
+        status = ('unavailable' if row.get('error') else publication['publication_status']
+                  if observation_status == 'current' else observation_status)
+        if (row.get('age_days') != age or age is not None and type(row.get('age_days')) is not int
+                or row.get('observation_status') != observation_status
+                or row.get('status') != status or row.get('retrieval_status') !=
+                ('unavailable' if row.get('error') else 'success')):
+            return None
+        return assessed.isoformat()
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+        return None
+
+
 def check_macro_sources(report, read):
     """Surface domain degradation without blocking unrelated deployments."""
     problems = {}
     publication = {}
+    receipts = {}
+    assessment_times = {}
     try:
-        rows = json.loads(read('macro-watch.json'))['sources']
+        payload = json.loads(read('macro-watch.json'))
+        rows = payload['sources']
         if not isinstance(rows, list):
             raise ValueError
         indexed = {}
@@ -792,10 +950,22 @@ def check_macro_sources(report, read):
             if source in indexed:
                 problems[source] = 'duplicate source'
             indexed[source] = row
+        declared_assessment = any(key.startswith('currency:') and 'ecb_assessed_at' in row
+                                  for key, row in indexed.items())
         for source, budget in MACRO_BUDGETS.items():
             if source in problems:
                 continue
             row = indexed.get(source)
+            if source.startswith('currency:') and isinstance(row, dict):
+                receipt = _ecb_receipt_details(row, report.now)
+                if receipt is not None:
+                    receipts[source] = receipt
+                if declared_assessment:
+                    assessed = _ecb_acquisition_assessment(row, payload, indexed.get('currency:USD'), report.now)
+                    if assessed is None:
+                        problems[source] = 'invalid ECB acquisition assessment evidence'
+                        continue
+                    assessment_times[source] = assessed
             if row is None:
                 problems[source] = 'missing'
             elif row.get('status') not in ({'current', 'expected_release_missing', 'snapshot_behind'}
@@ -836,6 +1006,8 @@ def check_macro_sources(report, read):
     report.add('remote.macro_watch.sources', 'WARN' if problems else 'PASS',
                'Macro Watch source availability and publication evidence assessed',
                {'problems': problems, 'publication': publication,
+                **({'ecb_receipts': receipts} if receipts else {}),
+                **({'ecb_assessment_times': assessment_times} if assessment_times else {}),
                 'snapshot_behind_note': 'Pre-deadline retrieval leaves publisher status unknown; existing snapshot budgets apply.'})
 
 
