@@ -13,8 +13,8 @@ import pytest
 
 from indicator_guidance import GUIDES, direction, data_warning
 from risk_catalog import BY_ID, WATCH_RULES
-from risk_data import RiskDataService, assess, assess_result, transform_frame
-from source_rights import WITHHELD_IDS, withheld_row, withheld_series, WITHHELD_REASON
+from risk_data import Observation, RiskDataService, assess, assess_result, transform_frame
+from source_rights import WITHHELD_IDS, withheld_row, withheld_series, WITHHELD_REASON, ENERGY_HELD_EVIDENCE, ENERGY_WITHHELD_REASON, VIX_HELD_EVIDENCE, VIX_WITHHELD_REASON, withheld_reason
 from test_health import NOW, catalog, bundle, addressed_bundle, gate, health
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,14 +31,44 @@ def test_rights_hold_blocks_all_fetchers_and_transform_even_if_input_exists(sid)
     obs = assess_result(result, item, NOW)
     assert (obs.value, obs.observed_at, obs.age_days, obs.status, obs.watch) == (
         None, None, None, 'rights-withheld', 'Unavailable')
-    assert data_warning(obs, item) == WITHHELD_REASON
+    assert data_warning(obs, item) == withheld_reason(sid)
     injected = pd.DataFrame({'date': ['2026-11-28'], sid: [987654321]})
     assert transform_frame(injected, item).empty
     assert assess(injected, item, NOW) == obs
     assert direction(injected, item, NOW).label == 'Not evaluated'
-    assert sid not in WATCH_RULES
+    forged = Observation(987654321, '2026-11-28', 0, 'fresh', 'Watch', 'Synthetic')
+    assert direction(injected, item, NOW, observation=forged).label == 'Not evaluated'
+    assert data_warning(forged, item) == withheld_reason(sid)
+    if sid == 'VIXCLS':
+        assert WATCH_RULES[sid][:2] == ('gt', 30)
+        assert withheld_row(sid, NOW.isoformat())['rule'] is None
+    else:
+        assert sid not in WATCH_RULES
     assert withheld_row(sid, NOW.isoformat())['guide'] == asdict(GUIDES[sid])
     assert withheld_row(sid, NOW.isoformat())['retrieved'] is None
+
+
+
+def test_energy_holds_distinguish_conflicting_source_rights_from_existing_approval_requirements():
+    assert WITHHELD_IDS == {'SP500', 'DJIA', 'NASDAQCOM', 'CSUSHPINSA', 'BAMLC0A0CM', 'BAMLH0A0HYM2',
+                            'DCOILWTICO', 'DCOILBRENTEU', 'DHHNGSP', 'VIXCLS'}
+    assert set(ENERGY_HELD_EVIDENCE) == {'DCOILWTICO', 'DCOILBRENTEU', 'DHHNGSP'}
+    for sid in WITHHELD_IDS:
+        row = withheld_row(sid, NOW.isoformat())
+        if sid in ENERGY_HELD_EVIDENCE:
+            assert row['rights_policy']['upstream_source_url'] == ENERGY_HELD_EVIDENCE[sid]
+            assert row['observation']['detail'] == ENERGY_WITHHELD_REASON
+            assert row['domain'] == 'inflation' and row['reliability'] == 'third-party'
+            assert row['unit'] == row['raw_unit'] == ('dollars per million BTU' if sid == 'DHHNGSP' else 'dollars per barrel')
+        elif sid == 'VIXCLS':
+            assert row['rights_policy']['upstream_source_url'] == VIX_HELD_EVIDENCE[sid]
+            assert row['observation']['detail'] == VIX_WITHHELD_REASON
+            assert row['domain'] == 'equity' and row['unit'] == row['raw_unit'] == 'index'
+            assert row['observation']['watch'] == 'Unavailable' and row['rule'] is None
+        else:
+            assert row['observation']['detail'] == WITHHELD_REASON
+            assert 'upstream_source_url' not in row['rights_policy']
+    assert not {'GASREGW', 'ELEC.PRICE.US-RES.M'} & WITHHELD_IDS
 
 
 def test_live_export_skips_all_held_ids_before_service_fetch(tmp_path, monkeypatch):
@@ -183,16 +213,17 @@ def test_health_rights_checks_run_with_standard_library_only(tmp_path):
     assert result.returncode == 0, result.stderr
 
 
-def test_unmanifested_held_history_fails_health_and_blocks_sanitizer(tmp_path):
+@pytest.mark.parametrize('sid', sorted(WITHHELD_IDS))
+def test_unmanifested_held_history_fails_health_and_blocks_sanitizer(tmp_path, sid):
     from sanitize_credit_rights import sanitize
     files = bundle()
     for name, raw in files.items():
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(raw)
-    extra = tmp_path / 'releases' / ('0' * 64) / 'series' / 'SP500.json'
+    extra = tmp_path / 'releases' / ('0' * 64) / 'series' / f'{sid}.json'
     extra.parent.mkdir(parents=True)
-    extra.write_text(json.dumps({'points': [{'SP500': 987654321}]}))
+    extra.write_text(json.dumps({'points': [{sid: 987654321}]}))
     r = health.Report(NOW)
     health.check_local(r, tmp_path)
     assert gate(r, '.publication_rights.history')['status'] == 'PASS'

@@ -103,9 +103,9 @@ ULCNFB|Nonfarm business unit labor costs|inflation|quarterly|index|yoy|official
 T5YIFR|Five-year forward inflation compensation|inflation|daily|%|level|official
 T10YIE|Ten-year inflation compensation|inflation|daily|%|level|official
 T5YIE|Five-year inflation compensation|inflation|daily|%|level|official
-DCOILWTICO|WTI crude oil spot price|inflation|daily|dollars per barrel|level|official
-DCOILBRENTEU|Brent crude oil spot price|inflation|daily|dollars per barrel|level|official
-DHHNGSP|Henry Hub natural gas spot price|inflation|daily|dollars per million BTU|level|official
+DCOILWTICO|WTI crude oil spot price|inflation|daily|dollars per barrel|level|third-party
+DCOILBRENTEU|Brent crude oil spot price|inflation|daily|dollars per barrel|level|third-party
+DHHNGSP|Henry Hub natural gas spot price|inflation|daily|dollars per million BTU|level|third-party
 GASREGW|Regular gasoline retail price|inflation|weekly|dollars per gallon|level|official
 DFF|Effective federal funds rate|rates|daily|%|level|official
 SOFR|Secured overnight financing rate|rates|daily|%|level|official
@@ -164,7 +164,8 @@ WATCH_RULES = {
 }
 
 
-# References establish the series' meaning; VIX 30 remains an operational app rule.
+# References establish the series' meaning; VIX 30 remains a configured app rule,
+# not evaluated while publication is withheld.
 RULE_SOURCES = {
     'VIXCLS': ('App watch threshold', 'https://www.cboe.com/tradable-products/volatility-trading/',
                'VIX measures expected volatility, not its direction; 30 is not an official crisis boundary.'),

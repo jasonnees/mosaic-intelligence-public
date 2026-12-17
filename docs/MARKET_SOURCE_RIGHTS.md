@@ -15,17 +15,20 @@ Reviewed December 16, 2026. See also [FRED's copyright guidance](https://fred.st
 [FRED's terms](https://fred.stlouisfed.org/legal/terms/), and [S&P DJI disclaimer](https://www.spglobal.com/spdji/en/disclaimers/).
 Personal access and noncommercial educational exceptions are not evidence
 of authorization for this public site's bulk redistribution. Citation-required
-series, including VIX and Freddie Mac mortgage rates, are distinct from these
-Pre-Approval Required records; retaining them is not a conclusion of
-unrestricted rights. Ongoing direct-source rights and attribution review is needed.
+series, including VIX and Freddie Mac mortgage rates, carry a different FRED
+label from these Pre-Approval Required records. A separately documented
+[Cboe source review](VOLATILITY_SOURCE_RIGHTS.md) on December 17 now also holds VIX;
+retaining the Freddie Mac records is not a conclusion of unrestricted rights.
+Ongoing direct-source rights and attribution review is needed.
 
 The policy builds on the [ICE credit publication holds](CREDIT_SOURCE_RIGHTS.md),
-bringing the total explicitly held to six. The unchanged quorum is 65 of 77; at
-most 71 can qualify. A hold is not a successful feed, current signal, zero,
+bringing the total explicitly held to six as of December 16, 2026.
+The subsequent [EIA spot-price holds](ENERGY_SOURCE_RIGHTS.md) and [VIX hold](VOLATILITY_SOURCE_RIGHTS.md)
+on December 17 bring the total to ten. The unchanged quorum is 65 of 77; at most 67 can now qualify. A hold is not a successful feed, current signal, zero,
 or inferred substitute. All four source histories, including any former raw
 S&P 500 levels, and derived changes are omitted from new public releases.
-The Overview shows held S&P data and partial domain coverage separately from
-the available VIX observation. Detail and CSV exports never provide a held
+The Overview shows the withheld equity coverage separately from other domains: all
+four equity series, including VIX, are now unavailable and the VIX watch is unknown. Detail and CSV exports never provide a held
 observation, chart, watch judgment, or computed value.
 
 To correct the retained static bundle, replay the preexisting deterministic

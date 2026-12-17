@@ -5,7 +5,7 @@ import math
 import pandas as pd
 from risk_catalog import WATCH_RULES, CASE_SHILLER_GRACE_DAYS, CASE_SHILLER_SOURCE, QUARTERLY_RELEASE_LAGS, QUARTERLY_GRACE_DAYS
 from history_window import history_start
-from source_rights import WITHHELD_IDS, WITHHELD_REASON, withheld_observation
+from source_rights import WITHHELD_IDS, withheld_reason, withheld_observation
 
 
 def clean_frame(frame, series_id):
@@ -78,7 +78,7 @@ def freshness_context(indicator, observed_at):
 
 def assess(frame, indicator, now=None, release=None):
     if indicator.series_id in WITHHELD_IDS:
-        return Observation(**withheld_observation())
+        return Observation(**withheld_observation(indicator.series_id))
     now = pd.Timestamp(now if now is not None else datetime.now(timezone.utc))
     if now.tzinfo is not None:
         now = now.tz_convert('UTC').tz_localize(None)
@@ -149,7 +149,7 @@ class RiskDataService:
         current = pd.Timestamp(now if now is not None else datetime.now(timezone.utc))
         if indicator.series_id in WITHHELD_IDS:
             return FetchResult(pd.DataFrame(columns=['date', indicator.series_id]),
-                               'Publication withheld', None, WITHHELD_REASON,
+                               'Publication withheld', None, withheld_reason(indicator.series_id),
                                live_ok=False)
         from data_fetcher import get_fred_client, EIAClient, source_error
         start = history_start(lookback_days, current)

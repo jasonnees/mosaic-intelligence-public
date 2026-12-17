@@ -20,9 +20,10 @@ def test_entire_active_catalog_has_distinct_series_guidance_and_rule_references(
 
 
 @pytest.mark.parametrize('sid,date,value,status', [
-    ('VIXCLS','2020-01-01',90,'stale'),
-    ('VIXCLS','2026-10-09',90,'invalid'),
+    ('T10Y2Y','2020-01-01',-1,'stale'),
+    ('T10Y2Y','2026-10-09',-1,'invalid'),
     ('SP500','2026-10-07',90,'rights-withheld'),
+    ('VIXCLS','2026-10-07',90,'rights-withheld'),
     ('CPIAUCSL','2026-10-07',90,'insufficient history'),
 ])
 def test_bad_data_cannot_support_direction_or_market_clearance(sid,date,value,status):
@@ -88,6 +89,7 @@ def test_pce_benchmark_uses_headline_yoy_and_strict_greater_than(latest,watch):
 
 
 def test_no_rule_breach_is_not_an_all_clear():
-    result=assess(frame('VIXCLS',['2026-10-07'],[15]),BY_ID['VIXCLS'],'2026-10-08')
+    result=assess(frame('T10Y2Y',['2026-10-07'],[1]),BY_ID['T10Y2Y'],'2026-10-08')
+    assert result.watch == 'Not triggered'
     assert result.detail.startswith('No rule breach')
     assert 'not an all-clear' in result.detail

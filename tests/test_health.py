@@ -20,7 +20,7 @@ def catalog():
                             'max_age_days': 100, 'timing': {},
                             'observation': {'value': 4.5, 'observed_at': '2026-11-01',
                                             'status': 'fresh', 'watch': 'No fixed threshold'}}
-                           for i in range(77) if i not in range(70, 70 + len(WITHHELD_IDS))] +
+                           for i in range(77) if i not in range(76 - len(WITHHELD_IDS), 76)] +
                           [withheld_row(sid, NOW.isoformat()) for sid in sorted(WITHHELD_IDS)]}
 
 
@@ -156,7 +156,7 @@ def bundle():
     files = {'catalog.json': json.dumps(c).encode(), 'macro.json': json.dumps(macro()).encode(),
              'history.json': b'{}', 'portfolio.json': b'{}'}
     files.update({f'series/S{i}.json': json.dumps({'series_id': f'S{i}', 'generated': c['generated'],
-                  'points': [{'date': '2026-11-01', f'S{i}': 4.5}]}).encode() for i in range(77) if i not in range(70, 70 + len(WITHHELD_IDS))})
+                  'points': [{'date': '2026-11-01', f'S{i}': 4.5}]}).encode() for i in range(77) if i not in range(76 - len(WITHHELD_IDS), 76)})
     files.update({f'series/{sid}.json': json.dumps(withheld_series(sid, c['generated'])).encode() for sid in WITHHELD_IDS})
     manifest = {'generated': c['generated'], 'live_feeds': 77 - len(WITHHELD_IDS), 'total_feeds': 77,
                 'files': {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()}}
