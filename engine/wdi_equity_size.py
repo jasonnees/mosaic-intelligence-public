@@ -14,6 +14,9 @@ INDICATOR = 'CM.MKT.LCAP.GD.ZS'
 TITLE = 'Market capitalization of listed domestic companies (% of GDP)'
 URL = 'https://api.worldbank.org/v2/country/USA;WLD;JPN;DEU;GBR;CHN;IND/indicator/CM.MKT.LCAP.GD.ZS?format=json&per_page=500'
 MAX_BYTES = 1_000_000
+# Keep the two-attempt acquisition limit. A retry gets more time for the same
+# official response instead of repeating the first attempt's 20-second limit.
+READ_TIMEOUTS = (20, 45)
 SOURCE = {'publisher': 'World Bank World Development Indicators (WDI)', 'original_source': 'World Federation of Exchanges (WFE)',
           'indicator': INDICATOR, 'name': TITLE, 'unit': '% of GDP', 'frequency': 'annual', 'url': URL,
           'metadata_url': 'https://databank.worldbank.org/metadataglossary/world-development-indicators/series/CM.MKT.LCAP.GD.ZS',
@@ -87,10 +90,10 @@ def build_size_context(now, offline=False, get=None):
     import requests
     # Retry only a transient failure of the same approved endpoint. Do not
     # retry an identity, MIME or schema failure, or trust an alternate source.
-    for attempt in (1, 2):
+    for attempt, read_timeout in enumerate(READ_TIMEOUTS, start=1):
         retry = False
         try:
-            response = (get or requests.get)(URL, allow_redirects=False, timeout=(8,20))
+            response = (get or requests.get)(URL, allow_redirects=False, timeout=(8, read_timeout))
             if response.url != URL or response.history:
                 category = 'source_identity'
             elif response.status_code != 200:
@@ -106,7 +109,10 @@ def build_size_context(now, offline=False, get=None):
                         'source_collection_updated': updated, 'sha256': hashlib.sha256(raw).hexdigest(), 'points': points}
         except (requests.exceptions.SSLError, requests.exceptions.ProxyError):
             category = 'transport_security'
-        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError, requests.exceptions.ChunkedEncodingError):
+        except requests.exceptions.Timeout:
+            retry = True
+            category = 'transient_timeout'
+        except (requests.exceptions.ConnectionError, requests.exceptions.ChunkedEncodingError):
             retry = True
             category = 'transient_transport'
         except requests.RequestException:
