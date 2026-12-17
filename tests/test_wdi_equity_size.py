@@ -96,7 +96,9 @@ def test_reject_unapproved_transport_or_schema_without_retry(failure, category, 
     (response_with(status_code=500), 'transient_http_status'),
     (response_with(status_code=503), 'transient_http_status'),
     (response_with(status_code=599), 'transient_http_status'),
-    (requests.exceptions.Timeout('unverified private error'), 'transient_transport'),
+    (requests.exceptions.Timeout('unverified private error'), 'transient_timeout'),
+    (requests.exceptions.ReadTimeout('unverified private error'), 'transient_timeout'),
+    (requests.exceptions.ConnectTimeout('unverified private error'), 'transient_timeout'),
     (requests.exceptions.ConnectionError('unverified private error'), 'transient_transport'),
     (requests.exceptions.ChunkedEncodingError('unverified private error'), 'transient_transport'),
 ])
@@ -115,7 +117,8 @@ def test_transient_failure_retries_same_endpoint_once_and_fails_closed_if_exhaus
         return result
 
     p = wdi.build_size_context(NOW, get=get)
-    assert calls == [(wdi.URL, {'allow_redirects': False, 'timeout': (8, 20)})] * 2
+    assert calls == [(wdi.URL, {'allow_redirects': False, 'timeout': (8, 20)}),
+                     (wdi.URL, {'allow_redirects': False, 'timeout': (8, 45)})]
     assert sleeps == [2]
     expected_log = f'WDI equity source attempt 1/2: {category}\n'
     if recover:
@@ -136,6 +139,33 @@ def test_transient_retry_cannot_accept_unapproved_identity(monkeypatch, capsys):
     assert p == wdi.blank(NOW, wdi.ERROR)
     assert capsys.readouterr().out == ('WDI equity source attempt 1/2: transient_http_status\n'
                                       'WDI equity source attempt 2/2: source_identity\n')
+
+
+def test_slow_official_response_can_recover_within_existing_two_attempt_limit(monkeypatch, capsys):
+    calls, sleeps = [], []
+    monkeypatch.setattr(wdi.time, 'sleep', sleeps.append)
+
+    class AcquisitionClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(wdi, 'datetime', AcquisitionClock)
+
+    def slow_official_response(url, **kwargs):
+        calls.append((url, kwargs))
+        if kwargs['timeout'][1] < 30:
+            raise requests.exceptions.ReadTimeout('private upstream diagnostics')
+        return response_with()
+
+    p = wdi.build_size_context(NOW, get=slow_official_response)
+    wdi.validate_size_context(p, NOW, NOW.isoformat())
+    assert len(calls) == 2 and all(url == wdi.URL for url, _ in calls)
+    assert sleeps == [2]
+    assert p['sha256'] == hashlib.sha256(fixture()).hexdigest()
+    assert p['points'][-1]['GBR'] is None
+    assert wdi.assess_size(p, NOW)['missing_expected_year'] == ['GBR']
+    assert capsys.readouterr().out == 'WDI equity source attempt 1/2: transient_timeout\n'
 
 
 def test_offline_preview_does_not_fetch_or_log(capsys):
