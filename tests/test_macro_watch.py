@@ -326,6 +326,12 @@ def test_offline_export_writes_valid_macro_json_and_manifest_hash(tmp_path):
         assert manifest['files'][alias] == manifest['files'][name]
     assert set(manifest['files']) == canonical | {f'releases/{release_id}/{name}' for name in companions}
     assert len(manifest['files']) == 177  # below the existing 200-file health gate
+    from source_rights import WITHHELD_IDS, withheld_row, withheld_series
+    catalog = json.loads((output / 'catalog.json').read_text())
+    for sid in WITHHELD_IDS:
+        row = next(i for i in catalog['indicators'] if i['series_id'] == sid)
+        assert row == withheld_row(sid, manifest['generated'])
+        assert json.loads((output / f'series/{sid}.json').read_text()) == withheld_series(sid, manifest['generated'])
     # Validate every new context together, while leaving the offline core-feed
     # failures and unavailable-source warnings intact.
     import check_health

@@ -1,4 +1,5 @@
 import {simulate, PRESETS, effectiveObservation, clip, toCSV, latestAvailableReading, effectiveEstimate} from './model.js';
+import {publicationHeld,protectHeldCatalog,RIGHTS_NOTICE} from './source-rights.js';
 import {assessPublication} from './ecb-calendar.js';
 import {mortgageReset, contextMetricStatus, publicationCoverageLabel} from './household.js';
 import {JST_SHA256, verifiedJstAudit} from './jst-audit.js';
@@ -22,7 +23,7 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const fmt=(v,d=2)=>{if(v==null||!Number.isFinite(Number(v)))return '—';const n=Number(v),rounded=Number(n.toFixed(d));return (rounded===0?0:n).toLocaleString('en-US',{maximumFractionDigits:d,minimumFractionDigits:d});};
 const pct=v=>v==null?'—':`${fmt(v*100,1)}%`;
 const valueWithUnit=(v,unit,d=2)=>`${fmt(v,d)}${unit.startsWith('%')?'':' '}${unit}`;
-const statusLabel=status=>({fresh:'Up to date',late:'Past update window',invalid:'Needs review',unavailable:'Unavailable',missing:'Missing data',unverified:'Not verified'}[status]||status||'—');
+const statusLabel=status=>({fresh:'Up to date',late:'Past update window',invalid:'Needs review',unavailable:'Unavailable',missing:'Missing data',unverified:'Not verified','rights-withheld':'Publication withheld'}[status]||status||'—');
 const money=v=>`$${fmt(v,0)}`;
 const date=v=>v?new Date(v).toLocaleDateString('en-US',{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}):'Unavailable';
 const month=v=>new Date(v).toLocaleDateString('en-US',{year:'numeric',month:'short',timeZone:'UTC'});
@@ -46,6 +47,7 @@ async function load(name){
   const view=activeView;
   assertViewCurrent(view,task,refreshEpoch,catalog);
   const expected=view.catalog.generated;
+  if(name.startsWith('series/')&&publicationHeld(name.slice(7)))return {series_id:name.slice(7),generated:expected,points:[]};
   if(cache.has(name)){
     try{return verifySnapshot(name,cache.get(name),expected);}
     catch(e){cache.delete(name);throw e;}
@@ -82,7 +84,7 @@ async function refreshSnapshot({automatic=false,cause=null}={}){
     const next=requireAddressedCatalog(await fetchSnapshot('catalog',null),addressedSeen);
     if(epoch!==refreshEpoch)return;
     addressedSeen=addressedSeen||Object.hasOwn(next,'release_id');
-    catalog=next;cache.set('catalog',next);refreshing=false;render();
+    catalog=protectHeldCatalog(next);cache.set('catalog',catalog);refreshing=false;render();
   }catch(e){
     if(epoch!==refreshEpoch)return;
     refreshing=false;
@@ -130,7 +132,7 @@ function movement(i){
   }
   return i.direction.label;
 }
-function observationRows(items){return items.map(i=>{const o=obs(i),e=estimate(i);return {Indicator:i.name,Series:i.series_id,Value:o.value,Units:i.unit,Observation:o.observed_at,Status:o.status,Watch:o.watch,Direction:movement(i),Source:i.provenance,Retrieved:i.retrieved,Deadline:i.timing.deadline,Notes:o.detail,'Unofficial estimate':e?.value,'Estimate adjustment':e?.adjustment,'Estimate method':e?.method,'Estimate source':e?.source};});}
+function observationRows(items){return items.map(i=>{const o=obs(i),e=estimate(i);return {Indicator:i.name,Series:i.series_id,Value:o.value,Units:i.unit,Observation:o.observed_at,Status:o.status,Watch:o.watch,Direction:movement(i),Source:i.provenance,Retrieved:i.retrieved,Deadline:publicationHeld(i.series_id)?null:i.timing.deadline,Notes:o.detail,'Unofficial estimate':e?.value,'Estimate adjustment':e?.adjustment,'Estimate method':e?.method,'Estimate source':e?.source};});}
 function nav(){
   const link=(v,icon,cls='')=>'<a href="?view='+v+'" class="'+(state.view===v?'active ':'')+cls+'"'+(state.view===v?' aria-current="page"':'')+'>'+(icon?'<span class="nav-icon" aria-hidden="true">'+icon+'</span>':'')+esc(names[v])+'</a>';
   const openGroups=new Set([...$('#navigation').querySelectorAll('.nav-group[open]')].map(g=>g.dataset.group));
@@ -212,7 +214,7 @@ async function domainMetrics(items){
   const ranked=[...items].sort((a,b)=>(obs(b).watch==='Watch')-(obs(a).watch==='Watch')||(obs(b).status==='fresh')-(obs(a).status==='fresh')).slice(0,4);
   return '<div class="metrics">'+ranked.map(i=>{const o=obs(i);
     if(i.series_id==='SP500')return metric('S&P 500 index level',sp500Level?fmt(sp500Level.SP500,0):'—',(sp500Level?'Index points':'Index level unavailable')+(o.value==null?' · 12-month change unavailable':' · '+fmt(o.value,1)+'% change over 12 months')+' · '+date(sp500Level?.date||o.observed_at));
-    const note=(o.watch==='Watch'?'Watch threshold crossed':o.status==='fresh'?(i.direction?.explanation||'Latest available reading'):'Needs an update')+' · '+date(o.observed_at);
+    const note=(o.watch==='Watch'?'Watch threshold crossed':o.status==='fresh'?(i.direction?.explanation||'Latest available reading'):(publicationHeld(i.series_id)?'Publication withheld':'Needs an update'))+' · '+date(o.observed_at);
     return metric(i.name,o.value==null?'—':valueWithUnit(o.value,i.unit,1),note);
   }).join('')+'</div>';
 }
@@ -404,6 +406,7 @@ async function riskView(){
   return html;
 }
 async function indicatorDetail(i){
+  if(publicationHeld(i.series_id))return `<section class="panel" id="indicator-detail"><div class="eyebrow">INDICATOR DETAIL</div><h2 tabindex="-1">${esc(i.name)}</h2>${notice(RIGHTS_NOTICE)}<p class="caption">No publisher retrieval was attempted. Coverage remains unavailable until redistribution permission is verified. Other measures of credit conditions remain available separately; they are not replacements for this spread.</p><a href="https://fred.stlouisfed.org/series/${esc(i.series_id)}" target="_blank" rel="noopener noreferrer">View source and redistribution terms</a></section>`;
   const data=await load(`series/${i.series_id}`),points=clip(data.points,state.years),o=obs(i),e=estimate(i),fresh=o.status==='fresh',isSP500=i.series_id==='SP500',sp500Level=isSP500?latestSP500Level(data):null;
   const threshold=i.rule?[{type:'line',xref:'paper',x0:0,x1:1,y0:i.rule[1],y1:i.rule[1],line:{color:'#c38b37',dash:'dot',width:1.5}}]:[];
   const chartFinding=isSP500?'S&P 500 growth over 12 months'+(fresh&&i.direction.label==='Falling'?' slowed':fresh&&i.direction.label==='Rising'?' strengthened':''):o.status!=='fresh'?i.name+' history · '+o.status:o.watch==='Watch'?i.name+' is outside its watch condition':i.rule?i.name+' remains within its watch range':i.name+' · latest reading '+valueWithUnit(o.value??e?.value,i.unit);
@@ -643,7 +646,7 @@ async function healthView(){
     macroHealth+researchHealth+
     (!expiry(catalog)?notice(`Published ${date(catalog.generated)}. Current-data verification expires ${new Date(catalog.expires).toLocaleString()}.`,true):'')+
     `<div class="metrics">${metric('Feeds verified',`${verified.length} / 77`,'At the most recent retrieval')}${metric('Up-to-date readings',fresh.length,'Within each measure’s update window')}${metric('Needs attention',attention.length,'Feed or observation quality issues')}${metric('Documented gaps',gaps.length,'Missing comparisons remain unavailable')}</div>`+
-    `<section class="panel"><h2>Items needing attention</h2>${attention.length?table(attention.map(i=>({Indicator:i.name,Series:i.series_id,Status:obs(i).status,Observation:obs(i).observed_at,Deadline:i.timing.deadline||`${i.max_age_days} days`,Reason:i.error||obs(i).detail}))):empty('No feed or observation quality issues in this snapshot.')}<div class="download-row">${download('Download data health',observationRows(catalog.indicators),'mosaic-data-health.csv')}</div></section>`+
+    `<section class="panel"><h2>Items needing attention</h2>${attention.length?table(attention.map(i=>({Indicator:i.name,Series:i.series_id,Status:obs(i).status,Observation:obs(i).observed_at,Deadline:publicationHeld(i.series_id)?'Rights not verified':i.timing.deadline||`${i.max_age_days} days`,Reason:i.error||obs(i).detail}))):empty('No feed or observation quality issues in this snapshot.')}<div class="download-row">${download('Download data health',observationRows(catalog.indicators),'mosaic-data-health.csv')}</div></section>`+
     `<section class="panel"><h2>Known source limitations</h2>${gaps.length?table(gaps.map(i=>({Indicator:i.name,Observation:obs(i).observed_at,Explanation:obs(i).detail}))):empty('No documented comparison gaps in this snapshot.')}<p class="caption">Known gaps are tracked separately from unexpected failures. Refreshing cannot reconstruct observations the source never collected. Labeled CPI approximations are available using the BLS-described method; the official source gap remains recorded here.</p></section>`+
     `<details class="panel"><summary><strong>How freshness is assessed</strong></summary><p>Daily, weekly, monthly, and quarterly observations have different age budgets. Selected series use publication schedules and a grace period. A successful retrieval can still contain a stale observation or an unavailable comparison.</p><p>The entire snapshot expires after 36 hours. A passing data check does not forecast market outcomes, establish cybersecurity, or prove that alert delivery is active.</p></details>`;
 }

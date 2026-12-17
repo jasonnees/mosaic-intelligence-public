@@ -133,6 +133,8 @@ def direction(frame, indicator, now=None, observation=None):
 
 def data_warning(observation, indicator):
     """An actionable data warning for every invalid state; no market inference."""
+    if observation.status == 'rights-withheld':
+        return observation.detail
     if observation.status == 'unverified':
         return observation.detail + '. Refresh or inspect the live source; signals and direction are withheld.'
     if observation.status == 'stale' and (indicator.series_id in {'CSUSHPINSA', 'ELEC.PRICE.US-RES.M'}

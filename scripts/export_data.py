@@ -13,6 +13,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'engine'))
 from release_paths import release_companions, release_id_for
+from source_rights import WITHHELD_IDS, withheld_row, withheld_series
 
 
 def records(frame, index=False):
@@ -51,6 +52,11 @@ def export(output, offline=False):
     service = RiskDataService()
     indicators = []
     for n, item in enumerate(INDICATORS):
+        # No archive, publisher request, transform, or stale fallback for rights-held data.
+        if item.series_id in WITHHELD_IDS:
+            indicators.append(withheld_row(item.series_id, generated))
+            write(output / 'series' / f'{item.series_id}.json', withheld_series(item.series_id, generated))
+            continue
         result = (FetchResult(pd.DataFrame(columns=['date', item.series_id]), 'Unavailable', generated,
                               'Live feeds have not been configured.', live_ok=False)
                   if offline else service.fetch(item, lookback_days=0, now=now))
