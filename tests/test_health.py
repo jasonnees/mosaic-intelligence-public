@@ -750,7 +750,10 @@ def test_twse_independent_context_health_offline_or_invalid(corrupt, addressed):
         assert gate(r,'.release.companions')['status']=='PASS'
     assert gate(r,'.context.twse-valuation')['status']==('FAIL' if corrupt else 'PASS')
     if not corrupt:
-        assert gate(r,'.context_freshness.twse-valuation')['status']=='WARN'
+        warning=gate(r,'.context_freshness.twse-valuation')
+        assert warning['status']=='WARN' and warning['alert'] is True
+        assert warning['details']['source_error']=='Offline preview; source not requested.'
+        assert warning['details']['missing_listings']==['2330','2317','2454']
     assert gate(r,'.availability')['status']=='WARN'
     assert set(gate(r,'.availability')['details']['series'])==WITHHELD_IDS
 
