@@ -5,6 +5,7 @@ import math
 import pandas as pd
 from risk_catalog import WATCH_RULES, CASE_SHILLER_GRACE_DAYS, CASE_SHILLER_SOURCE, QUARTERLY_RELEASE_LAGS, QUARTERLY_GRACE_DAYS
 from history_window import history_start
+from source_rights import WITHHELD_IDS, WITHHELD_REASON, withheld_observation
 
 
 def clean_frame(frame, series_id):
@@ -20,6 +21,8 @@ def clean_frame(frame, series_id):
 
 def transform_frame(frame, indicator):
     """Match prior calendar-year periods, with bounded tolerance; never forward-fill gaps."""
+    if indicator.series_id in WITHHELD_IDS:
+        return pd.DataFrame(columns=['date', indicator.series_id])
     result = clean_frame(frame, indicator.series_id)
     if indicator.transform == 'level' or result.empty:
         return result
@@ -74,6 +77,8 @@ def freshness_context(indicator, observed_at):
 
 
 def assess(frame, indicator, now=None, release=None):
+    if indicator.series_id in WITHHELD_IDS:
+        return Observation(**withheld_observation())
     now = pd.Timestamp(now if now is not None else datetime.now(timezone.utc))
     if now.tzinfo is not None:
         now = now.tz_convert('UTC').tz_localize(None)
@@ -126,7 +131,7 @@ def assess(frame, indicator, now=None, release=None):
 class FetchResult:
     frame: pd.DataFrame
     provenance: str
-    fetched_at: str
+    fetched_at: str | None
     error: str = ''
     release: dict | None = None
     live_ok: bool | None = None
@@ -141,8 +146,12 @@ class RiskDataService:
         self.archive = archive
 
     def fetch(self, indicator, lookback_days=730, now=None):
-        from data_fetcher import get_fred_client, EIAClient, source_error
         current = pd.Timestamp(now if now is not None else datetime.now(timezone.utc))
+        if indicator.series_id in WITHHELD_IDS:
+            return FetchResult(pd.DataFrame(columns=['date', indicator.series_id]),
+                               'Publication withheld', None, WITHHELD_REASON,
+                               live_ok=False)
+        from data_fetcher import get_fred_client, EIAClient, source_error
         start = history_start(lookback_days, current)
         if indicator.transform == 'yoy' and lookback_days != 0:
             start -= pd.DateOffset(years=1)
@@ -213,7 +222,7 @@ class RiskDataService:
 
 def assess_result(result, indicator, now=None):
     observation = assess(result.frame, indicator, now, release=result.release)
-    if result.live_ok is False and observation.status not in {'missing', 'invalid', 'stale'}:
+    if result.live_ok is False and observation.status not in {'missing', 'invalid', 'stale', 'rights-withheld'}:
         return Observation(observation.value, observation.observed_at, observation.age_days,
                            'unverified', 'Unavailable',
                            'Live source unavailable; archive history cannot establish current data health')

@@ -1,3 +1,4 @@
+import {publicationHeld,heldObservation} from './source-rights.js';
 // Deterministic browser calculations, checked against the retained Python engine.
 export const ASSETS = ['stocks', 'treasuries', 'cash'];
 export const PRESETS = Array.from({length: 9}, (_, i) => {
@@ -39,6 +40,7 @@ export function simulate(data, weights, start, end, balance=100000, real=false) 
     annualized:(endingValue/balance)**(1/selected.length)-1,volatility};
 }
 export function effectiveObservation(item, snapshot, now=new Date()) {
+  if(publicationHeld(item.series_id))return heldObservation();
   const o={...item.observation};
   const expired=!Number.isFinite(Date.parse(snapshot.expires)) || now.getTime()>Date.parse(snapshot.expires) || (snapshot.generated && Date.parse(snapshot.generated)>now.getTime()+300000);
   if(o.observed_at) o.age_days=Math.floor((Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate())-Date.parse(o.observed_at))/86400000);
@@ -51,6 +53,7 @@ export function effectiveObservation(item, snapshot, now=new Date()) {
   return o;
 }
 export function effectiveEstimate(item, snapshot, now=new Date()) {
+  if(publicationHeld(item.series_id))return null;
   const e=item.estimate,o=item.observation,time=now.getTime();
   if(!e||!Number.isFinite(e.value)||item.live_ok!==true||o.status!=='insufficient history'||!o.known_limitation||
      e.observed_at!==o.observed_at||!Number.isFinite(Date.parse(snapshot.expires))||time>Date.parse(snapshot.expires)||

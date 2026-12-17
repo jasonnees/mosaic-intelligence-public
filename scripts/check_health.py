@@ -29,6 +29,7 @@ from commodity_inventory import validate_inventory, assess_inventory
 from release_paths import release_companions, release_id_for
 from twse_valuation import validate_twse, assess_twse
 from implied_erp import validate_erp, assess_erp
+from source_rights import WITHHELD_IDS, withheld_row, withheld_series
 EXPECTED_FEEDS = 77
 MIN_LIVE_FEEDS = 65
 MAX_SNAPSHOT_HOURS = 36
@@ -100,6 +101,15 @@ def check_catalog(report, scope, catalog):
     report.add(scope + '.feeds', 'FAIL' if live < MIN_LIVE_FEEDS else 'WARN' if live < EXPECTED_FEEDS else 'PASS',
                'At least 65 of 77 feeds succeeded; partial failure remains visible',
                {'live': live, 'minimum': MIN_LIVE_FEEDS, 'unavailable': unavailable})
+    # Rights holds do not reduce the inventory or count toward successful feeds.
+    # Old catalogs publishing these rows are invalid, even with valid hashes.
+    withheld = {i['series_id']: i for i in indicators if isinstance(i.get('series_id'), str) and i['series_id'] in WITHHELD_IDS}
+    valid_holds = {sid for sid, item in withheld.items()
+                   if item == withheld_row(sid, catalog.get('generated'))}
+    report.add(scope + '.publication_rights.catalog',
+               'PASS' if valid_holds == WITHHELD_IDS else 'FAIL',
+               'Rights-held sources have only reviewed metadata and explicitly unavailable values',
+               {'series': sorted(WITHHELD_IDS), 'invalid_holds': sorted(WITHHELD_IDS-valid_holds)})
     stale, missing, invalid, known, bad_retrieval, inconsistent = [], [], [], [], [], []
     for item in indicators:
         sid = item.get('series_id', 'unknown')
@@ -111,7 +121,11 @@ def check_catalog(report, scope, catalog):
         if observation.get('known_limitation'):
             known.append({'series': sid, 'reason': observation['known_limitation']})
         try:
-            retrieved = timestamp(item.get('retrieved'))
+            # A verified policy hold must have a checked-at timestamp for this
+            # exact generation and no publisher retrieval; other feeds retain
+            # the same retrieval-time gate and deadline.
+            retrieved = timestamp(item['rights_policy']['checked_at'] if isinstance(sid, str) and sid in valid_holds
+                                  else item.get('retrieved'))
             if retrieved > report.now + timedelta(minutes=5) or report.now - retrieved > timedelta(hours=36):
                 bad_retrieval.append(sid)
         except (ValueError, TypeError):
@@ -155,7 +169,7 @@ def check_catalog(report, scope, catalog):
                'Documented comparison gaps remain explicit and separate from feed failures',
                {'known_gaps': known}, alert=False)
     report.add(scope + '.retrieval', 'FAIL' if bad_retrieval else 'PASS',
-               'Each feed has a valid retrieval timestamp within 36 hours', {'series': bad_retrieval})
+               'Each feed has a valid retrieval or verified rights-hold timestamp within 36 hours', {'series': bad_retrieval})
     report.add(scope + '.validity', 'FAIL' if invalid or inconsistent else 'PASS',
                'Future observations and invalid watch assessments are absent',
                {'future_or_invalid': invalid, 'inconsistent': sorted(set(inconsistent))})
@@ -472,6 +486,30 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
         except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
             report.add(scope + '.context.commodity-inventory', 'FAIL', 'EIA inventory matches release and source schema')
     if catalog and ids:
+        # Validate the actual bytes of both paths, including additional raw
+        # fields. Digest consistency alone cannot prove publication eligibility.
+        restricted_paths = [name for name in files
+                            if name.rsplit('/', 1)[-1] in {sid+'.json' for sid in WITHHELD_IDS}]
+        hold_errors = []
+        expected_paths = {f'series/{sid}.json' for sid in WITHHELD_IDS}
+        if advertised:
+            if companion_valid:
+                expected_paths |= set(release_companions(expected_paths, manifest['release_id']).values())
+            else:
+                hold_errors.append('unverified release companion inventory')
+        for name in sorted(expected_paths | set(restricted_paths)):
+            sid = name.rsplit('/', 1)[-1].removesuffix('.json')
+            try:
+                if name not in expected_paths or name not in files or json.loads(read(name)) != withheld_series(sid, catalog['generated']):
+                    raise ValueError('Rights-held file contains unapproved payload')
+            except (KeyError, ValueError, TypeError, OSError, AttributeError):
+                hold_errors.append(name)
+        if not WITHHELD_IDS <= set(ids):
+            hold_errors.append('catalog missing rights-held series')
+        report.add(scope + '.publication_rights.history',
+                   'FAIL' if hold_errors else 'PASS',
+                   'Canonical and release-addressed rights-held histories contain no observations',
+                   {'failed_paths': hold_errors})
         malformed = []
         for item in catalog['indicators']:
             sid = item['series_id']

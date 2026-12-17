@@ -11,6 +11,7 @@ SPEC = importlib.util.spec_from_file_location('check_health', Path(__file__).res
 health = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(health)
 NOW = datetime(2026, 11, 29, 12, tzinfo=timezone.utc)
+from source_rights import WITHHELD_IDS, withheld_row, withheld_series
 
 
 def catalog():
@@ -19,7 +20,8 @@ def catalog():
                             'max_age_days': 100, 'timing': {},
                             'observation': {'value': 4.5, 'observed_at': '2026-11-01',
                                             'status': 'fresh', 'watch': 'No fixed threshold'}}
-                           for i in range(77)]}
+                           for i in range(77) if i not in (70,71)] +
+                          [withheld_row(sid, NOW.isoformat()) for sid in sorted(WITHHELD_IDS)]}
 
 
 def macro():
@@ -36,11 +38,15 @@ def gate(report, suffix):
     return next(g for g in report.gates if g['id'].endswith(suffix))
 
 
-def test_healthy_catalog_has_only_passes():
+def test_healthy_catalog_has_only_explicit_rights_hold_warnings():
     r = health.Report(NOW)
     health.check_catalog(r, 'test', catalog())
-    assert r.payload()['status'] == 'PASS'
-    assert not r.payload()['alert_required']
+    assert r.payload()['status'] == 'WARN'
+    assert r.payload()['alert_required']
+    assert {g['id'] for g in r.gates if g['status'] != 'PASS'} == {'test.feeds','test.availability'}
+    assert gate(r, '.feeds')['details']['live'] == 75
+    assert set(gate(r, '.availability')['details']['series']) == WITHHELD_IDS
+    assert gate(r, '.publication_rights.catalog')['status'] == 'PASS'
 
 
 @pytest.mark.parametrize('delta,status', [(25, 'PASS'), (27, 'WARN'), (37, 'FAIL')])
@@ -83,8 +89,10 @@ def test_known_gap_is_separate_and_does_not_trigger_alert():
     r = health.Report(NOW)
     health.check_catalog(r, 'test', c)
     assert gate(r, '.known_gaps')['status'] == 'WARN'
-    assert gate(r, '.availability')['status'] == 'PASS'
-    assert not r.payload()['alert_required']
+    assert gate(r, '.availability')['status'] == 'WARN'
+    assert set(gate(r, '.availability')['details']['series']) == WITHHELD_IDS
+    assert gate(r, '.known_gaps')['alert'] is False
+    assert r.payload()['alert_required']
 
 
 def test_partial_and_widespread_feed_failure_have_different_severity():
@@ -93,8 +101,13 @@ def test_partial_and_widespread_feed_failure_have_different_severity():
     r = health.Report(NOW)
     health.check_catalog(r, 'test', c)
     assert gate(r, '.feeds')['status'] == 'WARN'
-    for i in c['indicators'][:13]:
+    for i in c['indicators'][:10]:
         i['live_ok'] = False
+    r = health.Report(NOW)
+    health.check_catalog(r, 'test', c)
+    assert gate(r, '.feeds')['details']['live'] == 65
+    assert gate(r, '.feeds')['status'] == 'WARN'
+    c['indicators'][10]['live_ok'] = False
     r = health.Report(NOW)
     health.check_catalog(r, 'test', c)
     assert gate(r, '.feeds')['status'] == 'FAIL'
@@ -143,8 +156,9 @@ def bundle():
     files = {'catalog.json': json.dumps(c).encode(), 'macro.json': json.dumps(macro()).encode(),
              'history.json': b'{}', 'portfolio.json': b'{}'}
     files.update({f'series/S{i}.json': json.dumps({'series_id': f'S{i}', 'generated': c['generated'],
-                  'points': [{'date': '2026-11-01', f'S{i}': 4.5}]}).encode() for i in range(77)})
-    manifest = {'generated': c['generated'], 'live_feeds': 77, 'total_feeds': 77,
+                  'points': [{'date': '2026-11-01', f'S{i}': 4.5}]}).encode() for i in range(77) if i not in (70,71)})
+    files.update({f'series/{sid}.json': json.dumps(withheld_series(sid, c['generated'])).encode() for sid in WITHHELD_IDS})
+    manifest = {'generated': c['generated'], 'live_feeds': 75, 'total_feeds': 77,
                 'files': {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()}}
     files['manifest.json'] = json.dumps(manifest).encode()
     return files
@@ -171,10 +185,11 @@ def test_addressed_bundle_preserves_complete_canonical_checks():
     files, companions = addressed_bundle()
     r = health.Report(NOW)
     health.inspect_bundle(r, 'test', files.__getitem__)
-    assert r.payload()['status'] == 'PASS'
+    assert r.payload()['status'] == 'WARN'
+    assert {g['id'] for g in r.gates if g['status'] != 'PASS'} == {'test.data.feeds','test.data.availability'}
     assert gate(r, '.release.companions')['status'] == 'PASS'
     assert gate(r, '.manifest.integrity')['details']['checked_files'] == 81 + len(companions)
-    assert set(companions) == {'macro.json', *[f'series/S{i}.json' for i in range(77)]}
+    assert set(companions) == {'macro.json', *[f"series/{i['series_id']}.json" for i in catalog()['indicators']]}
 
 
 @pytest.mark.parametrize('which', ['canonical', 'companion'])
@@ -264,7 +279,8 @@ def test_independent_audit_appended_after_export_is_only_canonical():
     files['manifest.json'] = json.dumps(m).encode()
     r = health.Report(NOW)
     health.inspect_bundle(r, 'test', files.__getitem__)
-    assert r.payload()['status'] == 'PASS'
+    assert r.payload()['status'] == 'WARN'
+    assert {g['id'] for g in r.gates if g['status'] != 'PASS'} == {'test.data.feeds','test.data.availability'}
     assert gate(r, '.release.companions')['details']['listed_files'] == len(companions)
     assert gate(r, '.manifest.integrity')['details']['checked_files'] == 82 + len(companions)
 
@@ -339,14 +355,15 @@ def test_remote_reads_published_data_not_checkout():
     assert gate(r, '.manifest.integrity')['status'] == 'FAIL'
 
 
-def test_complete_local_bundle_passes(tmp_path):
+def test_complete_local_bundle_warns_only_about_rights_holds(tmp_path):
     for name, content in bundle().items():
         p = tmp_path / name
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(content)
     r = health.Report(NOW)
     health.check_local(r, tmp_path)
-    assert r.payload()['status'] == 'PASS'
+    assert r.payload()['status'] == 'WARN'
+    assert {g['id'] for g in r.gates if g['status'] != 'PASS'} == {'local.data.feeds','local.data.availability'}
 
 
 def test_malformed_nested_schema_becomes_gate_failure():
@@ -734,7 +751,8 @@ def test_twse_independent_context_health_offline_or_invalid(corrupt, addressed):
     assert gate(r,'.context.twse-valuation')['status']==('FAIL' if corrupt else 'PASS')
     if not corrupt:
         assert gate(r,'.context_freshness.twse-valuation')['status']=='WARN'
-    assert gate(r,'.availability')['status']=='PASS'
+    assert gate(r,'.availability')['status']=='WARN'
+    assert set(gate(r,'.availability')['details']['series'])==WITHHELD_IDS
 
 
 @pytest.mark.parametrize('addressed', [False,True])
