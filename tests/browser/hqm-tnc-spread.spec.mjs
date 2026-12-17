@@ -1,0 +1,37 @@
+import {test,expect,openView} from './fixtures.mjs';
+
+test('dated Treasury HQM/TNC spot spread exhibit states scope and remains fixed across history changes',async({page},testInfo)=>{
+  await openView(page,'credit','Credit stress');
+  const panel=page.getByRole('region',{name:'Dated high-quality corporate spot spread',exact:true});
+  await expect(panel).toBeVisible();
+  await expect(panel.locator('h2 + .notice')).toContainText('Frozen research exhibit, not an automatically refreshed feed or current market quote');
+  await expect(panel).toContainText('Nov 2026');
+  await expect(panel).toContainText('Mar 2024–Nov 2026 · 33 matched months');
+  await expect(panel).toContainText('32 months through Oct 2026');
+  await expect(panel).toContainText('A, AA and AAA');
+  await expect(panel).toContainText('not an option-adjusted spread (OAS)');
+  await expect(panel).toContainText('not an option-adjusted spread (OAS), a high-yield or all-investment-grade index');
+  const row=y=>panel.getByRole('row').filter({has:page.getByRole('rowheader',{name:y+' years',exact:true})});
+  await expect(row(5).getByRole('cell')).toHaveText(['5.43','4.77','66','55.0','96.9']);
+  await expect(row(10).getByRole('cell')).toHaveText(['5.88','4.93','95','83.0','81.3']);
+  await expect(row(20).getByRole('cell')).toHaveText(['6.35','5.54','81','78.0','68.8']);
+  await expect(row(30).getByRole('cell')).toHaveText(['6.75','5.39','136','100.5','98.4']);
+  await expect(panel.getByRole('link',{name:'HQM month-end spot rates'})).toHaveAttribute('href','https://home.treasury.gov/system/files/226/hqmeom_24_28.xls');
+  await expect(panel.getByRole('link',{name:'TNC month-end spot rates'})).toHaveAttribute('href','https://home.treasury.gov/system/files/226/tnceom_23_27.xlsx');
+  const compare=panel.getByRole('region',{name:'High-quality corporate spot spread comparison'});
+  await compare.focus();
+  await expect(compare).toBeFocused();
+  await panel.getByText('Comparison method and limits',{exact:true}).click();
+  await expect(panel).toContainText('February 2024');
+  await expect(panel).toContainText('All 33 months are paired, with no imputation or skipped months');
+  await expect(panel).toContainText('fixed vintage and benchmark do not change with the history dropdown');
+  const size=await page.evaluate(()=>[document.documentElement.scrollWidth,document.documentElement.clientWidth]);
+  expect(size[0]).toBeLessThanOrEqual(size[1]+2);
+  const prior=await panel.elementHandle(),before=await panel.getByRole('table').locator('th,td').allTextContents();
+  await page.locator('#history').selectOption('1');
+  await expect(page).toHaveURL(/years=1/);
+  await expect.poll(()=>prior.evaluate(el=>el.isConnected)).toBe(false);
+  await expect(panel.getByRole('table').locator('th,td')).toHaveText(before);
+  await expect(page.getByRole('heading',{name:'Domain indicators',exact:true})).toBeVisible();
+  await panel.screenshot({path:testInfo.outputPath('hqm-tnc-spread.png')});
+});
