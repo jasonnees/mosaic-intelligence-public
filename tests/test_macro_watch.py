@@ -77,19 +77,24 @@ def test_treasury_auction_fetch_is_context_only(monkeypatch):
     assert len(points) == 1
 
 
+def _ecb_response(currency='USD', now=None, *, body=None, status=200, mime='text/csv', url=None, history=None):
+    from datetime import timedelta
+    now = now or datetime(2026, 12, 12, tzinfo=timezone.utc)
+    endpoint = f'{macro_watch.ECB_BASE}/D.{currency}.EUR.SP00.A'
+    params = {'startPeriod': (now.date() - timedelta(days=450)).isoformat(), 'format': 'csvdata'}
+    expected_url = macro_watch.requests.Request('GET', endpoint, params=params).prepare().url
+    if body is None:
+        header = 'KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,UNIT,UNIT_MULT,TIME_PERIOD,OBS_VALUE\n'
+        body = header + ''.join(f'EXR.D.{currency}.EUR.SP00.A,D,{currency},EUR,SP00,A,{currency},0,{day},{value}\n'
+                                for day, value in [('2026-10-01','1.00'),('2026-11-11','1.00'),('2026-12-11','1.06')])
+    return Mock(status_code=status, url=url or expected_url, history=history or [],
+                headers={'Content-Type': mime}, content=body.encode('utf-8'))
+
+
 def test_ecb_csv_parsing_and_currency_threshold():
-    response = Mock()
-    response.text = (
-        'KEY, frequency, currency, currency_denom, exchange_rate, TIME_PERIOD, OBS_VALUE\n'
-        'D.USD.EUR.SP00.A, D, USD, EUR, SP00, 2026-10-01, 1.00\n'
-        'D.USD.EUR.SP00.A, D, USD, EUR, SP00, 2026-11-11, 1.00\n'
-        'D.USD.EUR.SP00.A, D, USD, EUR, SP00, 2026-12-11, 1.06\n'
-        'D.USD.EUR.SP00.A, D, USD, EUR, SP00, bad-date, bad-value\n'
-    )
-    response.raise_for_status.return_value = None
-    get = Mock(return_value=response)
+    get = Mock(return_value=_ecb_response())
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(macro_watch, '_get', get)
+        patch.setattr(macro_watch.requests, 'get', get)
         points = macro_watch._currency_series('USD', datetime(2026, 12, 12, tzinfo=timezone.utc))
 
     assert [point['date'] for point in points] == ['2026-10-01', '2026-11-11', '2026-12-11']
@@ -102,6 +107,106 @@ def test_ecb_csv_parsing_and_currency_threshold():
     assert signal['change_30d_pct'] == pytest.approx((1.06 / 1.00 - 1) * 100)
     assert source['status'] == 'current'
 
+
+
+@pytest.mark.parametrize('first', ['timeout', 'gateway', 'connection'])
+def test_ecb_transient_retry_recovers_with_shared_three_attempt_budget(monkeypatch, capsys, first):
+    fail = {'timeout': macro_watch.requests.Timeout('private upstream text'),
+            'gateway': _ecb_response('MXN', status=503),
+            'connection': macro_watch.requests.ConnectionError('private upstream text')}[first]
+    get = Mock(side_effect=[fail, macro_watch.requests.Timeout(), _ecb_response('MXN')])
+    sleep = Mock()
+    monkeypatch.setattr(macro_watch.requests, 'get', get)
+    monkeypatch.setattr(macro_watch.time, 'sleep', sleep)
+    points = macro_watch._currency_series('MXN', datetime(2026,12,12,tzinfo=timezone.utc))
+    assert points[-1] == {'date': '2026-12-11', 'value': 1.06}
+    assert get.call_count == 3
+    assert [call.kwargs['timeout'] for call in get.call_args_list] == [(5,25),(5,55),(5,55)]
+    assert all(call.kwargs['allow_redirects'] is False for call in get.call_args_list)
+    assert all(call.args == get.call_args_list[0].args and call.kwargs['params'] == get.call_args_list[0].kwargs['params'] for call in get.call_args_list)
+    assert [call.args for call in sleep.call_args_list] == [(1,),(3,)]
+    assert 'private upstream text' not in capsys.readouterr().out
+
+
+def test_ecb_persistent_timeout_stays_unavailable_after_three_attempts(monkeypatch):
+    get = Mock(side_effect=macro_watch.requests.Timeout())
+    monkeypatch.setattr(macro_watch.requests, 'get', get)
+    monkeypatch.setattr(macro_watch.time, 'sleep', Mock())
+    with pytest.raises(macro_watch.ECBSourceError) as rejected:
+        macro_watch._currency_series('MXN', datetime(2026,12,12,tzinfo=timezone.utc))
+    assert rejected.value.public_message == 'Source request timed out'
+    assert get.call_count == 3
+
+
+@pytest.mark.parametrize('mode,category', [
+    ('redirect','source_identity'),('changed_url','source_identity'),('history','source_identity'),
+    ('mime','source_mime'),('key','source_identity'),('unit','source_identity'),('malformed','source_schema'),
+    ('duplicate_header','source_schema'),('duplicate_date','source_schema'),('future','source_schema'),
+    ('invalid_value','source_schema'),('extra_field','source_schema'),('ssl','transport_security'),
+    ('proxy','transport_security'),('401','http_status'),('403','http_status'),('429','http_status'),('404','http_status'),('500','http_status')])
+def test_ecb_nontransient_failures_never_retry_or_expose_payload(monkeypatch, mode, category, capsys):
+    r = _ecb_response('MXN')
+    if mode == 'redirect': r.status_code = 302
+    elif mode == 'changed_url': r.url = 'https://example.test/unapproved'
+    elif mode == 'history': r.history = [Mock()]
+    elif mode == 'mime': r.headers = {'Content-Type':'text/html'}
+    elif mode == 'key': r.content = r.content.replace(b'EXR.D.MXN.EUR.SP00.A', b'EXR.D.USD.EUR.SP00.A')
+    elif mode == 'unit': r.content = r.content.replace(b',A,MXN,0,',b',A,USD,0,')
+    elif mode == 'malformed': r.content = b'<html>private upstream text</html>'
+    elif mode == 'duplicate_header': r.content = r.content.replace(b'KEY,FREQ',b'KEY,KEY')
+    elif mode == 'duplicate_date': r.content += r.content.splitlines()[-1] + b'\n'
+    elif mode == 'future': r.content = r.content.replace(b'2026-12-11',b'2026-12-13')
+    elif mode == 'invalid_value': r.content = r.content.replace(b'1.06',b'nan')
+    elif mode == 'extra_field': r.content = r.content.replace(b'1.06',b'1.06,extra')
+    elif mode == 'ssl': r = macro_watch.requests.exceptions.SSLError('private upstream text')
+    elif mode == 'proxy': r = macro_watch.requests.exceptions.ProxyError('private upstream text')
+    else: r.status_code = int(mode)
+    get = Mock(side_effect=[r])
+    monkeypatch.setattr(macro_watch.requests, 'get', get)
+    sleep = Mock(); monkeypatch.setattr(macro_watch.time, 'sleep', sleep)
+    with pytest.raises(macro_watch.ECBSourceError) as rejected:
+        macro_watch._currency_series('MXN', datetime(2026,12,12,tzinfo=timezone.utc))
+    assert rejected.value.category == category
+    assert get.call_count == 1
+    sleep.assert_not_called()
+    assert 'private upstream text' not in capsys.readouterr().out
+
+
+def test_ecb_explicit_missing_value_is_gap_not_zero_and_empty_is_not_retried(monkeypatch):
+    r = _ecb_response('MXN');r.content = r.content.replace(b'1.06',b'')
+    get = Mock(return_value=r)
+    monkeypatch.setattr(macro_watch.requests,'get',get)
+    points = macro_watch._currency_series('MXN', datetime(2026,12,12,tzinfo=timezone.utc))
+    assert [p['date'] for p in points] == ['2026-10-01','2026-11-11']
+    r.content = r.content.replace(b'1.00',b'')
+    assert macro_watch._currency_series('MXN', datetime(2026,12,12,tzinfo=timezone.utc)) == []
+    assert get.call_count == 2
+
+
+def test_ecb_exhausted_mxn_only_withholds_mxn_not_siblings(monkeypatch):
+    now = datetime.now(timezone.utc)
+    observed = macro_watch.assess_publication(None, now, now)['expected_observation_date']
+    from threading import Lock
+    lock = Lock(); calls = {}
+    def get(url, **kwargs):
+        currency = url.split('/')[-1].split('.')[1]
+        with lock: calls[currency] = calls.get(currency,0) + 1
+        if currency == 'MXN': raise macro_watch.requests.Timeout()
+        r = _ecb_response(currency, now)
+        # Stable exact approved series schema; latest date is already due.
+        header = r.content.splitlines()[0]
+        r.content = header + b'\n' + f'EXR.D.{currency}.EUR.SP00.A,D,{currency},EUR,SP00,A,{currency},0,{observed},2.0\n'.encode()
+        return r
+    monkeypatch.setattr(macro_watch.requests,'get',get)
+    monkeypatch.setattr(macro_watch.time,'sleep',Mock())
+    signals,sources,series = macro_watch._fetch_currencies(now)
+    mxn = next(s for s in sources if s['id']=='currency:MXN')
+    signal = next(s for s in signals if s['id']=='MXN')
+    assert mxn['status']=='unavailable' and mxn['error']=='Source request timed out'
+    assert signal['status']=='not evaluated' and signal['latest'] is None and series['MXN']==[]
+    assert calls['MXN']==3 and all(calls[code]==1 for code in macro_watch.CCYS if code!='MXN')
+    assert all(s['status']=='current' for s in sources if s['id']!='currency:MXN')
+    assert series['JPY']==[{'date':observed,'value':1.0}]
 
 def test_portwatch_parsing_accepts_dateonly_and_preserves_zero():
     points = macro_watch._normalise_port_rows([

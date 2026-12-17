@@ -11,6 +11,7 @@ import io
 import math
 import re
 import statistics
+import time
 
 import pandas as pd
 import requests
@@ -106,25 +107,107 @@ def _safe_error(error):
     return "Source response could not be read"
 
 
+class ECBSourceError(ValueError):
+    """Fixed diagnostic for an ECB request or CSV that was not verified."""
+
+    def __init__(self, category, code=None, retry=False):
+        self.category, self.code, self.retry = category, code, retry
+        super().__init__(category)
+
+    @property
+    def public_message(self):
+        if self.category == "source_timeout":
+            return "Source request timed out"
+        if self.category == "source_connection":
+            return "Could not connect to source"
+        if self.category == "http_status" and type(self.code) is int:
+            return f"Source returned HTTP {self.code}"
+        if self.category == "source_identity":
+            return "ECB source identity could not be verified"
+        if self.category == "transport_security":
+            return "ECB source transport could not be verified"
+        return "ECB source response could not be verified"
+
+
+def _parse_ecb_csv(raw, currency, start, end):
+    # The SDMX CSV provides the full EXR key and explicit units for each row.
+    # An HTTP 200 response alone is not evidence of the requested series.
+    if len(raw) > 2_000_000:
+        raise ECBSourceError("source_schema")
+    identity = {"KEY": f"EXR.D.{currency}.EUR.SP00.A", "FREQ": "D", "CURRENCY": currency,
+                "CURRENCY_DENOM": "EUR", "EXR_TYPE": "SP00", "EXR_SUFFIX": "A",
+                "UNIT": currency, "UNIT_MULT": "0"}
+    dates, points = set(), []
+    try:
+        reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")), strict=True)
+        fields = reader.fieldnames or []
+        names = [name.strip() for name in fields]
+        if len(names) != len(set(names)) or not {*identity, "TIME_PERIOD", "OBS_VALUE"} <= set(names):
+            raise ECBSourceError("source_schema")
+        reader.fieldnames = names
+        for row in reader:
+            if None in row or any(value is None for value in row.values()):
+                raise ECBSourceError("source_schema")
+            row = {key: value.strip() for key, value in row.items()}
+            if any(row[key] != value for key, value in identity.items()):
+                raise ECBSourceError("source_identity")
+            day = date.fromisoformat(row["TIME_PERIOD"])
+            if day.isoformat() != row["TIME_PERIOD"] or not start <= day <= end or day in dates:
+                raise ECBSourceError("source_schema")
+            dates.add(day)
+            # Explicitly missing observations remain gaps; never supply a zero or old rate.
+            if row["OBS_VALUE"] == "":
+                continue
+            value = float(row["OBS_VALUE"])
+            if not math.isfinite(value) or value <= 0:
+                raise ECBSourceError("source_schema")
+            points.append({"date": day.isoformat(), "value": value})
+    except ECBSourceError:
+        raise
+    except (UnicodeError, csv.Error, ValueError, TypeError, OverflowError):
+        raise ECBSourceError("source_schema") from None
+    return sorted(points, key=lambda item: item["date"])
+
+
 def _currency_series(currency, now):
+    if currency not in CCYS:
+        raise ECBSourceError("source_identity")
     key = f"D.{currency}.EUR.SP00.A"
     url = f"{ECB_BASE}/{key}"
-    response = _get(url, params={"startPeriod": (now.date() - timedelta(days=450)).isoformat(),
-                                 "format": "csvdata"})
-    rows = list(csv.DictReader(io.StringIO(response.text)))
-    points = []
-    for row in rows:
+    start = now.date() - timedelta(days=450)
+    params = {"startPeriod": start.isoformat(), "format": "csvdata"}
+    expected_url = requests.Request("GET", url, params=params).prepare().url
+    # ECB only: at most three requests, with backoff and a slightly longer
+    # read timeout after a failed request. Never retry identity or schema errors,
+    # authorization, rate limits, TLS/proxy failures, or empty successful data.
+    for attempt, read_timeout in enumerate((25, 55, 55), 1):
         try:
-            row = {str(key).strip(): value.strip() if isinstance(value, str) else value
-                   for key, value in row.items() if key is not None}
-            day = date.fromisoformat(row["TIME_PERIOD"])
-            value = float(row["OBS_VALUE"])
-            if math.isfinite(value) and value > 0:
-                points.append({"date": day.isoformat(), "value": value})
-        except (KeyError, TypeError, ValueError):
-            continue
-    points.sort(key=lambda item: item["date"])
-    return points
+            response = requests.get(url, params=params, timeout=(5, read_timeout), allow_redirects=False,
+                                    headers={"User-Agent": USER_AGENT, "Accept": "text/csv"})
+            if response.url != expected_url or response.history or 300 <= response.status_code < 400:
+                raise ECBSourceError("source_identity")
+            if response.status_code != 200:
+                code = response.status_code
+                raise ECBSourceError("http_status", code, code in (502, 503, 504))
+            if response.headers.get("Content-Type", "").split(";")[0].strip().lower() != "text/csv":
+                raise ECBSourceError("source_mime")
+            return _parse_ecb_csv(response.content, currency, start, now.date())
+        except ECBSourceError as error:
+            category, code, retry = error.category, error.code, error.retry
+        except (requests.exceptions.SSLError, requests.exceptions.ProxyError):
+            category, code, retry = "transport_security", None, False
+        except requests.Timeout:
+            category, code, retry = "source_timeout", None, True
+        except requests.ConnectionError:
+            category, code, retry = "source_connection", None, True
+        except requests.RequestException:
+            category, code, retry = "rejected_transport", None, False
+        safe_code = str(code) if type(code) is int and 100 <= code <= 599 else "none"
+        print(f"ECB request failure: currency={currency} attempt={attempt}/3 category={category} code={safe_code}",
+              flush=True)
+        if not retry or attempt == 3:
+            raise ECBSourceError(category, code if safe_code != "none" else None) from None
+        time.sleep(1 if attempt == 1 else 3)
 
 
 def _prior_point(points, days):
@@ -194,7 +277,7 @@ def _fetch_currencies(now):
                     results[code]["error"] = "No usable observations returned"
             except Exception as error:
                 results[code] = {"points": [], "url": f"{ECB_BASE}/D.{code}.EUR.SP00.A",
-                                 "error": _safe_error(error)}
+                                 "error": error.public_message if isinstance(error, ECBSourceError) else _safe_error(error)}
             results[code]["retrieved"] = datetime.now(timezone.utc)
     signals, sources, series = [], [], {}
     # Remove the common euro-base movement by deriving bilateral USD crosses
