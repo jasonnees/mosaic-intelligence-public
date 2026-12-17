@@ -12,7 +12,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'engine'))
-from source_rights import WITHHELD_IDS, withheld_row, withheld_series
+from source_rights import WITHHELD_IDS, withheld_row, withheld_series, unmanifested_held_histories
 
 
 def sanitize(output):
@@ -24,6 +24,8 @@ def sanitize(output):
     if catalog['generated'] != generated:
         raise ValueError('Catalog generation mismatch')
     files = manifest['files']
+    if unmanifested_held_histories(output, files):
+        raise ValueError('Unmanifested rights-held history; explicit review required')
     for name, digest in files.items():
         path = output / name
         if not path.resolve().is_relative_to(output.resolve()) or not path.is_file():

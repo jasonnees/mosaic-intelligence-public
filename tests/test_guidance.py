@@ -22,7 +22,8 @@ def test_entire_active_catalog_has_distinct_series_guidance_and_rule_references(
 @pytest.mark.parametrize('sid,date,value,status', [
     ('VIXCLS','2020-01-01',90,'stale'),
     ('VIXCLS','2026-10-09',90,'invalid'),
-    ('SP500','2026-10-07',90,'insufficient history'),
+    ('SP500','2026-10-07',90,'rights-withheld'),
+    ('CPIAUCSL','2026-10-07',90,'insufficient history'),
 ])
 def test_bad_data_cannot_support_direction_or_market_clearance(sid,date,value,status):
     values = frame(sid,[date],[value])

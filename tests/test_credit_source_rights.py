@@ -41,7 +41,7 @@ def test_rights_hold_blocks_all_fetchers_and_transform_even_if_input_exists(sid)
     assert withheld_row(sid, NOW.isoformat())['retrieved'] is None
 
 
-def test_live_export_skips_both_held_ids_before_service_fetch(tmp_path, monkeypatch):
+def test_live_export_skips_all_held_ids_before_service_fetch(tmp_path, monkeypatch):
     import export_data
     import market_history_data
     from risk_data import FetchResult
@@ -59,7 +59,7 @@ def test_live_export_skips_both_held_ids_before_service_fetch(tmp_path, monkeypa
     monkeypatch.setattr(market_history_data, 'load_history', stop)
     with pytest.raises(StopAfterCatalog):
         export_data.export(tmp_path, offline=False)
-    assert len(sid_seen) == 75
+    assert len(sid_seen) == 77 - len(WITHHELD_IDS)
     exported = json.loads((tmp_path / 'catalog.json').read_bytes())
     for sid in WITHHELD_IDS:
         assert next(i for i in exported['indicators'] if i['series_id'] == sid) == withheld_row(sid, exported['generated'])
@@ -76,9 +76,10 @@ def test_live_export_skips_both_held_ids_before_service_fetch(tmp_path, monkeypa
     lambda r: r.update(extra_value=987654321),
     lambda r: r.update(series_id='S70'),
 ])
-def test_catalog_fails_even_with_valid_77_inventory_if_hold_missing_or_leaks(mutate):
+@pytest.mark.parametrize('sid', sorted(WITHHELD_IDS))
+def test_catalog_fails_even_with_valid_77_inventory_if_hold_missing_or_leaks(mutate, sid):
     c = catalog()
-    item = next(i for i in c['indicators'] if i['series_id'] in WITHHELD_IDS)
+    item = next(i for i in c['indicators'] if i['series_id'] == sid)
     mutate(item)
     r = health.Report(NOW)
     health.check_catalog(r, 'x', c)
@@ -87,12 +88,12 @@ def test_catalog_fails_even_with_valid_77_inventory_if_hold_missing_or_leaks(mut
     assert r.payload()['alert_required']
 
 
+@pytest.mark.parametrize('sid', sorted(WITHHELD_IDS))
 @pytest.mark.parametrize('field', ['points', 'raw_points', 'extra'])
 @pytest.mark.parametrize('addressed', [False, True])
-def test_history_leak_fails_with_recomputed_and_matching_manifest_digests(field, addressed):
+def test_history_leak_fails_with_recomputed_and_matching_manifest_digests(sid, field, addressed):
     files = addressed_bundle()[0] if addressed else bundle()
     m = json.loads(files['manifest.json'])
-    sid = sorted(WITHHELD_IDS)[0]
     paths = [f'series/{sid}.json']
     if addressed:
         paths += [f"releases/{m['release_id']}/{paths[0]}"]
@@ -115,7 +116,7 @@ def test_checked_in_bundle_is_sanitized_idempotently_and_preserves_all_manifest_
     m = json.loads((ROOT / 'web/data/manifest.json').read_bytes())
     c = json.loads((ROOT / 'web/data/catalog.json').read_bytes())
     assert m['total_feeds'] == len(c['indicators']) == 77
-    assert m['live_feeds'] == sum(i['live_ok'] is True for i in c['indicators']) == 75
+    assert m['live_feeds'] == sum(i['live_ok'] is True for i in c['indicators']) == 77 - len(WITHHELD_IDS)
     for sid in WITHHELD_IDS:
         assert next(i for i in c['indicators'] if i['series_id'] == sid) == withheld_row(sid, c['generated'])
         assert json.loads((ROOT / f'web/data/series/{sid}.json').read_bytes()) == withheld_series(sid, c['generated'])
@@ -148,9 +149,9 @@ def test_sanitizer_rewrites_old_synthetic_metadata_and_addressed_histories_only(
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(raw)
-    assert sanitize(tmp_path) == 5
+    assert sanitize(tmp_path) == 1 + 2 * len(WITHHELD_IDS)
     sanitized = {name: (tmp_path/name).read_bytes() for name in files}
-    assert sanitize(tmp_path) == 5
+    assert sanitize(tmp_path) == 1 + 2 * len(WITHHELD_IDS)
     assert all((tmp_path/name).read_bytes() == raw for name, raw in sanitized.items())
     changed = {name for name in files if sanitized[name] != files[name]}
     assert changed == {'manifest.json','catalog.json', *[f'series/{sid}.json' for sid in WITHHELD_IDS],
@@ -180,3 +181,25 @@ def test_health_rights_checks_run_with_standard_library_only(tmp_path):
     )
     result = subprocess.run([sys.executable, '-I', '-S', '-c', code], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
+
+
+def test_unmanifested_held_history_fails_health_and_blocks_sanitizer(tmp_path):
+    from sanitize_credit_rights import sanitize
+    files = bundle()
+    for name, raw in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+    extra = tmp_path / 'releases' / ('0' * 64) / 'series' / 'SP500.json'
+    extra.parent.mkdir(parents=True)
+    extra.write_text(json.dumps({'points': [{'SP500': 987654321}]}))
+    r = health.Report(NOW)
+    health.check_local(r, tmp_path)
+    assert gate(r, '.publication_rights.history')['status'] == 'PASS'
+    assert gate(r, '.publication_rights.unmanifested')['status'] == 'FAIL'
+    assert gate(r, '.publication_rights.unmanifested')['details']['failed_paths'] == [
+        extra.relative_to(tmp_path).as_posix()]
+    with pytest.raises(ValueError, match='Unmanifested rights-held history'):
+        sanitize(tmp_path)
+    # Fail, rather than silently modifying any existing manifest/file.
+    assert all((tmp_path / name).read_bytes() == raw for name, raw in files.items())

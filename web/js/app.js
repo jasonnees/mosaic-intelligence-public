@@ -174,6 +174,7 @@ async function overviewMetrics(){
   const selected=ids.map(id=>catalog.indicators.find(i=>i.series_id===id)).filter(Boolean);
   const values=await settleViewLoads(selected.map(async i=>{
     const o=obs(i);
+    if(publicationHeld(i.series_id))return metric(i.series_id==='SP500'?'S&P 500 index level':i.name,'—','Publication withheld');
     if(i.series_id==='SP500'){
       try{const d=await load('series/'+i.series_id),level=latestSP500Level(d);return metric('S&P 500 index level',level?fmt(level.SP500,0):'—',(level?'Index points':'Index level unavailable')+(o.value==null?' · 12-month change unavailable':' · '+fmt(o.value,1)+'% change over 12 months')+' · '+date(level?.date||o.observed_at));}catch(e){rethrowViewError(e);return metric('S&P 500 index level','—','Index level unavailable');}
     }
@@ -184,15 +185,19 @@ async function overviewMetrics(){
   return '<div class="metrics overview-metrics">'+values.join('')+'</div>';
 }
 async function overviewCards(){
-  const preferred={equity:'SP500',growth:'UNRATE',inflation:'PCEPI',rates:'DGS10',credit:'NFCI',housing:'MORTGAGE30US'};
+  const preferred={equity:'VIXCLS',growth:'UNRATE',inflation:'PCEPI',rates:'DGS10',credit:'NFCI',housing:'MORTGAGE30US'};
   const cards=await settleViewLoads(Object.entries(catalog.domains).map(async ([id,d])=>{
     const pool=catalog.indicators.filter(i=>i.domain===id);
     const watched=pool.filter(i=>obs(i).status==='fresh'&&obs(i).watch==='Watch').sort((a,b)=>a.name.localeCompare(b.name));
     const driver=watched[0]||pool.find(i=>i.series_id===preferred[id])||pool[0];
     if(!driver)return '';
     const o=obs(driver),needs=issue(driver),onWatch=o.status==='fresh'&&o.watch==='Watch';
-    const stateLabel=needs?'Needs an update':onWatch?'Watch active':driver.rule?'Within threshold':'No fixed threshold';
-    const stateClass=needs?'stale':onWatch?'watch':'fresh';
+    const heldCount=pool.filter(i=>publicationHeld(i.series_id)).length;
+    // A separate available indicator is informative, but cannot stand in for
+    // withheld coverage or make an incomplete domain an all-clear.
+    const driverState=needs?'Needs an update':onWatch?'Watch active':driver.rule?'Within threshold':'No fixed threshold';
+    const stateLabel=heldCount?'Incomplete coverage':driverState;
+    const stateClass=needs||heldCount?'stale':onWatch?'watch':'fresh';
     let points=[];
     try{
       const series=await load('series/'+driver.series_id);
@@ -204,15 +209,16 @@ async function overviewCards(){
     let level=null;
     if(driver.series_id==='SP500'){try{level=latestSP500Level(await load('series/SP500'));}catch(e){rethrowViewError(e);}reading=level?fmt(level.SP500,0)+' index points':'Index level unavailable';note=(o.value==null?'12-month change unavailable':fmt(o.value,1)+'% change over 12 months')+' · '+date(level?.date||o.observed_at);}
     const chart=points.length?plot([line(points,driver.series_id,driver.series_id==='SP500'?'12-month growth':driver.name,onWatch?'#b36d25':'#4f88a5')],{title:{text:driver.series_id==='SP500'?'S&P 500 growth over 12 months':driver.name+' recent history'},height:112,showlegend:false,margin:{t:2,r:4,b:3,l:4},hovermode:'x',xaxis:{autorange:true,showticklabels:false,showgrid:false,zeroline:false},yaxis:{showticklabels:false,showgrid:false,zeroline:false}},true):'<p class="caption">History is unavailable.</p>';
-    return '<article class="domain-card"><div class="domain-card-top"><h3><a href="?view='+id+'">'+esc(d[0])+'</a></h3><span class="badge '+stateClass+'">'+stateLabel+'</span></div><p class="domain-driver">'+esc(driver.name)+'</p><strong class="domain-reading">'+esc(reading)+'</strong><p class="domain-note">'+esc(note)+'</p>'+chart+'</article>';
+    return '<article class="domain-card"><div class="domain-card-top"><h3><a href="?view='+id+'">'+esc(d[0])+'</a></h3><span class="badge '+stateClass+'">'+stateLabel+'</span></div><p class="domain-driver">'+esc(driver.name)+'</p><strong class="domain-reading">'+esc(reading)+'</strong><p class="domain-note">'+esc(note)+'</p>'+(heldCount?'<p class="caption">'+heldCount+' of '+pool.length+' series publication withheld.'+(!publicationHeld(driver.series_id)?' Shown indicator: '+esc(driverState)+'.':'')+'</p>':'')+chart+'</article>';
   }));
   return '<div class="domain-cards">'+cards.join('')+'</div>';
 }
 async function domainMetrics(items){
   let sp500Level=null;
-  if(items.some(i=>i.series_id==='SP500')){try{sp500Level=latestSP500Level(await load('series/SP500'));}catch(e){rethrowViewError(e);}}
+  if(!publicationHeld('SP500')&&items.some(i=>i.series_id==='SP500')){try{sp500Level=latestSP500Level(await load('series/SP500'));}catch(e){rethrowViewError(e);}}
   const ranked=[...items].sort((a,b)=>(obs(b).watch==='Watch')-(obs(a).watch==='Watch')||(obs(b).status==='fresh')-(obs(a).status==='fresh')).slice(0,4);
   return '<div class="metrics">'+ranked.map(i=>{const o=obs(i);
+    if(publicationHeld(i.series_id))return metric(i.series_id==='SP500'?'S&P 500 index level':i.name,'—','Publication withheld');
     if(i.series_id==='SP500')return metric('S&P 500 index level',sp500Level?fmt(sp500Level.SP500,0):'—',(sp500Level?'Index points':'Index level unavailable')+(o.value==null?' · 12-month change unavailable':' · '+fmt(o.value,1)+'% change over 12 months')+' · '+date(sp500Level?.date||o.observed_at));
     const note=(o.watch==='Watch'?'Watch threshold crossed':o.status==='fresh'?(i.direction?.explanation||'Latest available reading'):(publicationHeld(i.series_id)?'Publication withheld':'Needs an update'))+' · '+date(o.observed_at);
     return metric(i.name,o.value==null?'—':valueWithUnit(o.value,i.unit,1),note);
@@ -394,7 +400,7 @@ async function riskView(){
   if(!domain&&!isCatalog)html+=await overviewCards();
   html+=`<section class="panel"><div class="panel-heading"><div><h2>${isCatalog?'Indicator catalog':domain?'Domain indicators':'At a glance'}</h2><p class="caption">Select an indicator to explore its history and interpretation.</p></div>${download('Export readings',observationRows(all),'mosaic-observations.csv')}</div><div class="toolbar"><input type="search" id="search" placeholder="Search indicators or series IDs" aria-label="Search indicators" value="${esc(state.search)}"><label><input type="checkbox" id="details" ${state.details?'checked':''}> Detailed columns</label></div><div class="toolbar filters">${['All','Fresh','Needs attention','Known gaps','Watch'].map(v=>`<button data-filter="${v}" class="${state.filter===v?'active':''}" aria-pressed="${state.filter===v}">${v==='Fresh'?'Up to date':v}</button>`).join('')}</div>`;
   let sp500Level=null;
-  if(items.some(i=>i.series_id==='SP500')){try{sp500Level=latestSP500Level(await load('series/SP500'));}catch(e){rethrowViewError(e);}}
+  if(!publicationHeld('SP500')&&items.some(i=>i.series_id==='SP500')){try{sp500Level=latestSP500Level(await load('series/SP500'));}catch(e){rethrowViewError(e);}}
   if(!items.length)html+=empty('No indicators match this filter. Try another filter or search.');
   else html+=`<div class="table-wrap"><table><thead><tr><th scope="col">Indicator</th><th scope="col">Latest reading</th><th scope="col">Data status</th><th scope="col">Watch condition</th><th scope="col">Direction</th>${state.details?'<th scope="col">Observation</th><th scope="col">Source</th><th scope="col">Frequency</th><th scope="col">Interpretation / limitation</th>':''}</tr></thead><tbody>${items.map(i=>{const o=obs(i),e=estimate(i);
     const displayedValue=i.series_id==='SP500'?(sp500Level?fmt(sp500Level.SP500,0):'—'):fmt(o.value??e?.value);
@@ -406,7 +412,7 @@ async function riskView(){
   return html;
 }
 async function indicatorDetail(i){
-  if(publicationHeld(i.series_id))return `<section class="panel" id="indicator-detail"><div class="eyebrow">INDICATOR DETAIL</div><h2 tabindex="-1">${esc(i.name)}</h2>${notice(RIGHTS_NOTICE)}<p class="caption">No publisher retrieval was attempted. Coverage remains unavailable until redistribution permission is verified. Other measures of credit conditions remain available separately; they are not replacements for this spread.</p><a href="https://fred.stlouisfed.org/series/${esc(i.series_id)}" target="_blank" rel="noopener noreferrer">View source and redistribution terms</a></section>`;
+  if(publicationHeld(i.series_id))return `<section class="panel" id="indicator-detail"><div class="eyebrow">INDICATOR DETAIL</div><h2 tabindex="-1">${esc(i.name)}</h2>${notice(RIGHTS_NOTICE)}<p class="caption">No publisher retrieval was attempted. Coverage remains unavailable until redistribution permission is verified. Other separately sourced indicators do not substitute for this observation.</p><a href="https://fred.stlouisfed.org/series/${esc(i.series_id)}" target="_blank" rel="noopener noreferrer">View source and redistribution terms</a></section>`;
   const data=await load(`series/${i.series_id}`),points=clip(data.points,state.years),o=obs(i),e=estimate(i),fresh=o.status==='fresh',isSP500=i.series_id==='SP500',sp500Level=isSP500?latestSP500Level(data):null;
   const threshold=i.rule?[{type:'line',xref:'paper',x0:0,x1:1,y0:i.rule[1],y1:i.rule[1],line:{color:'#c38b37',dash:'dot',width:1.5}}]:[];
   const chartFinding=isSP500?'S&P 500 growth over 12 months'+(fresh&&i.direction.label==='Falling'?' slowed':fresh&&i.direction.label==='Rising'?' strengthened':''):o.status!=='fresh'?i.name+' history · '+o.status:o.watch==='Watch'?i.name+' is outside its watch condition':i.rule?i.name+' remains within its watch range':i.name+' · latest reading '+valueWithUnit(o.value??e?.value,i.unit);

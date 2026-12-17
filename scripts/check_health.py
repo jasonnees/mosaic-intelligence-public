@@ -29,7 +29,7 @@ from commodity_inventory import validate_inventory, assess_inventory
 from release_paths import release_companions, release_id_for
 from twse_valuation import validate_twse, assess_twse
 from implied_erp import validate_erp, assess_erp
-from source_rights import WITHHELD_IDS, withheld_row, withheld_series
+from source_rights import WITHHELD_IDS, withheld_row, withheld_series, unmanifested_held_histories
 EXPECTED_FEEDS = 77
 MIN_LIVE_FEEDS = 65
 MAX_SNAPSHOT_HOURS = 36
@@ -561,6 +561,17 @@ def check_local(report, data_dir):
             raise ValueError('Path escapes data directory')
         return path.read_bytes()
     inspect_bundle(report, 'local', read)
+    try:
+        files = json.loads(read('manifest.json'))['files']
+        if not isinstance(files, dict):
+            raise ValueError('Invalid manifest files')
+        extra = unmanifested_held_histories(root, files)
+        report.add('local.publication_rights.unmanifested', 'FAIL' if extra else 'PASS',
+                   'No unmanifested same-name rights-held histories in local data tree',
+                   {'failed_paths': extra})
+    except (OSError, ValueError, TypeError, KeyError):
+        report.add('local.publication_rights.unmanifested', 'FAIL',
+                   'Local history inventory could not be verified')
 
 
 def safe_response_metadata(headers):

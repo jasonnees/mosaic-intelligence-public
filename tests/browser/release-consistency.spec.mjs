@@ -102,13 +102,13 @@ test('invalid refresh blocks later dependent requests from a delayed old render'
   });
   await page.route(url=>/^\/data\/releases\/[a-f0-9]{64}\/.*\.json$/.test(url.pathname),async route=>{
     const child=new URL(route.request().url()).pathname.replace(/^\/data\/releases\/[a-f0-9]{64}\//,'/data/');
-    if(child==='/data/series/SP500.json'&&!delayed){delayed=true;await delay;}
+    if(child==='/data/series/VIXCLS.json'&&!delayed){delayed=true;await delay;}
     const response=await route.fetch({url:new URL(child,route.request().url()).href});
     await route.fulfill({response});
   });
   await page.goto('/?view=cpi');
   await expect(page.locator('#content .chart').first().locator('svg.main-svg').first()).toBeAttached();
-  const pending=page.waitForRequest(request=>/\/releases\/[a-f0-9]{64}\/series\/SP500\.json$/.test(new URL(request.url()).pathname));
+  const pending=page.waitForRequest(request=>/\/releases\/[a-f0-9]{64}\/series\/VIXCLS\.json$/.test(new URL(request.url()).pathname));
   // Keep the preceding snapshot's refresh button while the next view is loading.
   await page.locator('#navigation a[href="?view=overview"]').evaluate(link=>link.click());
   const oldRequest=await pending;
