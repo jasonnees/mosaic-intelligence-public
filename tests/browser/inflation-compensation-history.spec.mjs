@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {syntheticContextMarkers} from './synthetic-catalog.mjs';
 import {test,expect,openView} from './fixtures.mjs';
 
 const ids=['T5YIE','T10YIE','T5YIFR'];
@@ -19,8 +20,8 @@ async function mockCompensation(page,{missing=false,mixedOnce=false}={}){
   await page.route('**/data/catalog.json',async route=>{
     const response=await route.fetch(),data=await response.json();
     data.generated=generated;data.expires=new Date(now.getTime()+3600000).toISOString();data.release_id=releaseId;
-    // Keep the unrelated specialized inventory panel out of this fixture.
-    delete data.commodity_inventory_schema;
+    // Keep unmocked optional contexts out of the synthetic release.
+    syntheticContextMarkers(data);
     for(const item of data.indicators.filter(i=>ids.includes(i.series_id))){
       item.live_ok=true;item.observation={...item.observation,observed_at:latest,status:'fresh',value:current[ids.indexOf(item.series_id)]};
     }

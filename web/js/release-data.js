@@ -11,6 +11,7 @@ export class ReleaseMismatch extends Error {
       'alias-http':'The addressed data file could not be retrieved.',
       'alias-request-failed':'The addressed data request did not complete.',
       'catalog-downgrade':'The updated catalog no longer advertises a verified release address.',
+      'real-dollar-address-required':'The real dollar context requires its supported schema and verified release address.',
     }[reason];
     super('Data files are from different snapshot releases. '+(detail?detail+' ':'')+'Check for an update and try again.');
     this.name='ReleaseMismatch';this.reason=reason;this.retryable=retryable;
@@ -43,9 +44,15 @@ export function verifySnapshot(name,payload,expected){
 }
 const hasReleaseId=catalog=>Object.hasOwn(catalog??{},'release_id');
 const validReleaseId=value=>typeof value==='string'&&value.length===64&&/^[a-f0-9]{64}$/.test(value);
+// New real-dollar context was introduced after immutable addresses. A marker
+// cannot downgrade the release to legacy canonical paths, even on a first load.
+function requireRealDollarAddress(catalog){
+  if(Object.hasOwn(catalog??{},'real_dollar_schema')&&(catalog.real_dollar_schema!==1||!validReleaseId(catalog.release_id)))throw new ReleaseMismatch('real-dollar-address-required');
+}
 // The exporter derives the address from the exact generation string. A malformed
 // or inconsistent advertised address is not a legacy snapshot.
 export async function verifyCatalogAddress(catalog){
+  requireRealDollarAddress(catalog);
   if(!hasReleaseId(catalog))return catalog;
   if(!validReleaseId(catalog.release_id))throw new ReleaseMismatch('invalid-catalog-pointer');
   let expected;
@@ -62,6 +69,7 @@ export function requireAddressedCatalog(catalog,required){
   return catalog;
 }
 export function snapshotPath(name,catalog){
+  requireRealDollarAddress(catalog);
   // Official identifiers include dots (e.g. ELEC.PRICE.US-RES.M), but
   // empty dot components, dot segments, escapes and extra path levels are unsafe.
   if(typeof name!=='string'||name.trim()!==name||!/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*(?:\/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)?$/.test(name))throw new ReleaseMismatch('unsafe-path');

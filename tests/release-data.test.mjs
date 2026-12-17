@@ -119,3 +119,20 @@ test('Superseded view fence prevents delayed or replacement-generation work, and
   await Promise.resolve();assert(!done);release('sibling finished');await assert.rejects(failed,e=>e.reason==='alias-html');assert(done);
   await assert.rejects(settleViewLoads([Promise.reject(new ReleaseMismatch('alias-html',true)),Promise.reject(new ViewSuperseded())]),ViewSuperseded);
 });
+
+test('new real-dollar marker requires an addressed catalog, never legacy canonical requests',async()=>{
+  const {createHash}=await import('node:crypto');
+  const {verifyCatalogAddress,snapshotPath,fetchSnapshot}=await import('../web/js/release-data.js');
+  const release_id=createHash('sha256').update(A).digest('hex');
+  const valid={generated:A,release_id,real_dollar_schema:1};
+  const legacy={generated:A},pointerless={...legacy,real_dollar_schema:1};
+  assert.equal(await verifyCatalogAddress(valid),valid);
+  assert.equal(snapshotPath('real-dollar-index',valid),`/data/releases/${release_id}/real-dollar-index.json`);
+  assert.equal(await verifyCatalogAddress(legacy),legacy);
+  let called=0;
+  for(const invalid of [pointerless,{...valid,real_dollar_schema:true},{...valid,release_id:null}]){
+    await assert.rejects(verifyCatalogAddress(invalid),e=>e.reason==='real-dollar-address-required');
+    await assert.rejects(fetchSnapshot('real-dollar-index',invalid,()=>{called++;}),e=>e.reason==='real-dollar-address-required');
+  }
+  assert.equal(called,0);
+});

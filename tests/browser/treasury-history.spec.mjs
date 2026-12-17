@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {syntheticContextMarkers} from './synthetic-catalog.mjs';
 import {test,expect,openView} from './fixtures.mjs';
 
 async function historyFixture(page,{missing=false,mixedOnce=false,regimes=false}={}){
@@ -19,7 +20,7 @@ async function historyFixture(page,{missing=false,mixedOnce=false,regimes=false}
   const counts={negative:values.filter(v=>v<0).length,zero:values.filter(v=>v===0).length,positive:values.filter(v=>v>0).length};
   await page.route('**/data/catalog.json',async route=>{
     const response=await route.fetch(),data=await response.json();
-    data.release_id=releaseId;delete data.treasury_curve_schema;
+    data.release_id=releaseId;syntheticContextMarkers(data);
     data.generated=generated;data.expires=new Date(now.getTime()+3600000).toISOString();
     for(const i of data.indicators.filter(i=>ids.includes(i.series_id))){
       i.live_ok=true;i.observation={...i.observation,observed_at:latest,status:'fresh',value:i.series_id==='DGS10'?4:current};

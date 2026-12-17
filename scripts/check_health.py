@@ -32,6 +32,7 @@ from treasury_curve import validate_curve_context, assess_curve_context, SPECS
 from corporate_valuation import validate_valuation
 from wdi_equity_size import validate_size_context, assess_size
 from commodity_inventory import validate_inventory, assess_inventory
+from real_dollar_index import validate_real_dollar, assess_real_dollar
 from release_paths import release_companions, release_id_for
 from twse_valuation import validate_twse, assess_twse
 from implied_erp import validate_erp, assess_erp
@@ -437,8 +438,14 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                        all(type(marker) is int and marker == 1 for marker in inventory_markers))
     if inventory_markers:
         expected.add('commodity-inventory.json')
+    dollar_markers = [obj.get('real_dollar_schema') for obj in (manifest, catalog or {})
+                      if 'real_dollar_schema' in obj]
+    dollar_valid = (not dollar_markers and (not isinstance(files, dict) or 'real-dollar-index.json' not in files)) or (
+        len(dollar_markers) == 2 and all(type(marker) is int and marker == 1 for marker in dollar_markers))
+    if dollar_markers:
+        expected.add('real-dollar-index.json')
     valid = isinstance(files, dict) and len(files) <= 200 and all(safe_path(p) and isinstance(h, str) and re.fullmatch(r'[0-9a-f]{64}', h) for p, h in files.items())
-    valid = valid and version_valid and curve_version_valid and valuation_valid and twse_valid and erp_valid and size_valid and inventory_valid and expected <= set(files)
+    valid = valid and version_valid and curve_version_valid and valuation_valid and twse_valid and erp_valid and size_valid and inventory_valid and dollar_valid and expected <= set(files)
     report.add(scope + '.manifest.coverage', 'PASS' if valid else 'FAIL',
                'Manifest lists every required data file with a SHA-256 digest',
                {'expected_files': len(expected), 'listed_files': len(files) if isinstance(files, dict) else 0})
@@ -450,7 +457,7 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
     # matching digests; an invalid pointer must not suppress canonical evidence.
     advertised = 'release_id' in manifest or 'release_id' in (catalog or {})
     addressed = {name for name in files if name.startswith('releases/')}
-    if advertised or addressed:
+    if advertised or addressed or dollar_markers:
         companion_valid, expected_count = False, 0
         if advertised:
             try:
@@ -634,6 +641,21 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                        alert=state['status'] in ('unavailable', 'late', 'partial') or state['missing_reference'] or state['history_incomplete'])
         except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
             report.add(scope + '.context.commodity-inventory', 'FAIL', 'EIA inventory matches release and source schema')
+    if 'real-dollar-index.json' in files:
+        try:
+            raw = read('real-dollar-index.json')
+            if hashlib.sha256(raw).hexdigest() != files['real-dollar-index.json']:
+                raise ValueError('Real dollar index changed during validation')
+            payload = json.loads(raw)
+            validate_real_dollar(payload, report.now, manifest['generated'])
+            report.add(scope + '.context.real-dollar-index', 'PASS', 'Real broad dollar index matches release and official source schema')
+            state = assess_real_dollar(payload, report.now)
+            report.add(scope + '.context_freshness.real-dollar-index',
+                       'PASS' if state['status'] == 'within_window' else 'WARN',
+                       'Monthly real dollar index age and coverage, not verified publication calendar',
+                       state, alert=state['status'] != 'within_window')
+        except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
+            report.add(scope + '.context.real-dollar-index', 'FAIL', 'Real broad dollar index matches release and official source schema')
     if catalog and ids:
         # Validate the actual bytes of both paths, including additional raw
         # fields. Digest consistency alone cannot prove publication eligibility.
