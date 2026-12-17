@@ -1,6 +1,6 @@
 import {effectiveObservation} from './model.js';
 
-const IDS=['DGS10','DGS2','DGS3MO'],FIRST='1982-01',DAY=86400000,WINDOW=36*3600000;
+const DAY=86400000,WINDOW=36*3600000;
 const unavailable=reason=>({status:'unavailable',reason});
 function day(value){
   if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}(?:T00:00:00(?:\.000)?Z?)?$/.test(value))return null;
@@ -25,18 +25,17 @@ function counts(sample,key,current){
   return out;
 }
 
-/** Joint observed 10-year, 2-year and 3-month nominal H.15 rates only.
- * Excluding the latest observation month prevents a partial-month benchmark.
- */
-export function treasuryRegimes(catalog,payloads,now=new Date()){
+// Same-date observed nominal H.15 yields and a complete historical calendar.
+function matchedYields(catalog,payloads,now,ids,first,firstLabel){
+  const quantity=ids.length===3?'three':'two';
   const time=now instanceof Date?now.getTime():NaN,generated=timestamp(catalog?.generated),expires=timestamp(catalog?.expires);
   if(!Number.isFinite(time)||!Number.isFinite(generated)||!Number.isFinite(expires)||
     generated>time+300000||expires<=generated||expires-generated>WINDOW||expires<time||time-generated>WINDOW)
     return unavailable('The data release is expired or unverified.');
-  if(!Array.isArray(catalog.indicators)||!Array.isArray(payloads)||payloads.length!==IDS.length)
-    return unavailable('The required three nominal yield series are unavailable.');
+  if(!Array.isArray(catalog.indicators)||!Array.isArray(payloads)||payloads.length!==ids.length)
+    return unavailable('The required '+quantity+' nominal yield series are unavailable.');
   const cutoff=new Date(Math.min(generated,time)).toISOString().slice(0,10),series=[];
-  for(const [i,id] of IDS.entries()){
+  for(const [i,id] of ids.entries()){
     const items=catalog.indicators.filter(x=>x?.series_id===id),item=items[0],payload=payloads[i];
     if(items.length!==1||item.source!=='fred'||item.source_url!=='https://fred.stlouisfed.org/series/'+id||
       item.reliability!=='official'||item.frequency!=='daily'||item.raw_unit!=='%'||item.unit!=='%'||
@@ -61,22 +60,43 @@ export function treasuryRegimes(catalog,payloads,now=new Date()){
     series.push({points,currentDay,value});
   }
   const latestDate=series[0].currentDay,latestMonth=latestDate.slice(0,7);
-  if(series.some(x=>x.currentDay!==latestDate))return unavailable('The three latest yields are not observed on the same date.');
+  if(series.some(x=>x.currentDay!==latestDate))return unavailable('The '+quantity+' latest yields are not observed on the same date.');
   const joint=new Map();
-  for(const [d,long] of series[0].points){
+  for(const d of series[0].points.keys()){
     const month=d.slice(0,7);
-    if(month>=FIRST&&month<latestMonth&&series[1].points.has(d)&&series[2].points.has(d))
-      joint.set(month,{d,two:long-series[1].points.get(d),three:long-series[2].points.get(d)});
+    if(month>=first&&month<latestMonth&&series.every(s=>s.points.has(d)))
+      joint.set(month,{d,values:series.map(s=>s.points.get(d))});
   }
   const sample=[];
   let expected=0;
-  for(let cursor=new Date(FIRST+'-01');cursor.toISOString().slice(0,7)<latestMonth;cursor.setUTCMonth(cursor.getUTCMonth()+1)){
+  for(let cursor=new Date(first+'-01');cursor.toISOString().slice(0,7)<latestMonth;cursor.setUTCMonth(cursor.getUTCMonth()+1)){
     expected++;
     const row=joint.get(cursor.toISOString().slice(0,7)),end=Date.UTC(cursor.getUTCFullYear(),cursor.getUTCMonth()+1,0);
     if(row&&(end-Date.parse(row.d))/DAY<=7)sample.push(row);
   }
   if(!expected||sample.length!==expected)
-    return unavailable('Historical benchmark incomplete: '+sample.length+' of '+expected+' expected matched months since January 1982. No gaps are filled.');
+    return unavailable('Historical benchmark incomplete: '+sample.length+' of '+expected+' expected matched months since '+firstLabel+'. No gaps are filled.');
   return {status:'current',latestDate,benchmarkStart:sample[0].d,benchmarkEnd:sample.at(-1).d,n:sample.length,
-    two:counts(sample,'two',series[0].value-series[1].value),three:counts(sample,'three',series[0].value-series[2].value)};
+    sample,current:series.map(s=>s.value)};
+}
+
+/** Exclude latest observation month; the two curve slopes use the same dates. */
+export function treasuryRegimes(catalog,payloads,now=new Date()){
+  const r=matchedYields(catalog,payloads,now,['DGS10','DGS2','DGS3MO'],'1982-01','January 1982');
+  if(r.status!=='current')return r;
+  const {sample,current,...summary}=r;
+  const spreads=sample.map(({values:[long,two,three]})=>({two:long-two,three:long-three}));
+  return {...summary,two:counts(spreads,'two',current[0]-current[1]),three:counts(spreads,'three',current[0]-current[2])};
+}
+
+/** Long-end nominal curve slope since the first full month after restoration of DGS30. */
+export function longTreasurySpread(catalog,payloads,now=new Date()){
+  const r=matchedYields(catalog,payloads,now,['DGS5','DGS30'],'2006-03','March 2006');
+  if(r.status!=='current')return r;
+  const {sample,current,...summary}=r,[five,thirty]=current;
+  const slope=thirty-five,values=sample.map(({values:[a,b]})=>b-a).sort((a,b)=>a-b);
+  const n=values.length,mid=Math.floor(n/2);
+  return {...summary,five:five/100,thirty:thirty/100,slope,
+    median:n%2?values[mid]:(values[mid-1]+values[mid])/2,
+    percentile:100*(values.filter(v=>v<slope).length+.5*values.filter(v=>v===slope).length)/n};
 }
