@@ -24,9 +24,9 @@ this hold does not infer rights or substitute them for VIX.
 
 Together with the earlier [credit](CREDIT_SOURCE_RIGHTS.md),
 [equity/home-price](MARKET_SOURCE_RIGHTS.md), and [spot price](ENERGY_SOURCE_RIGHTS.md)
-holds, ten of 77 series are held, leaving at most 67 live feeds under the unchanged
+holds, ten of 77 series were initially held. The subsequent [PMMS review](MORTGAGE_SOURCE_RIGHTS.md) adds two more, leaving at most 65 live feeds under the unchanged
 65-of-77 quorum. The same exporter, browser, deterministic sanitizer and exact
-health checks enforce all ten holds. Do not lift the VIX hold without independently
+health checks enforce all twelve holds. Do not lift the VIX hold without independently
 verified source-owner permission, full CI and actual deployment verification.
 The correction does not erase historical Git objects, old released artifacts or
 client/external caches; do not include removed data in patches or test fixtures.

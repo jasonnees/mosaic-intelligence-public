@@ -14,7 +14,7 @@ import pytest
 from indicator_guidance import GUIDES, direction, data_warning
 from risk_catalog import BY_ID, WATCH_RULES
 from risk_data import Observation, RiskDataService, assess, assess_result, transform_frame
-from source_rights import WITHHELD_IDS, withheld_row, withheld_series, WITHHELD_REASON, ENERGY_HELD_EVIDENCE, ENERGY_WITHHELD_REASON, VIX_HELD_EVIDENCE, VIX_WITHHELD_REASON, withheld_reason
+from source_rights import WITHHELD_IDS, withheld_row, withheld_series, WITHHELD_REASON, ENERGY_HELD_EVIDENCE, ENERGY_WITHHELD_REASON, VIX_HELD_EVIDENCE, VIX_WITHHELD_REASON, PMMS_HELD_EVIDENCE, PMMS_WITHHELD_REASON, withheld_reason
 from test_health import NOW, catalog, bundle, addressed_bundle, gate, health
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,10 +49,11 @@ def test_rights_hold_blocks_all_fetchers_and_transform_even_if_input_exists(sid)
 
 
 
-def test_energy_holds_distinguish_conflicting_source_rights_from_existing_approval_requirements():
+def test_source_specific_holds_distinguish_redistribution_scope_from_approval_requirements():
     assert WITHHELD_IDS == {'SP500', 'DJIA', 'NASDAQCOM', 'CSUSHPINSA', 'BAMLC0A0CM', 'BAMLH0A0HYM2',
-                            'DCOILWTICO', 'DCOILBRENTEU', 'DHHNGSP', 'VIXCLS'}
+                            'DCOILWTICO', 'DCOILBRENTEU', 'DHHNGSP', 'VIXCLS', 'MORTGAGE15US', 'MORTGAGE30US'}
     assert set(ENERGY_HELD_EVIDENCE) == {'DCOILWTICO', 'DCOILBRENTEU', 'DHHNGSP'}
+    assert set(PMMS_HELD_EVIDENCE) == {'MORTGAGE15US', 'MORTGAGE30US'}
     for sid in WITHHELD_IDS:
         row = withheld_row(sid, NOW.isoformat())
         if sid in ENERGY_HELD_EVIDENCE:
@@ -65,10 +66,16 @@ def test_energy_holds_distinguish_conflicting_source_rights_from_existing_approv
             assert row['observation']['detail'] == VIX_WITHHELD_REASON
             assert row['domain'] == 'equity' and row['unit'] == row['raw_unit'] == 'index'
             assert row['observation']['watch'] == 'Unavailable' and row['rule'] is None
+        elif sid in PMMS_HELD_EVIDENCE:
+            assert row['rights_policy']['upstream_source_url'] == 'https://www.freddiemac.com/terms/linking'
+            assert row['observation']['detail'] == PMMS_WITHHELD_REASON
+            assert row['domain'] == 'housing' and row['unit'] == row['raw_unit'] == '%'
+            assert row['frequency'] == 'weekly' and row['max_age_days'] == 21
+            assert row['reliability'] == 'third-party' and row['observation']['watch'] == 'Unavailable'
         else:
             assert row['observation']['detail'] == WITHHELD_REASON
             assert 'upstream_source_url' not in row['rights_policy']
-    assert not {'GASREGW', 'ELEC.PRICE.US-RES.M'} & WITHHELD_IDS
+    assert not {'GASREGW', 'ELEC.PRICE.US-RES.M', 'HOUST', 'USSTHPI', 'SOFR', 'DFF'} & WITHHELD_IDS
 
 
 def test_live_export_skips_all_held_ids_before_service_fetch(tmp_path, monkeypatch):

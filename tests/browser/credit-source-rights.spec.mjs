@@ -203,3 +203,94 @@ test('licensed energy spot-price holds retain units and provenance without leaki
   const size=await page.evaluate(()=>[document.documentElement.scrollWidth,document.documentElement.clientWidth]);
   expect(size[0]).toBeLessThanOrEqual(size[1]+2);
 });
+
+test('Freddie Mac mortgage-rate holds suppress stale cached readings across Housing, Household and exports without replacing them',async({page})=>{
+  const ids=['MORTGAGE30US','MORTGAGE15US'],names=['Thirty-year fixed mortgage rate','Fifteen-year fixed mortgage rate'];
+  const sentinel=987654321,paths=[];
+  const terms='https://www.freddiemac.com/terms/linking';
+  let generated,housingCount=0;
+  page.on('request',r=>paths.push(new URL(r.url()).pathname));
+  await page.route('**/data/catalog.json',async route=>{
+    const response=await route.fetch(),data=await response.json();
+    generated=data.generated;housingCount=data.indicators.filter(i=>i.domain==='housing').length;
+    for(const row of data.indicators.filter(i=>ids.includes(i.series_id))){
+      // Simulate obsolete cached publisher metadata and derived signals, never actual PMMS observations.
+      row.live_ok=true;row.observation={value:sentinel,observed_at:'2026-11-28',status:'fresh',watch:'Watch'};
+      row.direction={change:sentinel,label:'Rising'};row.retrieved=generated;
+      row.estimate={value:sentinel};row.rule=['gt',sentinel,'Synthetic rule'];row.unit='Synthetic wrong unit';row.raw_unit='Synthetic wrong unit';
+    }
+    await route.fulfill({response,json:data});
+  });
+  // The local checked-in preview has no live household context companion.
+  // Match the actual catalog generation with an explicitly empty test fixture;
+  // retain production's real household requests and all network diagnostics.
+  if(process.env.LOCAL_PREVIEW==='true')await page.route('**/data/household-stress.json',route=>route.fulfill({json:{
+    schema:1,generated,method:'Synthetic browser fixture, not live source data.',metrics:[]
+  }}));
+  await page.goto('/?view=overview');
+  const housing=page.locator('.domain-card').filter({has:page.locator('a[href="?view=housing"]')});
+  await expect(housing.locator('.badge')).toHaveText('Incomplete coverage');
+  await expect(housing).toContainText('3 of '+housingCount+' series publication withheld.');
+  await expect(housing.locator('.domain-driver')).toHaveText('Housing starts');
+  await expect(housing).toContainText('Shown indicator:');
+  await expect(page.locator('#content')).not.toContainText('987,654,321');
+
+  await page.goto('/?view=housing&series='+ids[0]);
+  const detail=page.locator('#indicator-detail');
+  await expect(page.locator('.data-alerts')).toContainText('Publication withheld');
+  expect(await page.evaluate(()=>{
+    const warnings=document.querySelector('.data-alerts'),metrics=document.querySelector('#content .metrics');
+    return Boolean(warnings&&metrics&&(warnings.compareDocumentPosition(metrics)&Node.DOCUMENT_POSITION_FOLLOWING));
+  })).toBe(true);
+  for(const sid of ids){
+    if(sid!==ids[0])await page.locator(`button[data-series="${sid}"]`).click();
+    await expect(detail.locator('.notice')).toContainText('Freddie Mac offers limited website publication terms');
+    await expect(detail.locator('.notice')).toContainText('full-history redistribution and CSV downloads, and compliance with those syndication terms, have not been verified');
+    await expect(detail).toContainText('No new publisher retrieval is attempted while this hold is active');
+    await expect(detail.getByRole('link',{name:'View source and redistribution terms'})).toHaveAttribute('href','https://fred.stlouisfed.org/series/'+sid);
+    await expect(detail.getByRole('link',{name:'Freddie Mac content use and syndication terms'})).toHaveAttribute('href',terms);
+    await expect(detail.getByRole('button',{name:'Download history'})).toHaveCount(0);
+    await expect(detail.locator('.chart')).toHaveCount(0);
+    const row=page.locator(`tr[data-series="${sid}"]`);
+    await expect(row).toContainText('Publication withheld');
+    await expect(row).toContainText('Unavailable');
+    await expect(row).toContainText('Not evaluated');
+    await expect(row.locator('.number')).toContainText('—');
+    await expect(row.locator('.number')).toContainText('%');
+    await expect(row).not.toContainText('Synthetic wrong unit');
+  }
+  await expect(page.locator('#content')).not.toContainText('987,654,321');
+  const pending=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Export readings',exact:true}).click();
+  const csv=await readFile(await (await pending).path(),'utf8');
+  expect(csv).not.toContain(String(sentinel));expect(csv).not.toContain('Synthetic wrong unit');
+  for(const sid of ids){
+    const row=csv.split(/\r?\n/).find(line=>line.includes(','+sid+','));
+    expect(row.split(',').slice(1,9)).toEqual([sid,'','%','','rights-withheld','Unavailable','Not evaluated','Publication withheld']);
+  }
+
+  // Household context preserves both related series' missingness and clear rights notice.
+  await page.goto('/?view=household');
+  const baseline=page.locator('#content section.panel').filter({has:page.getByRole('heading',{name:'Household borrowing and housing conditions',exact:true})});
+  await expect(baseline.locator('.notice')).toContainText('Freddie Mac offers limited website publication terms');
+  await expect(baseline.getByRole('link',{name:'Freddie Mac content use and syndication terms'})).toHaveAttribute('href',terms);
+  await expect(baseline.locator('.reference-rate-notices')).toContainText('Secured Overnight Financing Rate (SOFR) is subject to the Terms of Use');
+  expect(await baseline.evaluate(el=>Boolean(el.querySelector('.notice').compareDocumentPosition(el.querySelector('table'))&Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+  for(const name of names){
+    const row=baseline.getByRole('row').filter({has:page.getByRole('cell',{name,exact:true})});
+    await expect(row.getByRole('cell')).toHaveText([name,'—','%','—','Publication withheld']);
+  }
+  await expect(page.locator('#content')).not.toContainText('987,654,321');
+
+  // Unrelated official histories remain available and are not replacement mortgage rates.
+  for(const [view,sid,name] of [['housing','HOUST','Housing starts'],['rates','SOFR','Secured overnight financing rate']]){
+    await page.goto('/?view='+view+'&series='+sid);
+    await expect(detail.getByRole('heading',{name,exact:true})).toBeVisible();
+    await expect(detail.locator('.chart svg.main-svg').first()).toBeAttached();
+    await expect(detail.getByRole('button',{name:'Download history'})).toBeVisible();
+    if(sid==='SOFR')await expect(detail.locator('.reference-rate-notices')).toContainText('Secured Overnight Financing Rate (SOFR) is subject to the Terms of Use');
+  }
+  expect(paths.some(path=>ids.some(sid=>path.endsWith('/'+sid+'.json')))).toBe(false);
+  const [width,viewport]=await page.evaluate(()=>[document.documentElement.scrollWidth,document.documentElement.clientWidth]);
+  expect(width).toBeLessThanOrEqual(viewport+2);
+});

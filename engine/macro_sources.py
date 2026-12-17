@@ -4,6 +4,36 @@ Freshness belongs to a source, while publication readiness belongs to its
 domain. Adding an unavailable feed therefore cannot suppress other panels.
 """
 
+# Exact dataset-specific rights review: the public ArcGIS item's licenseInfo
+# points to IMF terms; it supplies no exception permitting automated bulk pulls.
+PORTWATCH_LAYER = "https://services9.arcgis.com/weJ1QsnbMYJlCHdG/arcgis/rest/services/Daily_Chokepoints_Data/FeatureServer/0"
+PORTWATCH_DATASET = "https://portwatch.imf.org/datasets/3da2b9ca97684916b75c4013f95d18ab_0/about"
+PORTWATCH_ITEM_METADATA = "https://www.arcgis.com/sharing/rest/content/items/3da2b9ca97684916b75c4013f95d18ab?f=json"
+PORTWATCH_TERMS = "https://www.imf.org/en/about/copyright-and-terms"
+PORTWATCH_LINKED_TERMS = "https://www.imf.org/external/terms.htm"
+PORTWATCH_ATTRIBUTION = "Sources: UN Global Platform; IMF PortWatch (portwatch.imf.org)."
+PORTWATCH_HOLD_REASON = (
+    "PortWatch acquisition and publication paused: explicit permission for automated bulk acquisition "
+    "has not been verified. No observations, history, comparisons or rerouting signals are shown. "
+    "Consult the linked IMF dataset and terms."
+)
+PORTWATCH_LABELS = {
+    "chokepoint1": "Suez Canal", "chokepoint2": "Panama Canal", "chokepoint3": "Bosporus",
+    "chokepoint4": "Bab el-Mandeb", "chokepoint5": "Strait of Malacca", "chokepoint6": "Strait of Hormuz",
+    "chokepoint7": "Cape of Good Hope", "chokepoint11": "Taiwan Strait",
+}
+PORTWATCH_IDS = tuple(PORTWATCH_LABELS)
+PORTWATCH_WATCH_RULE = (
+    "Watch if the latest complete seven-day mean is at least 25% below matched complete "
+    "seven-day windows from at least three of the prior five years."
+)
+PORTWATCH_RIGHTS_POLICY = {
+    "status": "withheld", "reason": PORTWATCH_HOLD_REASON,
+    "dataset_url": PORTWATCH_DATASET, "item_metadata_url": PORTWATCH_ITEM_METADATA,
+    "terms_url": PORTWATCH_TERMS, "linked_terms_url": PORTWATCH_LINKED_TERMS,
+    "attribution": PORTWATCH_ATTRIBUTION,
+}
+
 SOURCE_REGISTRY = {
     **{
         f"currency:{code}": {
@@ -18,12 +48,12 @@ SOURCE_REGISTRY = {
     **{
         f"portwatch:{port}": {
             "domain": "shipping", "publisher": "IMF PortWatch",
-            "source_url": "https://services9.arcgis.com/weJ1QsnbMYJlCHdG/arcgis/rest/services/Daily_Chokepoints_Data/FeatureServer/0",
+            "source_url": PORTWATCH_LAYER,
             "cadence": "Daily; latest points may be revised", "expected_lag_days": 7,
             "freshness_budget_days": 14, "revision_policy": "Latest AIS-derived estimates may be revised.",
-            "reuse_status": "Review publisher terms; attribution shown.",
+            "reuse_status": PORTWATCH_HOLD_REASON,
         }
-        for port in ("chokepoint1", "chokepoint2", "chokepoint3", "chokepoint4", "chokepoint5", "chokepoint6", "chokepoint7", "chokepoint11")
+        for port in PORTWATCH_IDS
     },
     "climate:global": {
         "domain": "climate", "publisher": "Copernicus Climate Change Service",

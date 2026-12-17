@@ -1,5 +1,6 @@
 """Independent failure fixtures for health gates; no live network required."""
 from datetime import datetime, timedelta, timezone
+from dataclasses import asdict
 import hashlib
 import importlib.util
 import json
@@ -13,6 +14,8 @@ SPEC.loader.exec_module(health)
 NOW = datetime(2026, 11, 29, 12, tzinfo=timezone.utc)
 from source_rights import WITHHELD_IDS, withheld_row, withheld_series
 from nyfed_reference_rights import REFERENCE_RATE_IDS, reference_rate_rights, attach_history_reference_rights
+from market_history_catalog import REGIMES, SERIES
+from market_history_rights import MARKER, POLICY, SOURCE
 
 
 def catalog():
@@ -101,20 +104,45 @@ def test_known_gap_is_separate_and_does_not_trigger_alert():
 
 def test_partial_and_widespread_feed_failure_have_different_severity():
     c = catalog()
-    c['indicators'][0]['live_ok'] = False
-    r = health.Report(NOW)
-    health.check_catalog(r, 'test', c)
-    assert gate(r, '.feeds')['status'] == 'WARN'
-    for i in c['indicators'][:77-len(WITHHELD_IDS)-65]:
+    eligible = 77 - len(WITHHELD_IDS)
+    slack = eligible - 65
+    assert slack >= 0
+    for i in c['indicators'][:slack]:
         i['live_ok'] = False
+        r = health.Report(NOW)
+        health.check_catalog(r, 'test', c)
+        assert gate(r, '.feeds')['status'] == 'WARN'
     r = health.Report(NOW)
     health.check_catalog(r, 'test', c)
     assert gate(r, '.feeds')['details']['live'] == 65
     assert gate(r, '.feeds')['status'] == 'WARN'
-    c['indicators'][77-len(WITHHELD_IDS)-65]['live_ok'] = False
+    assert gate(r, '.feeds')['alert'] is True
+    c['indicators'][slack]['live_ok'] = False
     r = health.Report(NOW)
     health.check_catalog(r, 'test', c)
+    assert gate(r, '.feeds')['details']['live'] == 64
     assert gate(r, '.feeds')['status'] == 'FAIL'
+    assert gate(r, '.feeds')['alert'] is True
+
+
+def test_current_rights_holds_leave_no_core_feed_slack():
+    # The twelve publication holds exhaust the existing 65-of-77 floor.
+    # One additional otherwise eligible feed failure is genuinely blocking.
+    c = catalog()
+    assert len(WITHHELD_IDS) == 12
+    r = health.Report(NOW)
+    health.check_catalog(r, 'test', c)
+    assert gate(r, '.feeds')['details']['live'] == 65
+    assert gate(r, '.feeds')['status'] == 'WARN'
+    assert gate(r, '.feeds')['alert'] is True
+    assert gate(r, '.publication_rights.catalog')['status'] == 'PASS'
+    c['indicators'][0]['live_ok'] = False
+    r = health.Report(NOW)
+    health.check_catalog(r, 'test', c)
+    assert gate(r, '.feeds')['details']['live'] == 64
+    assert gate(r, '.feeds')['status'] == 'FAIL'
+    assert r.payload()['alert_required']
+    assert gate(r, '.publication_rights.catalog')['status'] == 'PASS'
 
 
 def test_missing_future_and_invalid_watch_are_detected():
@@ -157,9 +185,17 @@ def test_missing_macro_and_expired_weights_are_visible():
 
 def bundle():
     c = catalog()
-    history = attach_history_reference_rights({'manifest': {'sources': {'DFF': {'url': 'https://fred.stlouisfed.org/series/DFF'}}}, 'cases': [
-        {'indicators': ['DFF'], 'variants': {variant: {'indicators': {'DFF': {'definition': {}}},
-          'evidence': [{'Series': 'DFF'}]} for variant in ('pre', 'full')}, 'archives': []}]})
+    c[MARKER] = POLICY
+    cases = [{**asdict(r), 'variants': {
+        variant: {'market': [], 'indicators': {sid: {'definition': {}, 'points': []} for sid in r.indicators},
+                  'evidence': [{'Series': sid} for sid in r.indicators]} for variant in ('pre','full')}, 'archives': []}
+             for r in REGIMES]
+    history = attach_history_reference_rights({MARKER: POLICY, 'manifest': {
+        MARKER: POLICY, 'schema_version': 1, 'built_at': NOW.isoformat(),
+        'snapshot_cutoff': '2024-12-31', 'classification': 'Synthetic test fixture',
+        'files': {'macro.csv.gz': '0'*64, 'vintages.csv.gz': '1'*64},
+        'sources': {**{sid: {} for sid in SERIES}, 'vintages': {}, 'market': dict(SOURCE),
+                    'DFF': {'url': 'https://fred.stlouisfed.org/series/DFF'}}}, 'cases': cases})
     files = {'catalog.json': json.dumps(c).encode(), 'macro.json': json.dumps(macro()).encode(),
              'history.json': json.dumps(history).encode(), 'portfolio.json': b'{}'}
     files.update({f'series/{sid}.json': json.dumps({'series_id': sid, 'generated': c['generated'],
@@ -167,7 +203,7 @@ def bundle():
                   **({'reference_rate_rights': reference_rate_rights(sid)} if sid in REFERENCE_RATE_IDS else {})}).encode()
                   for item in c['indicators'] if (sid := item['series_id']) not in WITHHELD_IDS})
     files.update({f'series/{sid}.json': json.dumps(withheld_series(sid, c['generated'])).encode() for sid in WITHHELD_IDS})
-    manifest = {'generated': c['generated'], 'live_feeds': 77 - len(WITHHELD_IDS), 'total_feeds': 77,
+    manifest = {MARKER: POLICY, 'generated': c['generated'], 'live_feeds': 77 - len(WITHHELD_IDS), 'total_feeds': 77,
                 'files': {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()}}
     files['manifest.json'] = json.dumps(manifest).encode()
     return files

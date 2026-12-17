@@ -6,6 +6,7 @@ import json
 import math
 import pandas as pd
 from market_history_catalog import SERIES
+from market_history_rights import HISTORY_FILES, source_manifest_valid
 
 DATA_DIR=Path(__file__).resolve().parent/'data/market_history'
 
@@ -20,23 +21,22 @@ class HistoryData:
 def load_history(root=DATA_DIR):
     root=Path(root)
     manifest=json.loads((root/'manifest.json').read_text())
-    if set(manifest['files'])!={'market.csv.gz','macro.csv.gz','vintages.csv.gz'}:
-        raise ValueError('Incomplete historical snapshot manifest.')
+    if not source_manifest_valid(manifest):
+        raise ValueError('Historical snapshot publication hold metadata is missing or invalid.')
+    if set(p.name for p in root.iterdir()) != HISTORY_FILES | {'manifest.json'}:
+        raise ValueError('Unexpected or missing historical snapshot file.')
     for name,digest in manifest['files'].items():
-        if name not in {'market.csv.gz','macro.csv.gz','vintages.csv.gz'}:
-            raise ValueError('Unexpected historical snapshot file.')
         if hashlib.sha256((root/name).read_bytes()).hexdigest()!=digest:
             raise ValueError('Historical snapshot integrity check failed.')
-    market=pd.read_csv(root/'market.csv.gz',parse_dates=['date']).set_index('date').sort_index()
+    # Keep the legacy HistoryData shape for callers; never open, derive or
+    # reconstruct the held daily return data.
+    market=pd.DataFrame(columns=['return_pct'], index=pd.DatetimeIndex([], name='date'))
     macro=pd.read_csv(root/'macro.csv.gz',parse_dates=['date'])
     vintages=pd.read_csv(root/'vintages.csv.gz',parse_dates=['peak','asof','reference_date'])
-    if market.index.duplicated().any() or macro.duplicated(['date','series_id']).any():
+    if macro.duplicated(['date','series_id']).any():
         raise ValueError('Duplicate observations in historical snapshot.')
-    if not market.return_pct.map(math.isfinite).all() or (market.return_pct<=-100).any():
-        raise ValueError('Invalid historical market returns.')
     if not macro.value.map(math.isfinite).all() or not set(macro.series_id)<=set(SERIES):
         raise ValueError('Invalid historical macro observations.')
-    market['wealth']=(1+market.return_pct/100).cumprod()
     return HistoryData(market,macro,vintages,manifest)
 
 
@@ -71,12 +71,8 @@ def indicator_window(data,series,regime,pre_only=False):
 
 
 def slice_market(data,regime,pre_only=False):
-    end=pd.Timestamp(regime.start)-pd.Timedelta(days=1) if pre_only else pd.Timestamp(regime.view_end)
-    market=data.market.loc[regime.view_start:end].copy()
-    if not market.empty:
-        market['index_100']=100*market.wealth/market.wealth.iloc[0]
-        market['drawdown_pct']=100*(market.wealth/market.wealth.cummax()-1)
-    return market
+    # Explicitly fail closed even if a caller passes a cached legacy data frame.
+    return pd.DataFrame(columns=['return_pct'], index=pd.DatetimeIndex([], name='date'))
 
 
 def evidence_rows(data,regime,pre_only=False):

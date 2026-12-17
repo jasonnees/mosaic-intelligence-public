@@ -61,6 +61,7 @@ for (const [view, title] of routes) {
     await expect(page.getByRole('link', {name: 'Mosaic Income overview', exact: true})).toBeVisible();
     if(view==='health'){
       await expect(page.getByRole('heading',{name:'Global Macro Watch feeds'})).toBeVisible();
+      await expect(page.locator('[data-portwatch-hold]')).toContainText('Shipping data paused.');
       await page.getByText('Domain health and source coverage (1)',{exact:true}).click();
       await expect(page.getByRole('row').filter({has:page.getByRole('cell',{name:'trade',exact:true})})).toContainText('Met');
     }
@@ -154,8 +155,13 @@ test('Global Macro Watch shows ranked currency moves and responsive charts', asy
   }}));
   await openView(page, 'macro', 'Global Macro Watch');
   await expect(page.getByRole('heading', {name: 'Current signals', exact: true})).toBeVisible();
-  await expect(page.locator('#content .chart:visible')).toHaveCount(4);
-  await expect(page.locator('.macro-signal-card[data-signal-id="chokepoint1"]:visible').first()).toContainText('18 transits/day · 27.0% below the same-week average');
+  await expect(page.locator('#content .chart:visible')).toHaveCount(3);
+  await expect(page.locator('[data-portwatch-hold]')).toContainText('explicit permission for automated bulk acquisition has not been verified');
+  expect(await page.locator('[data-portwatch-hold]').evaluate(el=>Boolean(el.compareDocumentPosition(document.querySelector('.answer-panel')) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+  await expect(page.getByRole('heading',{name:'Shipping rerouting assessment paused',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Possible route shift',exact:true})).toHaveCount(0);
+  await expect(page.getByText('18 transits/day · 27.0% below the same-week average')).toHaveCount(0);
+  await expect(page.locator('.shipping-card')).toHaveCount(0);
   await expect(page.locator('#content .chart').first().evaluate(el=>el.layout.title.text)).resolves.toContain('Largest 30-day moves');
   expect(await page.locator('#content .chart').first().evaluate(el=>el.data[0].type)).toBe('bar');
   const climatePanel = page.locator('#content .panel').filter({
@@ -170,13 +176,14 @@ test('Global Macro Watch shows ranked currency moves and responsive charts', asy
     await expect.poll(async()=>page.locator('#content .chart:visible').evaluateAll((els,years)=>{
       const dates=els.filter(el=>el.data?.[0]?.type==='scatter');
       const bars=els.filter(el=>el.data?.[0]?.type==='bar');
-      return dates.length===2 && bars.length===2 && bars.every(el=>el.layout.xaxis.autorange===true) &&
+      return dates.length===1 && bars.length===2 && bars.every(el=>el.layout.xaxis.autorange===true) &&
         dates.every(el=>years===0 ? el.layout.xaxis.autorange===true :
           el.layout.xaxis.autorange===false &&
           Math.abs((Date.parse(el.layout.xaxis.range[1])-Date.parse(el.layout.xaxis.range[0]))/86400000-years*365.25)<2);
     },years)).toBe(true);
   }
-  await expect(page.locator('#content').getByText('Suez Canal', {exact: true}).first()).toBeVisible();
+  await page.getByText(/See all watch areas and rules/).click();
+  await expect(page.locator('.macro-signal-card[data-signal-id="chokepoint1"]')).toContainText('Acquisition and publication paused');
   for (const chart of await page.locator('#content .chart').all()) {
     await expect(chart.locator('svg.main-svg').first()).toBeAttached();
   }
@@ -386,16 +393,40 @@ for(const [view,title] of [['inflation','Inflation risk'],['cpi','CPI & componen
   test(`${title} charts honor the history range, including rapid changes`,async({page})=>{
     await openView(page,view,title);
     const control=page.getByLabel('History',{exact:true});
+    // The explicitly labeled crude-inventory exhibit intentionally presents
+    // the latest 52 reported periods, independently of the history selector.
+    // Every other chart must meet the existing range-controlled invariant.
+    const fixedSelector=view==='inflation' ? '.commodity-inventory .chart[aria-label="Historical weekly U.S. commercial crude inventories (million barrels)"]' : null;
+    const fixedCharts=fixedSelector ? await page.locator(fixedSelector).evaluateAll(els=>els.map(el=>({
+      type:el.layout?.xaxis?.type,autorange:el.layout?.xaxis?.autorange,dates:Array.from(el.data?.[0]?.x||[]),values:Array.from(el.data?.[0]?.y||[]),
+    }))) : [];
+    expect(fixedCharts.length).toBeLessThanOrEqual(1);
+    for(const chart of fixedCharts){
+      expect(chart.type).toBe('date');expect(chart.autorange).toBe(true);
+      expect(chart.dates.length).toBeGreaterThan(0);expect(chart.dates.length).toBeLessThanOrEqual(52);
+      expect(chart.values).toHaveLength(chart.dates.length);
+      expect(chart.dates.every((d,i)=>Number.isFinite(Date.parse(d))&&(!i||Date.parse(d)>Date.parse(chart.dates[i-1])))).toBe(true);
+    }
     async function check(years){
       await control.selectOption(String(years));
       await expect(page).toHaveURL(new RegExp(`years=${years}`));
-      await expect.poll(async()=>page.locator('.chart').evaluateAll((els,years)=>els.length>0&&els.every(el=>{
-        const axis=el.layout?.xaxis;
-        if(!axis)return false;
-        if(!years)return axis.autorange===true;
-        const span=(Date.parse(axis.range?.[1])-Date.parse(axis.range?.[0]))/86400000;
-        return axis.autorange===false&&Math.abs(span-years*365.25)<2;
-      }),years)).toBe(true);
+      await expect.poll(async()=>page.locator('.chart').evaluateAll((els,{years,fixedSelector,fixedCharts})=>{
+        const fixed=[], controlled=[];
+        for(const el of els)(fixedSelector&&el.matches(fixedSelector)?fixed:controlled).push(el);
+        // No generic auto-range exclusions. Check the documented fixed chart
+        // (if shown) independently and retain the range assertion for all others.
+        const fixedUnchanged=fixed.length===fixedCharts.length&&fixed.every((el,i)=>{
+          const axis=el.layout?.xaxis,dates=Array.from(el.data?.[0]?.x||[]),values=Array.from(el.data?.[0]?.y||[]);
+          return axis?.type==='date'&&axis.autorange===true&&JSON.stringify(dates)===JSON.stringify(fixedCharts[i].dates)&&JSON.stringify(values)===JSON.stringify(fixedCharts[i].values);
+        });
+        return fixedUnchanged&&controlled.length>0&&controlled.every(el=>{
+          const axis=el.layout?.xaxis;
+          if(!axis)return false;
+          if(!years)return axis.autorange===true;
+          const span=(Date.parse(axis.range?.[1])-Date.parse(axis.range?.[0]))/86400000;
+          return axis.autorange===false&&Math.abs(span-years*365.25)<2;
+        });
+      },{years,fixedSelector,fixedCharts})).toBe(true);
     }
     await check(1);await check(10);await check(0);
     await control.selectOption('2');await control.selectOption('20');await check(5);

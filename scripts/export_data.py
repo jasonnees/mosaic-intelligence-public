@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / 'engine'))
 from release_paths import release_companions, release_id_for
 from source_rights import WITHHELD_IDS, withheld_row, withheld_series
 from nyfed_reference_rights import reference_rate_rights, attach_history_reference_rights
+from market_history_rights import MARKER as MARKET_HOLD_MARKER, POLICY as MARKET_HOLD_POLICY, publication_valid
 
 
 def records(frame, index=False):
@@ -88,6 +89,7 @@ def export(output, offline=False):
             print(f'Prepared {n + 1}/{len(INDICATORS)} indicators', flush=True)
     write(output / 'catalog.json', {'schema': 1, 'generated': generated, 'release_id': release_id,
           'expires': (now + timedelta(hours=36)).isoformat(),
+          MARKET_HOLD_MARKER: MARKET_HOLD_POLICY,
           'mode': 'offline' if offline else 'scheduled', 'research_context_schema': 2, 'treasury_curve_schema': 1, 'corporate_valuation_schema': 1, 'twse_valuation_schema': 1, 'implied_erp_schema': 1, 'wdi_equity_size_schema': 1, 'commodity_inventory_schema': 1, 'domains': DOMAINS, 'indicators': indicators})
     data = history.load_history()
     cases = []
@@ -95,14 +97,17 @@ def export(output, offline=False):
         variants = {}
         for pre in [False, True]:
             variants['pre' if pre else 'full'] = {
-                'market': records(history.slice_market(data, regime, pre), index=True),
+                'market': [],
                 'evidence': records(history.evidence_rows(data, regime, pre)),
                 'indicators': {sid: {'definition': asdict(SERIES[sid]),
                                     'points': records(history.indicator_window(data, sid, regime, pre), index=True)}
                                for sid in regime.indicators}}
-        cases.append({**asdict(regime), 'variants': variants,
+        cases.append({**json.loads(json.dumps(asdict(regime))), 'variants': variants,
                       'archives': records(history.archived_rows(data, regime))})
-    write(output / 'history.json', attach_history_reference_rights({'cases': cases, 'manifest': data.manifest}))
+    teaching = attach_history_reference_rights({MARKET_HOLD_MARKER: MARKET_HOLD_POLICY, 'cases': cases, 'manifest': data.manifest})
+    if not publication_valid(teaching):
+        raise ValueError('Historical teaching snapshot violates market publication hold.')
+    write(output / 'history.json', teaching)
     returns, metadata = portfolio.load_history()
     write(output / 'portfolio.json', {'returns': records(returns.reset_index()),
                                       'manifest': metadata, 'scenarios': portfolio.SCENARIOS,
@@ -165,6 +170,7 @@ def export(output, offline=False):
         shutil.copyfile(output / source, destination)
     good = sum(row['live_ok'] is True for row in indicators)
     manifest = {'schema': 1, 'generated': generated, 'release_id': release_id, 'live_feeds': good, 'total_feeds': len(indicators),
+                MARKET_HOLD_MARKER: MARKET_HOLD_POLICY,
                 'research_context_schema': 2,
                 'treasury_curve_schema': 1,
                 'corporate_valuation_schema': 1,

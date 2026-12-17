@@ -48,6 +48,32 @@ test('Crude inventory shows dated readings, exact seasonal inputs and limitation
   await page.screenshot({path:testInfo.outputPath('commodity-inventory.png'),fullPage:true});
 });
 
+test('Crude inventory remains a fixed 52-week dated exhibit across history changes',async({page})=>{
+  await mockInventory(page);
+  await openView(page,'inflation','Inflation risk');
+  const panel=page.locator('.commodity-inventory');
+  await expect(panel).toContainText('Most recent 52 reported weekly periods');
+  const chart=panel.getByRole('img',{name:'Historical weekly U.S. commercial crude inventories (million barrels)',exact:true});
+  await expect(chart).toHaveCount(1);
+  const snapshot=()=>chart.evaluate(el=>({
+    type:el.layout?.xaxis?.type,autorange:el.layout?.xaxis?.autorange,
+    dates:Array.from(el.data?.[0]?.x||[]),values:Array.from(el.data?.[0]?.y||[]),
+  }));
+  const original=await snapshot();
+  expect(original.type).toBe('date');expect(original.autorange).toBe(true);
+  expect(original.dates).toHaveLength(52);expect(original.values).toHaveLength(52);
+  expect(original.dates.every((d,i)=>Number.isFinite(Date.parse(d))&&(!i||Date.parse(d)>Date.parse(original.dates[i-1])))).toBe(true);
+  const control=page.getByLabel('History',{exact:true});
+  async function check(years){
+    await control.selectOption(String(years));
+    await expect(page).toHaveURL(new RegExp(`years=${years}`));
+    await expect(chart.locator('svg.main-svg').first()).toBeAttached();
+    await expect.poll(async()=>await snapshot()).toEqual(original);
+  }
+  await check(1);await check(10);await check(0);
+  await control.selectOption('2');await control.selectOption('20');await check(5);
+});
+
 test('Crude inventory warnings precede historical readings and missing exact comparison',async({page})=>{
   await mockInventory(page,{late:true,missing:true});
   await openView(page,'inflation','Inflation risk');

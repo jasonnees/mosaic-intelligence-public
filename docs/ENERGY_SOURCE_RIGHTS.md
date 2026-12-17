@@ -31,7 +31,7 @@ Metadata is classified as third-party for the spot-price rows because the upstre
 source is a private provider notwithstanding dissemination by EIA and FRED.
 
 Together with the [credit](CREDIT_SOURCE_RIGHTS.md) and [equity/housing](MARKET_SOURCE_RIGHTS.md)
-holds and the separate [VIX hold](VOLATILITY_SOURCE_RIGHTS.md), ten of 77 series are held. The live quorum stays **65 of 77**; at most 67
+holds and the separate [VIX hold](VOLATILITY_SOURCE_RIGHTS.md), ten of 77 series were initially held. The subsequent [PMMS review](MORTGAGE_SOURCE_RIGHTS.md) adds two more holds. The live quorum stays **65 of 77**; at most 65
 are eligible for live-feed success. The UI and Data Health retain the unavailable
 coverage and distinguish this rights-evidence conflict from the existing six
 approval-based holds. A partial inflation domain is not an all-clear signal.

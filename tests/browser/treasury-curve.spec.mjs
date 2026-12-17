@@ -68,7 +68,8 @@ test('Missing current nominal curve warns and withholds current spread without s
 test('Data Health exposes missing nominal Treasury data without hiding real curve',async ({page})=>{
   await curveFixture(page,true);
   await openView(page,'health','Data health');
-  await expect(page.getByText('No Global Macro Watch source warnings.',{exact:true})).toBeVisible();
+  await expect(page.getByText('No warnings among the listed Global Macro Watch sources.',{exact:true})).toBeVisible();
+  await expect(page.locator('[data-portwatch-hold]')).toContainText('Shipping data paused.');
   const panel=page.locator('section.panel').filter({has:page.getByRole('heading',{name:'Treasury yield curves',exact:true})});
   await expect(panel.locator('.notice').filter({hasText:'Nominal Treasury curve: current observations unavailable'})).toBeVisible();
   await expect(panel.getByRole('row').filter({hasText:'TIPS real Treasury'})).toContainText('current');
