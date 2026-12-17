@@ -10,6 +10,11 @@ import pytest
 import macro_watch
 
 
+def shipping_comparison(now):
+    return macro_watch._shipping_watch_from_source(now, macro_watch._port_rows)
+
+
+
 
 def test_currency_fetch_derives_same_day_usd_cross_rates(monkeypatch):
     now = datetime(2026, 12, 13, tzinfo=timezone.utc)
@@ -404,7 +409,7 @@ def test_shipping_gap_cannot_trigger_disruption_watch(monkeypatch):
     rows += [{'date': date(2025, 12, day).isoformat(), 'n_total': 100}
              for day in range(9, 16)]
     monkeypatch.setattr(macro_watch, '_port_rows', lambda _: rows)
-    signals, sources, _ = macro_watch._shipping_watch(
+    signals, sources, _ = shipping_comparison(
         datetime(2026, 12, 13, tzinfo=timezone.utc))
     assert all(source['status'] == 'current' for source in sources)
     assert all(signal['status'] == 'not evaluated' for signal in signals)
@@ -474,7 +479,7 @@ def test_shipping_requires_three_complete_matched_years(monkeypatch, current, ex
         rows += [{'date': (end.replace(year=year) - timedelta(days=i)).isoformat(), 'n_total': 100}
                  for i in range(7)]
     monkeypatch.setattr(macro_watch, '_port_rows', lambda _: rows)
-    signals, _, _ = macro_watch._shipping_watch(datetime(2026, 12, 2, tzinfo=timezone.utc))
+    signals, _, _ = shipping_comparison(datetime(2026, 12, 2, tzinfo=timezone.utc))
     for signal in signals:
         assert signal['status'] == expected_status
         assert signal['below_baseline_pct'] == expected_drop
@@ -494,7 +499,7 @@ def test_shipping_incomplete_historical_window_is_not_evaluated(monkeypatch):
             for i in range(7)]
     rows += [{'date': f'2025-12-{day:02}', 'n_total': 100} for day in range(1, 5)]
     monkeypatch.setattr(macro_watch, '_port_rows', lambda _: rows)
-    signals, _, _ = macro_watch._shipping_watch(datetime(2026, 12, 2, tzinfo=timezone.utc))
+    signals, _, _ = shipping_comparison(datetime(2026, 12, 2, tzinfo=timezone.utc))
     for signal in signals:
         assert signal['seven_day_average'] == 75
         assert signal['status'] == 'not evaluated'
@@ -584,7 +589,7 @@ def test_portwatch_conflict_isolated_to_affected_route(monkeypatch):
             for i in range(7)]
     bad = rows + [{'date': end.isoformat(), 'n_total': 99}]
     monkeypatch.setattr(macro_watch, '_port_rows', lambda cp: bad if cp == 'chokepoint1' else rows)
-    signals, sources, series = macro_watch._shipping_watch(datetime(2026, 12, 2, tzinfo=timezone.utc))
+    signals, sources, series = shipping_comparison(datetime(2026, 12, 2, tzinfo=timezone.utc))
     affected = next(row for row in signals if row['id'] == 'chokepoint1')
     src = next(row for row in sources if row['id'] == 'portwatch:chokepoint1')
     assert affected['data_status'] == 'unavailable'
@@ -623,7 +628,7 @@ def test_portwatch_transient_arcgis_error_retries_same_approved_page_once(monkey
         return _port_response(url, params, next(payloads))
     mock = Mock(side_effect=get)
     monkeypatch.setattr(macro_watch.requests, 'get', mock)
-    rows = macro_watch._port_rows('chokepoint7')
+    rows = macro_watch._port_rows('chokepoint7', request_get=macro_watch.requests.get)
     assert macro_watch._normalise_port_rows(rows) == [{'date': '2026-12-13', 'value': 63.0}]
     assert mock.call_count == 2
     assert capsys.readouterr().out == (
@@ -653,7 +658,7 @@ def test_portwatch_permanent_or_malformed_page_fails_closed_without_retry(monkey
     mock = Mock(side_effect=lambda url, params, **kw: _port_response(url, params, payload))
     monkeypatch.setattr(macro_watch.requests, 'get', mock)
     with pytest.raises(macro_watch.PortWatchPageError, match=category):
-        macro_watch._port_rows('chokepoint7')
+        macro_watch._port_rows('chokepoint7', request_get=macro_watch.requests.get)
     assert mock.call_count == 1
     diagnostic = capsys.readouterr().out
     assert f'offset=0 attempt=1/2 category={category}' in diagnostic
@@ -676,7 +681,7 @@ def test_portwatch_combined_transport_and_arcgis_retry_budget_is_two(monkeypatch
     mock = Mock(side_effect=get)
     monkeypatch.setattr(macro_watch.requests, 'get', mock)
     with pytest.raises(macro_watch.PortWatchPageError):
-        macro_watch._port_rows('chokepoint7')
+        macro_watch._port_rows('chokepoint7', request_get=macro_watch.requests.get)
     assert mock.call_count == 2
     diagnostic = capsys.readouterr().out
     assert diagnostic.count('PortWatch page failure') == 2
@@ -706,7 +711,7 @@ def test_portwatch_transport_identity_and_mime_fail_closed(monkeypatch, capsys, 
     mock = Mock(side_effect=get)
     monkeypatch.setattr(macro_watch.requests, 'get', mock)
     with pytest.raises(macro_watch.PortWatchPageError, match=category):
-        macro_watch._port_rows('chokepoint7')
+        macro_watch._port_rows('chokepoint7', request_get=macro_watch.requests.get)
     assert mock.call_count == 1
     diagnostic = capsys.readouterr().out
     assert f'offset=0 attempt=1/2 category={category}' in diagnostic
@@ -724,7 +729,7 @@ def test_portwatch_pagination_retries_only_failed_offset_and_keeps_valid_dates(m
         offsets.append(params['resultOffset'])
         return _port_response(url, params, next(payloads))
     monkeypatch.setattr(macro_watch.requests, 'get', get)
-    points = macro_watch._normalise_port_rows(macro_watch._port_rows('chokepoint7'))
+    points = macro_watch._normalise_port_rows(macro_watch._port_rows('chokepoint7', request_get=macro_watch.requests.get))
     assert offsets == [0, 1, 1]
     assert points == [{'date': '2026-12-11', 'value': 0.0}, {'date': '2026-12-13', 'value': 63.0}]
     assert macro_watch._seven_day_mean(points, date(2026, 12, 13)) is None
@@ -739,7 +744,9 @@ def test_portwatch_empty_later_page_discards_partial_route_and_keeps_other_route
         return _port_response(url, params, data)
     mock = Mock(side_effect=get)
     monkeypatch.setattr(macro_watch.requests, 'get', mock)
-    signals, sources, series = macro_watch._shipping_watch(datetime(2026, 12, 16, tzinfo=timezone.utc))
+    signals, sources, series = macro_watch._shipping_watch_from_source(
+        datetime(2026, 12, 16, tzinfo=timezone.utc),
+        lambda cp: macro_watch._port_rows(cp, request_get=mock))
     affected = next(row for row in signals if row['id'] == 'chokepoint7')
     src = next(row for row in sources if row['id'] == 'portwatch:chokepoint7')
     assert mock.call_count == 9

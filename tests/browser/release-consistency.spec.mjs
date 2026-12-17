@@ -23,6 +23,8 @@ test('production Macro Watch loads the real published snapshot without a mocked 
   await page.goto('/?view=macro');
   await expect(page.getByRole('heading',{name:'What global pressures stand out today?',exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Current signals',exact:true})).toBeVisible();
+  await expect(page.locator('[data-portwatch-hold]')).toContainText('Shipping data paused.');
+  await expect(page.locator('.shipping-card')).toHaveCount(0);
   await expect(page.getByText('Data files are from different snapshot releases.',{exact:false})).toHaveCount(0);
 });
 

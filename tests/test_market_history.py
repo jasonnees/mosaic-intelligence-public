@@ -14,30 +14,26 @@ def test_bundled_history_integrity_coverage_and_regimes():
     assert len(REGIMES)==12
     assert len(BY_REGIME)==len(REGIMES)
     assert set(data.macro.series_id)==set(SERIES)
-    assert data.market.index.min()==pd.Timestamp('1926-07-01')
-    assert data.market.index.max()==pd.Timestamp('2024-12-31')
+    assert data.market.empty
+    assert data.manifest['market_history_publication_hold']==1
+    assert data.manifest['sources']['market']['publication_rights']=='withheld'
     for regime in REGIMES:
         assert pd.Timestamp(regime.view_start)<pd.Timestamp(regime.start)<=pd.Timestamp(regime.end)<pd.Timestamp(regime.view_end)
         assert set(regime.indicators)<=set(SERIES)
         assert regime.source_url.startswith('https://')
         market=slice_market(data,regime)
-        assert not market.empty
-        assert market.index_100.iloc[0]==pytest.approx(100)
-        # Independent daily recurrence from source returns; first displayed close is baseline.
-        expected=100*(1+market.return_pct.iloc[1:]/100).prod()
-        assert market.index_100.iloc[-1]==pytest.approx(expected,rel=1e-12)
-        assert market.drawdown_pct.min()<=0
+        assert market.empty
         rows=evidence_rows(data,regime)
         assert len(rows)==len(regime.indicators)
         assert rows['Before reference end'].dropna().map(pd.Timestamp).lt(pd.Timestamp(regime.start)).all()
 
 
-def test_named_crises_match_prior_research_and_not_price_only_benchmarks():
+def test_market_publication_hold_ignores_even_cached_legacy_input():
     data=load_history()
-    for ident,expected in [('depression',-84.0739947686),('gfc',-54.5655359339),('pandemic',-34.2162809349),('inflation2022',-25.5559428744)]:
-        regime=BY_REGIME[ident]
-        market=slice_market(data,regime)
-        assert market.loc[regime.start:regime.end,'drawdown_pct'].min()==pytest.approx(expected,abs=1e-8)
+    data.market=pd.DataFrame({'return_pct':[12.345678], 'wealth':[77.77]},index=pd.to_datetime(['2008-10-01']))
+    for regime in REGIMES:
+        for pre in (False, True):
+            assert slice_market(data,regime,pre).empty
     assert not {'SP500','VIXCLS','BAA','AAA','BAMLH0A0HYM2'} & set(data.macro.series_id)
 
 
@@ -57,7 +53,7 @@ def test_pre_stress_mode_scopes_market_macro_table_and_export():
     regime=BY_REGIME['gfc']
     market=slice_market(data,regime,True)
     rows=evidence_rows(data,regime,True)
-    assert market.index.max()<pd.Timestamp(regime.start)
+    assert market.empty
     assert rows[['Stress minimum','Stress maximum']].isna().all().all()
     permit=rows.loc[rows.Series=='PERMIT'].iloc[0]
     assert permit['Before reference date']=='2007-09-01'
@@ -89,6 +85,7 @@ def test_corrupted_snapshot_is_rejected(tmp_path):
     from market_history_data import DATA_DIR
     manifest=json.loads((DATA_DIR/'manifest.json').read_text())
     (tmp_path/'manifest.json').write_text(json.dumps(manifest))
+    (tmp_path/'vintages.csv.gz').write_bytes((DATA_DIR/'vintages.csv.gz').read_bytes())
     (tmp_path/'macro.csv.gz').write_bytes(b'corrupt')
     with pytest.raises(ValueError,match='integrity'):
         load_history(tmp_path)

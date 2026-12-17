@@ -5,7 +5,14 @@ const energyEvidence={
   DHHNGSP:'https://www.eia.gov/dnav/ng/TblDefs/ng_pri_fut_tbldef2.asp'
 };
 const vixEvidence='https://www.cboe.com/use-of-content';
+const pmmsEvidence={MORTGAGE15US:'https://www.freddiemac.com/terms/linking',MORTGAGE30US:'https://www.freddiemac.com/terms/linking'};
 const heldMetadata={
+  MORTGAGE30US:{name:'Thirty-year fixed mortgage rate',domain:'housing',frequency:'weekly',raw_unit:'%',transform:'level',max_age_days:21,guide:{
+    rising:'Thirty-year mortgage financing became more expensive',falling:'Thirty-year mortgage financing became less expensive',
+    caution:'A survey average is not a loan quote; borrower credit, points and down payment affect the offered rate.'}},
+  MORTGAGE15US:{name:'Fifteen-year fixed mortgage rate',domain:'housing',frequency:'weekly',raw_unit:'%',transform:'level',max_age_days:21,guide:{
+    rising:'Fifteen-year mortgage financing became more expensive',falling:'Fifteen-year mortgage financing became less expensive',
+    caution:'A shorter maturity often raises monthly payments despite a lower rate; the series is a survey average.'}},
   VIXCLS:{name:'CBOE equity volatility index',domain:'equity',frequency:'daily',raw_unit:'index',transform:'level',max_age_days:10,guide:{
     rising:'Options imply more near-term volatility',falling:'Options imply less near-term volatility',
     caution:'VIX is non-directional; the configured app watch threshold of 30 is not a Cboe crisis boundary and is not evaluated while publication is withheld.'}},
@@ -41,8 +48,9 @@ export const publicationHeld=id=>Object.hasOwn(heldMetadata,id);
 export const RIGHTS_NOTICE='Publication withheld: prior written permission or source-specific approval for public redistribution is required. No permission has been verified; no observation, historical value or substitute signal is shown. Consult the linked source notes.';
 export const ENERGY_RIGHTS_NOTICE="Publication withheld: upstream EIA source notes identify licensed private-provider spot prices, despite FRED's public-domain label. Downstream redistribution permission has not been verified; no observation, historical value or substitute signal is shown. Consult the linked source notes.";
 export const VIX_RIGHTS_NOTICE='Publication withheld: FRED cites copyrighted Cboe data reprinted with permission, and Cboe publishes source-specific licensing terms. Downstream redistribution permission has not been verified; no observation, historical value or substitute signal is shown. The VIX watch is not evaluated. Consult the linked source notes.';
-export const heldPublisherEvidence=id=>id==='VIXCLS'?vixEvidence:Object.hasOwn(energyEvidence,id)?energyEvidence[id]:null;
-export const heldReason=id=>id==='VIXCLS'?VIX_RIGHTS_NOTICE:Object.hasOwn(energyEvidence,id)?ENERGY_RIGHTS_NOTICE:RIGHTS_NOTICE;
+export const PMMS_RIGHTS_NOTICE='Publication withheld: FRED cites copyrighted Freddie Mac PMMS data reprinted with permission. Freddie Mac offers limited website publication terms; permission for full-history redistribution and CSV downloads, and compliance with those syndication terms, have not been verified. No observation, historical value or substitute signal is shown. Consult the linked source notes.';
+export const heldPublisherEvidence=id=>id==='VIXCLS'?vixEvidence:Object.hasOwn(energyEvidence,id)?energyEvidence[id]:Object.hasOwn(pmmsEvidence,id)?pmmsEvidence[id]:null;
+export const heldReason=id=>id==='VIXCLS'?VIX_RIGHTS_NOTICE:Object.hasOwn(energyEvidence,id)?ENERGY_RIGHTS_NOTICE:Object.hasOwn(pmmsEvidence,id)?PMMS_RIGHTS_NOTICE:RIGHTS_NOTICE;
 export const heldObservation=id=>({value:null,observed_at:null,age_days:null,status:'rights-withheld',watch:'Unavailable',detail:heldReason(id),known_limitation:null});
 export function protectHeldCatalog(catalog){
   if(!Array.isArray(catalog.indicators))return catalog;

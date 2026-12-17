@@ -20,7 +20,9 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'engine'))
 from ecb_calendar import assess_publication
-from macro_sources import SOURCE_REGISTRY, assess_domain_health
+from macro_sources import (SOURCE_REGISTRY, assess_domain_health, PORTWATCH_IDS,
+                           PORTWATCH_LAYER, PORTWATCH_HOLD_REASON, PORTWATCH_RIGHTS_POLICY,
+                           PORTWATCH_LABELS, PORTWATCH_WATCH_RULE)
 from research_context import validate_context, HOUSEHOLD_METRICS, HOUSEHOLD_V1_METRICS, BIS_METRICS
 from treasury_curve import validate_curve_context, assess_curve_context, SPECS
 from corporate_valuation import validate_valuation
@@ -31,6 +33,7 @@ from twse_valuation import validate_twse, assess_twse
 from implied_erp import validate_erp, assess_erp
 from source_rights import WITHHELD_IDS, withheld_row, withheld_series, unmanifested_held_histories
 from nyfed_reference_rights import REFERENCE_RATE_IDS, reference_rate_rights, history_reference_rights_errors
+from market_history_rights import marker_valid as market_hold_marker_valid, publication_valid as market_hold_valid, unmanifested_market_paths, MARKET_FILE
 EXPECTED_FEEDS = 77
 MIN_LIVE_FEEDS = 65
 MAX_SNAPSHOT_HOURS = 36
@@ -239,6 +242,87 @@ def safe_path(path):
             bool(re.fullmatch(r'[A-Za-z0-9._/-]+', path)))
 
 
+def check_portwatch_hold(report, scope, payload, manifest, offline=False):
+    """Independently reject values, dates, histories, receipts and watch evidence
+    for the exact held PortWatch source, including otherwise coherent old data.
+
+    Offline schema-1 previews remain empty; production schema-2 keeps all eight
+    entries and a below-quorum warning rather than pretending they're current.
+    """
+    try:
+        if not isinstance(payload, dict):
+            raise ValueError
+        sources, watches, histories = payload['sources'], payload['watches'], payload['series']
+        shipping, series = watches['shipping'], histories['shipping']
+        if not isinstance(sources, list) or not isinstance(shipping, list) or not isinstance(series, dict):
+            raise ValueError
+        if offline:
+            if (payload.get('schema') != 1 or sources or shipping or series or watches.get('shipping_patterns')
+                    or manifest.get('macro_watch_sources_current') != 0
+                    or manifest.get('macro_watch_sources_total') != 0):
+                raise ValueError
+        else:
+            if payload.get('schema') != 2 or len(sources) != len(SOURCE_REGISTRY):
+                raise ValueError
+            rows = [row for row in sources if row['id'].startswith('portwatch:')]
+            by_source = {row['id']: row for row in rows}
+            by_watch = {row['id']: row for row in shipping}
+            if (len(rows) != len(PORTWATCH_IDS) or len(shipping) != len(PORTWATCH_IDS)
+                    or set(by_source) != {f'portwatch:{cp}' for cp in PORTWATCH_IDS}
+                    or set(by_watch) != set(PORTWATCH_IDS) or set(series) != set(PORTWATCH_IDS)):
+                raise ValueError
+            for cp in PORTWATCH_IDS:
+                sid = f'portwatch:{cp}'
+                source, watch = by_source[sid], by_watch[cp]
+                # An exact allowlist also prevents an extra non-null metric or
+                # source response from leaking through an otherwise valid row.
+                expected_source = {
+                    'id': sid, 'name': 'IMF PortWatch daily chokepoint activity',
+                    'url': PORTWATCH_LAYER, 'retrieved': None, 'latest_observation': None,
+                    'age_days': None, 'status': 'unavailable', 'retrieval_status': 'withheld',
+                    'note': PORTWATCH_HOLD_REASON, 'error': PORTWATCH_HOLD_REASON,
+                    'rights_policy': PORTWATCH_RIGHTS_POLICY, **SOURCE_REGISTRY[sid],
+                }
+                if source != expected_source or payload['source_registry'][sid] != SOURCE_REGISTRY[sid]:
+                    raise ValueError
+                expected_fields = {'id', 'source_id', 'name', 'latest_transits', 'observed_at',
+                                   'data_status', 'status', 'seven_day_average', 'seasonal_baseline',
+                                   'below_baseline_pct', 'seasonal_coverage_years', 'seasonal_candidate_years',
+                                   'seasonal_minimum_years', 'seasonal_contributing_years', 'seasonal_windows',
+                                   'rule', 'rule_type'}
+                if (set(watch) != expected_fields or watch['source_id'] != sid
+                        or watch['name'] != PORTWATCH_LABELS[cp] or watch['rule'] != PORTWATCH_WATCH_RULE
+                        or watch['status'] != 'not evaluated' or watch['data_status'] != 'unavailable'
+                        or any(watch[k] is not None for k in ('latest_transits', 'observed_at', 'seven_day_average',
+                                                              'seasonal_baseline', 'below_baseline_pct'))
+                        or type(watch['seasonal_coverage_years']) is not int or watch['seasonal_coverage_years'] != 0
+                        or type(watch['seasonal_candidate_years']) is not int or watch['seasonal_candidate_years'] != 5
+                        or type(watch['seasonal_minimum_years']) is not int or watch['seasonal_minimum_years'] != 3
+                        or watch['seasonal_contributing_years'] != [] or watch['seasonal_windows'] != []
+                        or watch['rule_type'] != PORTWATCH_HOLD_REASON or series[cp] != []):
+                    raise ValueError
+            expected_pattern = [{
+                'id': 'suez_cape_rerouting', 'name': 'Suez-to-Cape rerouting pattern',
+                'status': 'not evaluated',
+                'rule': 'Requires current Suez and Cape seven-day averages and at least three matched seasonal years.',
+            }]
+            if (watches['shipping_patterns'] != expected_pattern
+                    or payload['domain_health']['shipping'] != {
+                        'status': 'unavailable', 'current_sources': 0, 'source_count': 8,
+                        'minimum_current': 5, 'quorum_met': False,
+                        'meaning': 'At least five of eight tracked chokepoints; Suez and Cape are separately required for the diversion screen.',
+                    }
+                    or manifest.get('macro_watch_sources_current') != sum(row['status'] == 'current' for row in sources)
+                    or manifest.get('macro_watch_sources_total') != len(sources)):
+                raise ValueError
+        valid = True
+    except (KeyError, TypeError, ValueError, AttributeError):
+        valid = False
+    report.add(scope + '.publication_rights.portwatch', 'PASS' if valid else 'FAIL',
+               'PortWatch hold contains metadata only, no acquired values or evaluated signals',
+               {'offline_preview': offline, 'shipping_sources_withheld': 0 if offline else 8} if valid else {})
+
+
 def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256=None):
     payloads = {}
     observed_manifest_sha256 = None
@@ -350,6 +434,17 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
     # Reuse the first digest-verified bytes for attribution checks; a second
     # request could mask a mixed-generation or stale-cache failure.
     reference_bytes = {}
+    macro_paths = {name for name in files if PurePosixPath(name).name == 'macro-watch.json'}
+    expected_macro_paths = {'macro-watch.json'} if 'macro-watch.json' in expected else set()
+    if expected_macro_paths and advertised:
+        try:
+            expected_macro_paths.add('releases/' + release_id_for(manifest['generated']) + '/macro-watch.json')
+        except (KeyError, ValueError, TypeError):
+            pass
+    report.add(scope + '.publication_rights.portwatch_paths',
+               'PASS' if macro_paths == expected_macro_paths else 'FAIL',
+               'Only the canonical and expected release-addressed Macro Watch payload may be listed',
+               {'listed_paths': sorted(macro_paths), 'expected_paths': sorted(expected_macro_paths)})
     reference_paths = {f'series/{sid}.json' for sid in REFERENCE_RATE_IDS}
     if advertised and companion_valid:
         reference_paths |= set(release_companions(reference_paths, manifest['release_id']).values())
@@ -362,7 +457,7 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
             raw = read(name)
             actual = hashlib.sha256(raw).hexdigest()
             if actual == digest:
-                if name == 'history.json' or name in reference_paths:
+                if name == 'history.json' or name in reference_paths or name in macro_paths:
                     reference_bytes[name] = raw
                 return None
             detail.update(reason='digest_mismatch', actual_sha256=actual, actual_bytes=len(raw))
@@ -567,6 +662,16 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
         report.add(scope + '.series.consistency', 'FAIL' if malformed else 'PASS',
                    'Every indicator history matches its catalog, release, and latest value',
                    {'failed_series': malformed})
+    # Check the exact first digest-verified bytes, never a second history request.
+    # The market hold is mandatory even for retained or previously legacy data.
+    try:
+        held = (market_hold_marker_valid(catalog) and market_hold_marker_valid(manifest)
+                and market_hold_valid(json.loads(reference_bytes['history.json']))
+                and {name for name in files if Path(name).name in ('history.json', MARKET_FILE)} == {'history.json'})
+    except (KeyError, ValueError, TypeError, AttributeError):
+        held = False
+    report.add(scope + '.publication_rights.daily_market', 'PASS' if held else 'FAIL',
+               'Daily academic market source is publication-held; all 24 variants contain no market observations or derived paths')
     if catalog:
         matched = manifest.get('generated') == catalog.get('generated')
         matched = matched and manifest.get('live_feeds') == sum(i.get('live_ok') is True for i in catalog.get('indicators', []))
@@ -575,12 +680,14 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
             matched = matched and payloads['macro.json'].get('generated') == catalog.get('generated')
         if 'macro-watch.json' in files:
             try:
-                raw = read('macro-watch.json')
+                raw = reference_bytes['macro-watch.json']
                 watch = json.loads(raw)
+                check_portwatch_hold(report, scope, watch, manifest, offline=catalog.get('mode') == 'offline')
                 matched = (matched and hashlib.sha256(raw).hexdigest() == files['macro-watch.json']
                            and isinstance(watch, dict) and watch.get('generated') == catalog['generated'])
             except (OSError, ValueError, TypeError, KeyError):
                 matched = False
+                check_portwatch_hold(report, scope, None, manifest, offline=catalog.get('mode') == 'offline')
         report.add(scope + '.release.consistency', 'PASS' if matched else 'FAIL',
                    'Manifest, catalog, CPI/GDP and listed Macro Watch data belong to the same release')
 
@@ -601,6 +708,14 @@ def check_local(report, data_dir):
         if not isinstance(files, dict):
             raise ValueError('Invalid manifest files')
         extra = unmanifested_held_histories(root, files)
+        market_extra = unmanifested_market_paths(root, files)
+        report.add('local.publication_rights.daily_market_unmanifested', 'FAIL' if market_extra else 'PASS',
+                   'No unmanifested daily market files or teaching history aliases', {'failed_paths': market_extra})
+        extra_macro = sorted(path.relative_to(root).as_posix() for path in root.rglob('macro-watch.json')
+                             if path.relative_to(root).as_posix() not in files)
+        report.add('local.publication_rights.portwatch_unmanifested', 'FAIL' if extra_macro else 'PASS',
+                   'No unmanifested Macro Watch payload can expose a held shipping history',
+                   {'failed_paths': extra_macro})
         report.add('local.publication_rights.unmanifested', 'FAIL' if extra else 'PASS',
                    'No unmanifested same-name rights-held histories in local data tree',
                    {'failed_paths': extra})

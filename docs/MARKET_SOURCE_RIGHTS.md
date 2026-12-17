@@ -18,13 +18,13 @@ of authorization for this public site's bulk redistribution. Citation-required
 series, including VIX and Freddie Mac mortgage rates, carry a different FRED
 label from these Pre-Approval Required records. A separately documented
 [Cboe source review](VOLATILITY_SOURCE_RIGHTS.md) on December 17 now also holds VIX;
-retaining the Freddie Mac records is not a conclusion of unrestricted rights.
+a further [Freddie Mac PMMS review](MORTGAGE_SOURCE_RIGHTS.md) on December 17 now also holds both mortgage-rate series pending verified full-history/CSV redistribution rights.
 Ongoing direct-source rights and attribution review is needed.
 
 The policy builds on the [ICE credit publication holds](CREDIT_SOURCE_RIGHTS.md),
 bringing the total explicitly held to six as of December 16, 2026.
 The subsequent [EIA spot-price holds](ENERGY_SOURCE_RIGHTS.md) and [VIX hold](VOLATILITY_SOURCE_RIGHTS.md)
-on December 17 bring the total to ten. The unchanged quorum is 65 of 77; at most 67 can now qualify. A hold is not a successful feed, current signal, zero,
+on December 17 brought the total to ten; the two subsequent [PMMS holds](MORTGAGE_SOURCE_RIGHTS.md) bring it to twelve. The unchanged quorum is 65 of 77; at most 65 can now qualify, with no remaining margin for failure. A hold is not a successful feed, current signal, zero,
 or inferred substitute. All four source histories, including any former raw
 S&P 500 levels, and derived changes are omitted from new public releases.
 The Overview shows the withheld equity coverage separately from other domains: all

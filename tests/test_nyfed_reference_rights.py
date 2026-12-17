@@ -80,7 +80,7 @@ def test_teaching_history_notice_gate_covers_every_DFF_presentation(fault):
     files = bundle()
     m = json.loads(files['manifest.json'])
     h = json.loads(files['history.json'])
-    case = h['cases'][0]
+    case = next(c for c in h['cases'] if 'DFF' in c['indicators'])
     if fault == 'source_manifest':
         h['manifest']['sources']['DFF'].pop('reference_rate_rights')
     elif fault == 'definition':
@@ -137,7 +137,7 @@ def test_static_replay_preserves_values_all_other_files_and_manifest_inventory(t
         assert strip_metadata(json.loads(first[name])) == json.loads(files[name])
     final_manifest = json.loads(first['manifest.json'])
     assert set(final_manifest['files']) == set(m['files'])
-    assert final_manifest['live_feeds'] == m['live_feeds'] == 67
+    assert final_manifest['live_feeds'] == m['live_feeds'] == 65
     assert final_manifest['total_feeds'] == m['total_feeds'] == 77
     assert final_manifest['generated'] == m['generated']
     r = health.Report(NOW)
@@ -170,7 +170,7 @@ def test_checked_in_reference_rate_metadata_preserves_legacy_vendor_snapshot():
     root = ROOT / 'web/data'
     m = json.loads((root/'manifest.json').read_bytes())
     c = json.loads((root/'catalog.json').read_bytes())
-    assert m['live_feeds'] == 67 and m['total_feeds'] == 77
+    assert m['live_feeds'] == 65 and m['total_feeds'] == 77
     for sid in REFERENCE_RATE_IDS:
         row = next(i for i in c['indicators'] if i['series_id'] == sid)
         assert row['reference_rate_rights'] == reference_rate_rights(sid)

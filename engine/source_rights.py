@@ -20,11 +20,19 @@ ENERGY_HELD_EVIDENCE = {
 # Cboe's direct content policy requires an executed license. FRED's license
 # terms and downstream permission for this site are not documented.
 VIX_HELD_EVIDENCE = {'VIXCLS': 'https://www.cboe.com/use-of-content'}
+# Freddie Mac offers a limited website-publication license; unrestricted bulk
+# history/CSV redistribution and syndication compliance are not established.
+PMMS_HELD_EVIDENCE = {sid: 'https://www.freddiemac.com/terms/linking'
+                      for sid in ('MORTGAGE15US', 'MORTGAGE30US')}
 WITHHELD_IDS = frozenset({'BAMLC0A0CM', 'BAMLH0A0HYM2',
                           'SP500', 'DJIA', 'NASDAQCOM', 'CSUSHPINSA',
-                          *ENERGY_HELD_EVIDENCE, *VIX_HELD_EVIDENCE})
+                          *ENERGY_HELD_EVIDENCE, *VIX_HELD_EVIDENCE, *PMMS_HELD_EVIDENCE})
 # Keep this metadata standard-library-only for the scheduled health runner.
 HELD_GUIDES = {
+    'MORTGAGE30US': ('Thirty-year mortgage financing became more expensive', 'Thirty-year mortgage financing became less expensive',
+                     'A survey average is not a loan quote; borrower credit, points and down payment affect the offered rate.'),
+    'MORTGAGE15US': ('Fifteen-year mortgage financing became more expensive', 'Fifteen-year mortgage financing became less expensive',
+                     'A shorter maturity often raises monthly payments despite a lower rate; the series is a survey average.'),
     'VIXCLS': ('Options imply more near-term volatility', 'Options imply less near-term volatility',
                'VIX is non-directional; the configured app watch threshold of 30 is not a Cboe crisis boundary and is not evaluated while publication is withheld.'),
     'DCOILWTICO': ('WTI crude became more expensive', 'WTI crude became less expensive',
@@ -69,6 +77,13 @@ VIX_WITHHELD_REASON = (
 )
 
 
+PMMS_WITHHELD_REASON = (
+    'Publication withheld: FRED cites copyrighted Freddie Mac PMMS data reprinted with permission. '
+    'Freddie Mac offers limited website publication terms; permission for full-history redistribution and CSV downloads, and compliance with those syndication terms, have not been verified. '
+    'No observation, historical value or substitute signal is shown. Consult the linked source notes.'
+)
+
+
 def withheld_reason(sid):
     if sid not in WITHHELD_IDS:
         raise ValueError('Series has no publication hold')
@@ -76,6 +91,8 @@ def withheld_reason(sid):
         return ENERGY_WITHHELD_REASON
     if sid in VIX_HELD_EVIDENCE:
         return VIX_WITHHELD_REASON
+    if sid in PMMS_HELD_EVIDENCE:
+        return PMMS_WITHHELD_REASON
     return WITHHELD_REASON
 
 
@@ -97,6 +114,8 @@ def withheld_row(sid, generated):
         policy['upstream_source_url'] = ENERGY_HELD_EVIDENCE[sid]
     elif sid in VIX_HELD_EVIDENCE:
         policy['upstream_source_url'] = VIX_HELD_EVIDENCE[sid]
+    elif sid in PMMS_HELD_EVIDENCE:
+        policy['upstream_source_url'] = PMMS_HELD_EVIDENCE[sid]
     return {**asdict(item), 'unit': item.unit, 'source_url': item.source_url,
             'max_age_days': item.max_age_days, 'observation': withheld_observation(sid),
             'direction': dict(label='Not evaluated', change=None, prior_date=None,

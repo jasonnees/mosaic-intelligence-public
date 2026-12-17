@@ -17,16 +17,14 @@ import pandas as pd
 import requests
 
 from ecb_calendar import assess_publication
-from macro_sources import SOURCE_REGISTRY, assess_domain_health
+from macro_sources import (SOURCE_REGISTRY, assess_domain_health, PORTWATCH_LAYER,
+                           PORTWATCH_HOLD_REASON, PORTWATCH_RIGHTS_POLICY, PORTWATCH_LABELS,
+                           PORTWATCH_WATCH_RULE)
 
 
 TIMEOUT = (5, 25)
 USER_AGENT = "MosaicIncomeMacroWatch/0.1 (https://mosaicincome.com)"
 ECB_BASE = "https://data-api.ecb.europa.eu/service/data/EXR"
-PORTWATCH_LAYER = (
-    "https://services9.arcgis.com/weJ1QsnbMYJlCHdG/arcgis/rest/services/"
-    "Daily_Chokepoints_Data/FeatureServer/0"
-)
 CLIMATE_CSV = "https://sites.ecmwf.int/data/climatepulse/data/series/era5_daily_series_2t_global.csv"
 TREASURY_DEBT_API = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny"
 TIC_HISTORY = "https://ticdata.treasury.gov/resource-center/data-chart-center/tic/Documents/npr_history.txt"
@@ -41,16 +39,7 @@ CCYS = {
     "TRY": "Turkish lira", "BRL": "Brazilian real", "ZAR": "South African rand",
     "INR": "Indian rupee", "MXN": "Mexican peso", "KRW": "South Korean won",
 }
-CHOKEPOINTS = {
-    "chokepoint1": "Suez Canal",
-    "chokepoint2": "Panama Canal",
-    "chokepoint3": "Bosporus",
-    "chokepoint4": "Bab el-Mandeb",
-    "chokepoint5": "Strait of Malacca",
-    "chokepoint6": "Strait of Hormuz",
-    "chokepoint7": "Cape of Good Hope",
-    "chokepoint11": "Taiwan Strait",
-}
+CHOKEPOINTS = PORTWATCH_LABELS
 
 
 def _get(url, *, params=None):
@@ -310,8 +299,10 @@ class PortWatchPageError(ValueError):
         self.category, self.code, self.retry = category, code, retry
 
 
-def _port_page(chokepoint, offset):
-    """One total retry per page, shared by transport and ArcGIS errors."""
+def _port_page(chokepoint, offset, *, request_get=None):
+    """Synthetic transport only during the hold; retain existing page checks."""
+    if request_get is None:
+        raise PortWatchPageError("acquisition_withheld")
     url = f"{PORTWATCH_LAYER}/query"
     params = {
         "where": f"portid='{chokepoint}'", "outFields": "*",
@@ -321,7 +312,7 @@ def _port_page(chokepoint, offset):
     expected_url = requests.Request("GET", url, params=params).prepare().url
     for attempt in (1, 2):
         try:
-            response = requests.get(url, params=params, timeout=TIMEOUT, allow_redirects=False,
+            response = request_get(url, params=params, timeout=TIMEOUT, allow_redirects=False,
                                     headers={"User-Agent": USER_AGENT, "Accept": "application/json,text/csv,*/*"})
             if response.url != expected_url or response.history or 300 <= response.status_code < 400:
                 raise PortWatchPageError("source_identity")
@@ -373,12 +364,14 @@ def _port_page(chokepoint, offset):
             raise PortWatchPageError(category, code if safe_code != "none" else None) from None
 
 
-def _port_rows(chokepoint):
+def _port_rows(chokepoint, *, request_get=None):
+    if request_get is None:
+        raise PortWatchPageError("acquisition_withheld")
     if chokepoint not in CHOKEPOINTS:
         raise ValueError("Unknown PortWatch chokepoint")
     rows, offset = [], 0
     while True:
-        page, more = _port_page(chokepoint, offset)
+        page, more = _port_page(chokepoint, offset, request_get=request_get)
         rows.extend(page)
         offset += len(page)
         if not more:
@@ -454,13 +447,45 @@ def _seasonal_port_baseline(points, latest_date, years=5):
 
 
 def _shipping_watch(now):
+    """Metadata-only hold. Never call the source or reuse a prior capture."""
+    signals, sources, series = [], [], {}
+    for cp_id, label in CHOKEPOINTS.items():
+        source_id = f"portwatch:{cp_id}"
+        sources.append({
+            "id": source_id, "name": "IMF PortWatch daily chokepoint activity",
+            "url": PORTWATCH_LAYER, "retrieved": None, "latest_observation": None,
+            "age_days": None, "status": "unavailable", "retrieval_status": "withheld",
+            "note": PORTWATCH_HOLD_REASON, "error": PORTWATCH_HOLD_REASON,
+            "rights_policy": dict(PORTWATCH_RIGHTS_POLICY), **SOURCE_REGISTRY[source_id],
+        })
+        signals.append({
+            "id": cp_id, "source_id": source_id, "name": label,
+            "latest_transits": None, "observed_at": None, "data_status": "unavailable",
+            "status": "not evaluated", "seven_day_average": None,
+            "seasonal_baseline": None, "below_baseline_pct": None,
+            "seasonal_coverage_years": 0, "seasonal_candidate_years": 5,
+            "seasonal_minimum_years": 3, "seasonal_contributing_years": [],
+            "seasonal_windows": [],
+            "rule": PORTWATCH_WATCH_RULE,
+            "rule_type": PORTWATCH_HOLD_REASON,
+        })
+        series[cp_id] = []
+    return signals, sources, series
+
+
+def _shipping_watch_from_source(now, rows_for_chokepoint):
+    """Preserved comparison logic for synthetic tests only while source is held.
+
+    No default transport: production build_macro_watch calls the metadata-only
+    hold above. Re-enablement requires independently reviewed written permission.
+    """
     retrieved = datetime.now(timezone.utc)
     signals, sources, series = [], [], {}
     url = PORTWATCH_LAYER
     for cp_id, label in CHOKEPOINTS.items():
         error = None
         try:
-            points = _normalise_port_rows(_port_rows(cp_id))
+            points = _normalise_port_rows(rows_for_chokepoint(cp_id))
             if not points:
                 raise ValueError("No usable observations returned")
         except Exception as exception:
@@ -502,7 +527,7 @@ def _shipping_watch(now):
             "seasonal_minimum_years": coverage["minimum_years"],
             "seasonal_contributing_years": [window["year"] for window in coverage["windows"]],
             "seasonal_windows": coverage["windows"],
-            "rule": "Watch if the latest complete seven-day mean is at least 25% below matched complete seven-day windows from at least three of the prior five years.",
+            "rule": PORTWATCH_WATCH_RULE,
             "rule_type": "Exploratory disruption screen; only evaluated when data and seasonal history are adequate.",
         })
         sources.append(source)
