@@ -2,9 +2,14 @@
 from datetime import datetime, timedelta, timezone
 from dataclasses import asdict
 import hashlib
+import http.client
 import importlib.util
+import io
 import json
 from pathlib import Path
+import socket
+import ssl
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -471,9 +476,72 @@ def test_manifest_read_failure_diagnostics_do_not_leak_exceptions():
     detail = result['details']['failure_details'][0]
     assert result['status'] == 'FAIL'
     assert detail['reason'] == 'read_failed'
+    assert detail['failure_kind'] == 'unknown'
     assert detail['actual_sha256'] is None and detail['actual_bytes'] is None
     assert 'secret' not in json.dumps(report.payload())
     assert 'private.example' not in json.dumps(report.payload())
+
+
+@pytest.mark.parametrize('parallel', [False, True])
+@pytest.mark.parametrize('make_error,kind,status', [
+    (lambda s: HTTPError(s, 503, s, {'Set-Cookie': s}, io.BytesIO(s.encode())), 'http_error', 503),
+    (lambda s: HTTPError(s, 404, s, {}, None), 'http_error', 404),
+    (lambda s: HTTPError(s, s, s, {}, None), 'http_error', None),
+    (lambda s: HTTPError(s, True, s, {}, None), 'http_error', None),
+    (lambda s: HTTPError(s, 900, s, {}, None), 'http_error', None),
+    (lambda s: TimeoutError(s), 'timeout', None),
+    (lambda s: URLError(socket.timeout(s)), 'timeout', None),
+    (lambda s: ssl.SSLError(s), 'tls', None),
+    (lambda s: URLError(ssl.SSLError(s)), 'tls', None),
+    (lambda s: URLError(socket.gaierror(1, s)), 'dns', None),
+    (lambda s: ConnectionResetError(s), 'connection', None),
+    (lambda s: http.client.RemoteDisconnected(s), 'connection', None),
+    (lambda s: http.client.IncompleteRead(s.encode(), 512), 'incomplete_read', None),
+    (lambda s: http.client.BadStatusLine(s), 'protocol', None),
+    (lambda s: URLError(s), 'transport', None),
+    (lambda s: ValueError(s), 'validation', None),
+    (lambda s: OSError(s), 'io', None),
+    (lambda s: RuntimeError(s), 'unknown', None),
+])
+def test_integrity_read_failure_type_is_bounded_and_later_success_does_not_mask_failure(parallel, make_error, kind, status):
+    files = bundle()
+    name = 'series/S0.json'
+    private = 'https://private.example/?token=secret response body'
+    calls = []
+
+    def read(path):
+        calls.append(path)
+        if path == name and calls.count(path) == 1:
+            raise make_error(private)
+        return files[path]
+
+    report = health.Report(NOW)
+    health.inspect_bundle(report, 'test', read, parallel=parallel)
+    result = gate(report, '.manifest.integrity')
+    assert result['status'] == 'FAIL' and result['alert'] is True
+    assert report.payload()['alert_required'] is True
+    assert result['details']['failed_files'] == [name]
+    assert result['details']['failure_details'] == [{
+        'path': name, 'reason': 'read_failed', 'failure_kind': kind,
+        'expected_sha256': hashlib.sha256(files[name]).hexdigest(),
+        'actual_sha256': None, 'actual_bytes': None,
+        **({'http_status': status} if status is not None else {})}]
+    # The later, independent series consistency read succeeds as before. It
+    # cannot repair the first digest-read failure or add automatic retries.
+    assert gate(report, '.series.consistency')['status'] == 'PASS'
+    assert calls.count(name) == 2
+    payload = json.dumps(report.payload())
+    assert 'secret' not in payload and 'private.example' not in payload and 'response body' not in payload
+
+
+def test_integrity_diagnostic_accessor_failure_is_safe():
+    class UntrustedReasonError(URLError):
+        @property
+        def reason(self):
+            raise RuntimeError('private secret')
+
+    error = UntrustedReasonError.__new__(UntrustedReasonError)
+    assert health.integrity_read_diagnostic(error) == {'failure_kind': 'unknown'}
 
 
 @pytest.mark.parametrize('parallel', [False, True])

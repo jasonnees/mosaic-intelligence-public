@@ -5,6 +5,7 @@ retrieval status separate from the age and meaning of the latest observation.
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
+from email.utils import format_datetime, parsedate_to_datetime
 import calendar
 import csv
 import io
@@ -158,6 +159,43 @@ def _parse_ecb_csv(raw, currency, start, end):
     return sorted(points, key=lambda item: item["date"])
 
 
+def _ecb_http_date(value):
+    """Normalize an IMF-fixdate header; never retain unrecognized header text."""
+    if not isinstance(value, str) or len(value) != 29 or not re.fullmatch(
+        r"[A-Za-z]{3}, [0-9]{2} [A-Za-z]{3} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT", value
+    ):
+        return None
+    try:
+        stamp = parsedate_to_datetime(value)
+        if stamp.tzinfo != timezone.utc or format_datetime(stamp, usegmt=True) != value:
+            return None
+        return stamp.isoformat()
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def _ecb_http_age(value):
+    # HTTP Age is a nonnegative integer in seconds. Reject oversized/malformed
+    # fields rather than retaining arbitrary header text or deriving an age.
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value):
+        seconds = int(value)
+        if seconds <= 2147483648:
+            return seconds
+    return None
+
+
+def _ecb_response_evidence(headers, attempt):
+    # The only headers retained from a response that passed identity, transport
+    # and CSV validation. Optional metadata is not proof of cache behavior,
+    # origin availability, or publication time and never affects freshness.
+    return {
+        "accepted_attempt": attempt,
+        "http_date_utc": _ecb_http_date(headers.get("Date")),
+        "http_age_seconds": _ecb_http_age(headers.get("Age")),
+        "http_last_modified_utc": _ecb_http_date(headers.get("Last-Modified")),
+    }
+
+
 def _currency_series(currency, now):
     if currency not in CCYS:
         raise ECBSourceError("source_identity")
@@ -180,7 +218,8 @@ def _currency_series(currency, now):
                 raise ECBSourceError("http_status", code, code in (502, 503, 504))
             if response.headers.get("Content-Type", "").split(";")[0].strip().lower() != "text/csv":
                 raise ECBSourceError("source_mime")
-            return _parse_ecb_csv(response.content, currency, start, now.date())
+            points = _parse_ecb_csv(response.content, currency, start, now.date())
+            return points, _ecb_response_evidence(response.headers, attempt)
         except ECBSourceError as error:
             category, code, retry = error.category, error.code, error.retry
         except (requests.exceptions.SSLError, requests.exceptions.ProxyError):
@@ -224,11 +263,15 @@ def _currency_watch(currency, name, result, retrieved, now):
         fresh_status = "unavailable"
     publication = assess_publication(observed, retrieved, now, result.get("error"))
     source.update(publication)
+    # This is the local assessment clock, not a publisher publication time.
+    source["ecb_assessed_at"] = now.astimezone(timezone.utc).isoformat()
     source["observation_status"] = _age_status(observed, now, 5)[1]
     source["retrieval_status"] = "unavailable" if result.get("error") else "success"
     if fresh_status == "current":
         fresh_status = publication["publication_status"]
     source["status"] = fresh_status
+    if "ecb_receipt" in result:
+        source["ecb_receipt"] = result["ecb_receipt"]
     changes, comparison_dates = {}, {}
     for horizon in (30, 90):
         prior = _prior_point(points, horizon)
@@ -261,19 +304,28 @@ def _fetch_currencies(now):
         for future in as_completed(futures):
             code = futures[future]
             try:
-                results[code] = {"points": future.result(), "url": f"{ECB_BASE}/D.{code}.EUR.SP00.A"}
+                points, evidence = future.result()
+                results[code] = {"points": points, "url": f"{ECB_BASE}/D.{code}.EUR.SP00.A",
+                                 "accepted_response": evidence}
                 if not results[code]["points"]:
                     results[code]["error"] = "No usable observations returned"
             except Exception as error:
                 results[code] = {"points": [], "url": f"{ECB_BASE}/D.{code}.EUR.SP00.A",
-                                 "error": error.public_message if isinstance(error, ECBSourceError) else _safe_error(error)}
+                                 "accepted_response": None, "error": error.public_message if isinstance(error, ECBSourceError) else _safe_error(error)}
             results[code]["retrieved"] = datetime.now(timezone.utc)
+    # The shared release generation identifies bytes, not a post-fetch clock.
+    # Assess all currency observations once acquisition is complete. Otherwise
+    # crossing a publication deadline can make an old fixing look current,
+    # and a legitimate slow retrieval may look ahead of the generation clock.
+    assessed = datetime.now(timezone.utc)
     signals, sources, series = [], [], {}
     # Remove the common euro-base movement by deriving bilateral USD crosses
     # from same-day ECB rates. USD itself is shown as EUR per USD.
     usd_points = {point["date"]: point["value"] for point in results["USD"]["points"] if point["value"] > 0}
+    latest_usd_raw = max(usd_points, default=None)
     for code, result in results.items():
         raw_points = result["points"]
+        latest_raw = raw_points[-1]["date"] if raw_points else None
         if code == "USD":
             result["points"] = [{"date": p["date"], "value": 1 / p["value"]}
                                 for p in raw_points if p["value"] > 0]
@@ -282,9 +334,25 @@ def _fetch_currencies(now):
                                 for p in raw_points if p["date"] in usd_points]
             if raw_points and not result["points"] and not result.get("error"):
                 result["error"] = "No same-day USD reference observations available"
+        # Report the last usable (nonmissing) observation before/after the
+        # existing same-day intersection, not raw observations or any inferred
+        # publication/cache status. US dollar itself is the inverted reference.
+        result["ecb_receipt"] = {
+            "latest_raw_observation": latest_raw,
+            "latest_usd_raw_observation": latest_usd_raw,
+            "latest_paired_observation": result["points"][-1]["date"] if result["points"] else None,
+            "accepted_response": result["accepted_response"],
+        }
     # Each currency is separately reported so one missing series cannot hide the others.
     for code, name in CCYS.items():
-        signal, source, points = _currency_watch(code, name, results[code], results[code]["retrieved"], now)
+        result = results[code]
+        if (not now <= result["retrieved"] <= assessed
+                or not now <= results["USD"]["retrieved"] <= assessed):
+            # A regressed/inconsistent acquisition clock cannot qualify a
+            # currency (or a USD-dependent pair) as a current reading.
+            if not result.get("error"):
+                result["error"] = "Currency acquisition clock could not be verified"
+        signal, source, points = _currency_watch(code, name, result, result["retrieved"], assessed)
         signals.append(signal)
         sources.append(source)
         series[code] = points

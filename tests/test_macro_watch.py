@@ -20,7 +20,7 @@ def test_currency_fetch_derives_same_day_usd_cross_rates(monkeypatch):
     now = datetime(2026, 12, 13, tzinfo=timezone.utc)
     def fake_series(code, _now):
         value = {"USD": 2.0, "BRL": 10.0}.get(code, 4.0)
-        return [{"date": "2026-12-11", "value": value}, {"date": "2026-12-12", "value": value * 1.1}]
+        return [{"date": "2026-12-11", "value": value}, {"date": "2026-12-12", "value": value * 1.1}], None
     monkeypatch.setattr(macro_watch, "_currency_series", fake_series)
     signals, sources, histories = macro_watch._fetch_currencies(now)
     brl = next(row for row in signals if row["id"] == "BRL")
@@ -100,9 +100,11 @@ def test_ecb_csv_parsing_and_currency_threshold():
     get = Mock(return_value=_ecb_response())
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(macro_watch.requests, 'get', get)
-        points = macro_watch._currency_series('USD', datetime(2026, 12, 12, tzinfo=timezone.utc))
+        points, receipt = macro_watch._currency_series('USD', datetime(2026, 12, 12, tzinfo=timezone.utc))
 
     assert [point['date'] for point in points] == ['2026-10-01', '2026-11-11', '2026-12-11']
+    assert receipt == {'accepted_attempt': 1, 'http_date_utc': None, 'http_age_seconds': None,
+                       'http_last_modified_utc': None}
     signal, source, _ = macro_watch._currency_watch(
         'USD', 'US dollar', {'points': points, 'url': 'https://example.test'},
         datetime(2026, 12, 12, tzinfo=timezone.utc),
@@ -123,8 +125,10 @@ def test_ecb_transient_retry_recovers_with_shared_three_attempt_budget(monkeypat
     sleep = Mock()
     monkeypatch.setattr(macro_watch.requests, 'get', get)
     monkeypatch.setattr(macro_watch.time, 'sleep', sleep)
-    points = macro_watch._currency_series('MXN', datetime(2026,12,12,tzinfo=timezone.utc))
+    points, receipt = macro_watch._currency_series('MXN', datetime(2026,12,12,tzinfo=timezone.utc))
     assert points[-1] == {'date': '2026-12-11', 'value': 1.06}
+    assert receipt == {'accepted_attempt': 3, 'http_date_utc': None, 'http_age_seconds': None,
+                       'http_last_modified_utc': None}
     assert get.call_count == 3
     assert [call.kwargs['timeout'] for call in get.call_args_list] == [(5,25),(5,55),(5,55)]
     assert all(call.kwargs['allow_redirects'] is False for call in get.call_args_list)
@@ -181,11 +185,167 @@ def test_ecb_explicit_missing_value_is_gap_not_zero_and_empty_is_not_retried(mon
     r = _ecb_response('MXN');r.content = r.content.replace(b'1.06',b'')
     get = Mock(return_value=r)
     monkeypatch.setattr(macro_watch.requests,'get',get)
-    points = macro_watch._currency_series('MXN', datetime(2026,12,12,tzinfo=timezone.utc))
+    points, receipt = macro_watch._currency_series('MXN', datetime(2026,12,12,tzinfo=timezone.utc))
     assert [p['date'] for p in points] == ['2026-10-01','2026-11-11']
     r.content = r.content.replace(b'1.00',b'')
-    assert macro_watch._currency_series('MXN', datetime(2026,12,12,tzinfo=timezone.utc)) == []
+    empty, receipt = macro_watch._currency_series('MXN', datetime(2026,12,12,tzinfo=timezone.utc))
+    assert empty == [] and receipt['accepted_attempt'] == 1
     assert get.call_count == 2
+
+
+def test_ecb_receipt_records_only_typed_allowlisted_headers_of_accepted_attempt(monkeypatch):
+    now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+    rejected = _ecb_response('MXN', now, status=503)
+    rejected.headers.update({'Date': 'Wed, 09 Dec 2026 12:00:00 GMT', 'Age': '888'})
+    accepted = _ecb_response('MXN', now)
+    accepted.headers.update({
+        'Date': 'Sat, 12 Dec 2026 01:02:03 GMT',
+        'Last-Modified': 'Fri, 11 Dec 2026 15:59:00 GMT',
+        'Age': '0',
+        'Set-Cookie': 'private upstream cookie',
+        'Authorization': 'private upstream auth',
+        'Location': 'https://example.test/?token=private upstream token',
+        'X-Cache': 'untrusted cache claims',
+    })
+    get = Mock(side_effect=[rejected, accepted])
+    sleep = Mock()
+    monkeypatch.setattr(macro_watch.requests, 'get', get)
+    monkeypatch.setattr(macro_watch.time, 'sleep', sleep)
+    points, receipt = macro_watch._currency_series('MXN', now)
+    assert points[-1]['date'] == '2026-12-11'
+    assert receipt == {
+        'accepted_attempt': 2, 'http_date_utc': '2026-12-12T01:02:03+00:00',
+        'http_last_modified_utc': '2026-12-11T15:59:00+00:00', 'http_age_seconds': 0,
+    }
+    assert get.call_count == 2
+    sleep.assert_called_once_with(1)
+    assert 'private upstream' not in json.dumps(receipt)
+
+
+@pytest.mark.parametrize('value', [None, '', 17, True, 'private upstream text',
+                                  'Fri, 12 Dec 2026 01:02:03 GMT',  # weekday mismatch
+                                  'Sat, 32 Dec 2026 01:02:03 GMT',
+                                  'Sat, 12 Dec 2026 01:02:03 UTC',
+                                  'Sat, 12 Dec 2026 01:02:03 GMT, private upstream text',
+                                  'Sat, 12 Dec 2026 01:02:03 GMT\n'])
+def test_ecb_receipt_rejects_invalid_or_noncanonical_http_dates(value):
+    assert macro_watch._ecb_response_evidence({'Date': value, 'Last-Modified': value}, 1) == {
+        'accepted_attempt': 1, 'http_date_utc': None, 'http_last_modified_utc': None,
+        'http_age_seconds': None,
+    }
+
+
+@pytest.mark.parametrize('value', [None, '', -1, 0, True, '-1', '+1', '1.0', '1, 2', '1\n',
+                                  ' 1', '１２', '99999999999', '2147483649', 'private upstream text'])
+def test_ecb_receipt_rejects_invalid_or_oversized_age(value):
+    assert macro_watch._ecb_response_evidence({'Age': value}, 1)['http_age_seconds'] is None
+
+
+def test_ecb_receipt_keeps_raw_latest_and_pair_latest_separate(monkeypatch):
+    now = datetime(2026, 12, 17, 18, 0, tzinfo=timezone.utc)
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz is not None else now.replace(tzinfo=None)
+    monkeypatch.setattr(macro_watch, 'datetime', FixedClock)
+    base_dates = [('2026-12-15', '2.0'), ('2026-12-17', '2.0')]
+    rows = {
+        'JPY': [('2026-12-15', '2.0'), ('2026-12-17', '')],  # publisher value gap
+        'GBP': [('2026-12-15', '2.0'), ('2026-12-16', '2.0')],  # USD has no same-day Dec 16
+        'INR': [('2026-12-16', '2.0')],  # no overlap at all
+        'KRW': [('2026-12-17', '')],  # valid response, no usable value
+        'MXN': None,  # malformed response
+    }
+
+    def get(url, **kwargs):
+        code = url.split('/')[-1].split('.')[1]
+        response = _ecb_response(code, now)
+        response.headers.update({'Date': 'Thu, 17 Dec 2026 17:59:00 GMT', 'Age': '50',
+                                 'Set-Cookie': 'private upstream cookie'})
+        if code == 'MXN':
+            response.content = b'<html>private upstream text</html>'
+        else:
+            header = response.content.splitlines()[0]
+            response.content = header + b'\n' + ''.join(
+                f'EXR.D.{code}.EUR.SP00.A,D,{code},EUR,SP00,A,{code},0,{day},{value}\n'
+                for day, value in rows.get(code, base_dates)
+            ).encode()
+        return response
+
+    request = Mock(side_effect=get)
+    monkeypatch.setattr(macro_watch.requests, 'get', request)
+    signals, sources, series = macro_watch._fetch_currencies(now)
+    assert request.call_count == len(macro_watch.CCYS)
+    source_by_code = {row['id'].split(':')[1]: row for row in sources}
+    signal_by_code = {row['id']: row for row in signals}
+    expected = {'USD': ('2026-12-17', '2026-12-17'), 'JPY': ('2026-12-15', '2026-12-15'),
+                'GBP': ('2026-12-16', '2026-12-15'), 'INR': ('2026-12-16', None),
+                'KRW': (None, None), 'MXN': (None, None)}
+    for code, (raw, paired) in expected.items():
+        source = source_by_code[code]
+        receipt = source['ecb_receipt']
+        assert set(receipt) == {'latest_raw_observation', 'latest_usd_raw_observation',
+                                'latest_paired_observation', 'accepted_response'}
+        assert receipt['latest_raw_observation'] == raw
+        assert receipt['latest_usd_raw_observation'] == '2026-12-17'
+        assert receipt['latest_paired_observation'] == source['latest_observation'] == paired
+        assert signal_by_code[code]['observed_at'] == paired
+        assert (series[code][-1]['date'] if series[code] else None) == paired
+        if code == 'MXN':
+            assert receipt['accepted_response'] is None
+        else:
+            assert receipt['accepted_response'] == {
+                'accepted_attempt': 1, 'http_date_utc': '2026-12-17T17:59:00+00:00',
+                'http_last_modified_utc': None, 'http_age_seconds': 50,
+            }
+        # The unchanged status and evaluation machinery gives the same results
+        # if called without the diagnostic metadata.
+        retrieved = datetime.fromisoformat(source['retrieved'])
+        legacy_signal, legacy_source, _ = macro_watch._currency_watch(
+            code, macro_watch.CCYS[code],
+            {'points': series[code], 'url': source['url'], 'error': source['error']}, retrieved, now)
+        assert signal_by_code[code] == legacy_signal
+        assert {k: v for k, v in source.items() if k != 'ecb_receipt'} == legacy_source
+    assert source_by_code['USD']['status'] == 'current'
+    assert all(source_by_code[code]['status'] == 'expected_release_missing' for code in ('JPY', 'GBP'))
+    for code in ('INR', 'KRW', 'MXN'):
+        assert source_by_code[code]['status'] == 'unavailable'
+        assert signal_by_code[code]['latest'] is None
+        assert signal_by_code[code]['status'] == 'not evaluated'
+    assert source_by_code['INR']['error'] == 'No same-day USD reference observations available'
+    assert source_by_code['KRW']['error'] == 'No usable observations returned'
+    assert 'private upstream' not in json.dumps(sources)
+
+
+def test_ecb_receipt_failed_usd_has_no_paired_dates_even_with_valid_peer(monkeypatch):
+    now = datetime(2026, 12, 17, 18, 0, tzinfo=timezone.utc)
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz is not None else now.replace(tzinfo=None)
+    monkeypatch.setattr(macro_watch, 'datetime', FixedClock)
+    def get(url, **kwargs):
+        code = url.split('/')[-1].split('.')[1]
+        response = _ecb_response(code, now, status=429 if code == 'USD' else 200)
+        response.headers.update({'Date': 'Thu, 17 Dec 2026 17:59:00 GMT', 'Age': '28'})
+        return response
+    request = Mock(side_effect=get)
+    monkeypatch.setattr(macro_watch.requests, 'get', request)
+    signals, sources, histories = macro_watch._fetch_currencies(now)
+    assert request.call_count == len(macro_watch.CCYS)
+    for source, signal in zip(sources, signals):
+        code = signal['id']
+        receipt = source['ecb_receipt']
+        assert receipt['latest_usd_raw_observation'] is None
+        assert receipt['latest_paired_observation'] is None
+        assert source['status'] == 'unavailable'
+        assert signal['latest'] is None and signal['status'] == 'not evaluated'
+        assert histories[code] == []
+        if code == 'USD':
+            assert receipt['latest_raw_observation'] is None and receipt['accepted_response'] is None
+        else:
+            assert receipt['latest_raw_observation'] == '2026-12-11'
+            assert receipt['accepted_response']['http_age_seconds'] == 28
 
 
 def test_ecb_exhausted_mxn_only_withholds_mxn_not_siblings(monkeypatch):
@@ -208,6 +368,8 @@ def test_ecb_exhausted_mxn_only_withholds_mxn_not_siblings(monkeypatch):
     mxn = next(s for s in sources if s['id']=='currency:MXN')
     signal = next(s for s in signals if s['id']=='MXN')
     assert mxn['status']=='unavailable' and mxn['error']=='Source request timed out'
+    assert mxn['ecb_receipt'] == {'latest_raw_observation': None, 'latest_usd_raw_observation': observed,
+                                  'latest_paired_observation': None, 'accepted_response': None}
     assert signal['status']=='not evaluated' and signal['latest'] is None and series['MXN']==[]
     assert calls['MXN']==3 and all(calls[code]==1 for code in macro_watch.CCYS if code!='MXN')
     assert all(s['status']=='current' for s in sources if s['id']!='currency:MXN')

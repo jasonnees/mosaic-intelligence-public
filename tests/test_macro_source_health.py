@@ -87,6 +87,59 @@ class ECBPublicationHealth(unittest.TestCase):
                              status='snapshot_behind')
         self.assertEqual(result['gates'][0]['details']['problems']['currency:USD'], 'invalid or overdue retrieval')
 
+    def test_optional_receipts_preserve_source_failure_and_allow_only_typed_evidence(self):
+        now, observed, retrieved = '2026-12-14T17:01:00+00:00', '2026-12-11', '2026-12-14T17:00:01+00:00'
+        baseline = self.assess(now, observed, retrieved)
+        receipt = {
+            'latest_raw_observation': '2026-12-14', 'latest_usd_raw_observation': '2026-12-11',
+            'latest_paired_observation': observed,
+            'accepted_response': {'accepted_attempt': 2, 'http_date_utc': '2026-12-14T17:00:00+00:00',
+                                  'http_last_modified_utc': 'private upstream header',
+                                  'http_age_seconds': 78, 'Set-Cookie': 'private upstream cookie'},
+            'raw_headers': 'private upstream headers', 'status': 'current',
+        }
+        result = self.assess(now, observed, retrieved, ecb_receipt=receipt)
+        self.assertEqual(result['status'], baseline['status'])
+        self.assertEqual(result['alert_required'], baseline['alert_required'])
+        self.assertEqual(result['counts'], baseline['counts'])
+        details = result['gates'][0]['details']
+        self.assertEqual(details['problems'], baseline['gates'][0]['details']['problems'])
+        self.assertEqual(details['publication'], baseline['gates'][0]['details']['publication'])
+        self.assertEqual(details['ecb_receipts']['currency:JPY'], {
+            'latest_raw_observation': '2026-12-14', 'latest_usd_raw_observation': '2026-12-11',
+            'latest_paired_observation': observed,
+            'accepted_response': {'accepted_attempt': 2, 'http_date_utc': '2026-12-14T17:00:00+00:00',
+                                  'http_last_modified_utc': None, 'http_age_seconds': 78},
+        })
+        self.assertEqual(len(details['ecb_receipts']), 12)
+        self.assertNotIn('private upstream', json.dumps(result))
+
+    def test_bad_or_missing_receipts_never_change_a_passing_gate(self):
+        now, observed = '2026-12-14T17:01:00+00:00', '2026-12-14'
+        baseline = self.assess(now, observed, now)
+        for invalid in (None, [], 'private upstream receipt', {},
+                        {'latest_raw_observation': 'private upstream date'},
+                        {'latest_raw_observation': '2026-12-15', 'latest_paired_observation': observed},
+                        {'latest_raw_observation': '2026-12-14', 'latest_usd_raw_observation': '2026-12-14',
+                         'latest_paired_observation': observed, 'accepted_response': {'accepted_attempt': True}}):
+            result = self.assess(now, observed, now, ecb_receipt=invalid)
+            self.assertEqual(result, baseline)
+
+    def test_rejected_response_receipt_retains_no_raw_fields(self):
+        now = '2026-12-14T17:01:00+00:00'
+        baseline = self.assess(now, None, now, status='unavailable', error='Source request timed out')
+        receipt = {'latest_raw_observation': None, 'latest_usd_raw_observation': '2026-12-14',
+                   'latest_paired_observation': None, 'accepted_response': None,
+                   'error': 'private upstream text'}
+        result = self.assess(now, None, now, status='unavailable', error='Source request timed out', ecb_receipt=receipt)
+        details = result['gates'][0]['details']
+        self.assertEqual(details['problems'], baseline['gates'][0]['details']['problems'])
+        self.assertEqual(result['alert_required'], baseline['alert_required'])
+        self.assertEqual(details['ecb_receipts']['currency:USD'], {
+            'latest_raw_observation': None, 'latest_usd_raw_observation': '2026-12-14',
+            'latest_paired_observation': None, 'accepted_response': None})
+        self.assertNotIn('private upstream', json.dumps(result))
+
     def test_explicit_failed_retrieval_cannot_be_current(self):
         result = self.assess('2026-12-13T12:00:00+00:00', '2026-12-11', '2026-12-13T12:00:00+00:00',
                              retrieval_status='unavailable')
