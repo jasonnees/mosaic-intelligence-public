@@ -9,6 +9,7 @@ import {MATURITIES, curveSummary} from './treasury-curve.js';
 import {equityHistoryReference} from './equity-history.js';
 import {treasuryHistory} from './treasury-history.js';
 import {treasuryRegimes} from './treasury-regimes.js';
+import {COMPENSATION_IDS,inflationCompensationHistory} from './inflation-compensation-history.js';
 import {twseStatus,twseProvenance,TWSE_METADATA,TWSE_LISTINGS} from './twse-valuation.js';
 import {erpSummary,ERP_METADATA} from './implied-erp.js';
 import {COUNTRIES as EQUITY_SIZE_COUNTRIES,equitySizeSummary,equitySizeSnapshotStatus} from './wdi-equity-size.js';
@@ -338,6 +339,23 @@ async function treasuryRegimesPanel(){
       '<details><summary>Curve history method</summary><p>Subtract the shorter-term nominal yield from the 10-year nominal yield, on the same date, in basis points (100 bps = 1 percentage point). From January 1982, select the last date of each month where all three yields were reported, within seven calendar days of month end. The latest observation month is excluded. Missing months, stale or unmatched latest readings invalidate the comparison; no observations are carried forward.</p></details>'+source+'</section>';
   }catch(e){rethrowViewError(e);return title+notice('Historical curve comparison withheld. The series could not be verified.')+source+'</section>';}
 }
+async function inflationCompensationPanel(){
+  const title='<section class="panel" aria-label="Historical inflation compensation"><h2>How is the bond market pricing inflation relative to history?</h2>';
+  const labels=['5-year average','10-year average','5-year average, starting in 5 years'];
+  const source='<p class="caption">Source: FRED — '+COMPENSATION_IDS.map((id,i)=>'<a href="https://fred.stlouisfed.org/series/'+id+'" target="_blank" rel="noopener noreferrer">'+esc(labels[i]+' ('+id+')')+'</a>').join(' · ')+'.</p>';
+  try{
+    const payloads=await settleViewLoads(COMPENSATION_IDS.map(id=>load('series/'+id)));
+    const result=inflationCompensationHistory(catalog,payloads);
+    if(result.status!=='current')return title+notice('Inflation-compensation comparison withheld. '+result.reason)+source+'</section>';
+    const {latestDate,benchmarkStart,benchmarkEnd,n,readings}=result;
+    const comparison='<div class="table-wrap" tabindex="0" role="region" aria-label="Inflation compensation comparison"><table><thead><tr><th scope="col">Horizon</th><th scope="col">Latest (%)</th><th scope="col">Median (%)</th><th scope="col">Historical percentile</th></tr></thead><tbody>'+
+      readings.map((r,i)=>'<tr><th scope="row">'+esc(labels[i])+'</th><td class="number">'+fmt(r.current,2)+'</td><td class="number">'+fmt(r.median,2)+'</td><td class="number">'+fmt(r.percentile,1)+'</td></tr>').join('')+'</tbody></table></div>';
+    return title+'<p>Latest matched observation: <strong>'+esc(date(latestDate))+'</strong>. Benchmark: '+esc(date(benchmarkStart))+'–'+esc(date(benchmarkEnd))+' · '+n+' matched monthly observations.</p>'+
+      '<p>These rates reflect market pricing of average annual inflation compensation over each horizon, including inflation risk and liquidity premiums. They are not realized CPI, pure inflation forecasts or investment returns.</p>'+comparison+
+      '<p class="caption">A higher historical percentile means the compensation level is higher relative to its own past observations (0–100), not a probability or an inflation rate.</p>'+
+      '<details><summary>Comparison method</summary><p>From January 2003, every month before the latest observation month contributes its last common reported daily reading within seven calendar days of month end. All three series share the same dates. The latest observation month is excluded, regardless of the history dropdown. Percentiles use the share of samples below the latest reading plus half the share tied. Missing months, stale or unmatched latest readings invalidate all comparisons; no observations are carried forward.</p></details>'+source+'</section>';
+  }catch(e){rethrowViewError(e);return title+notice('Inflation-compensation comparison withheld. The series could not be verified.')+source+'</section>';}
+}
 async function riskView(){
   const domain=catalog.domains[state.view],isCatalog=state.view==='catalog';
   const all=isCatalog?catalog.indicators:domain?catalog.indicators.filter(i=>i.domain===state.view):catalog.indicators.filter(i=>overview.has(i.series_id));
@@ -364,6 +382,7 @@ async function riskView(){
   html+=indicatorAlertPanel(domain||isCatalog?all:catalog.indicators);
   if(domain)html+=notice(domain[2],true);
   if(state.view==='rates'&&catalog.treasury_curve_schema===1)html+=await treasuryCurvePanel();
+  if(state.view==='inflation')html+=await inflationCompensationPanel();
   if(state.view==='inflation'&&catalog.commodity_inventory_schema===1)html+=await inventoryPanel();
   if(state.view==='equity'&&catalog.wdi_equity_size_schema===1)html+=await equitySizePanel();
   if(state.view==='rates')html+=await treasuryHistoryPanel()+await treasuryRegimesPanel();
