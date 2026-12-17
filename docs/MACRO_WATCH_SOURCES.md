@@ -15,7 +15,7 @@ Macro Watch separates source retrieval, observation freshness, publication timin
 
 Publisher pages and machine-readable endpoints:
 
-- ECB: <https://data-api.ecb.europa.eu/service/data/EXR>
+- ECB: <https://data-api.ecb.europa.eu/service/data/EXR> — requests only the exact approved EXR series and validates CSV identity, units, dates and unique observations. Transient timeouts, ordinary connection failures or HTTP 502/503/504 have at most three attempts, with 1/3-second backoff and 25/55/55-second read timeouts. Redirects, TLS/proxy failures, auth/rate limits, invalid or empty data are not retried or substituted. Freshness and same-day USD denominator rules are unchanged.
 - IMF PortWatch: <https://portwatch.imf.org/>
 - Copernicus Climate Pulse: <https://pulse.climate.copernicus.eu/>
 - Treasury Debt to the Penny: <https://fiscaldata.treasury.gov/datasets/debt-to-the-penny/debt-to-the-penny/>
