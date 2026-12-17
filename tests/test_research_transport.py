@@ -87,6 +87,9 @@ def test_exact_approved_source_requested_without_redirects(monkeypatch, url):
     CFPB_30 + '?download=1',
     CFPB_30 + '#fragment',
     rc.BIS_URL.replace('format=csv', 'format=json'),
+    'https://stats.bis.org/api/v1/data/BIS,WS_TC,2.0/Q.US+JP+GB+DE+FR+CA+CN+AU.G.A.N.770.A?format=csv',
+    rc.BIS_URL.replace('.G.A.N.770.A','.H+N.A.M.770.A'),
+    rc.BIS_URL + '&startPeriod=2020-Q1',
 ])
 def test_unapproved_initial_url_never_requested(monkeypatch, url):
     calls = mock_get(monkeypatch, Response(url, [CSV]))
@@ -214,3 +217,27 @@ def test_unverified_bis_response_is_unavailable(monkeypatch):
     for m in payload['metrics']:
         assert m['status'] == 'unavailable' and m['points'] == []
         assert m['source_sha256'] is None and m['retrieved'] is None
+
+def test_bis_current_v2_transport_preserves_sovereign_series_scope_and_receipts(monkeypatch):
+    assert rc.BIS_URL == ('https://stats.bis.org/api/v2/data/dataflow/BIS/WS_TC/2.0/'
+                          'Q.US+JP+GB+DE+FR+CA+CN+AU.G.A.N.770.A?format=csv')
+    # Synthetic observations with the qualified v2 header and dimensions.
+    header = ('FREQ,BORROWERS_CTY,TC_BORROWERS,TC_LENDERS,VALUATION,UNIT_TYPE,TC_ADJUST,'
+              'COLLECTION,DECIMALS,UNIT_MULT,UNIT_MEASURE,TITLE_TS,TIME_PERIOD,OBS_VALUE,OBS_STATUS,OBS_PRE_BREAK,OBS_CONF\n')
+    raw = (header + ''.join(
+        f'Q,{c},G,A,N,770,A,E,1,0,367,{name} - Credit to General government from All sectors at Nominal value - Percentage of GDP - Adjusted for breaks,2026-Q2,80.5,A,,F\n'
+        for c,name in rc.BIS_COUNTRIES.items())).encode()
+    response = Response(rc.BIS_URL, [raw])
+    calls = mock_get(monkeypatch, response)
+    monkeypatch.setattr(rc,'utc_now',lambda:NOW)
+    result = rc.sovereign_context(NOW)
+    assert_request(calls, rc.BIS_URL)
+    assert rc.validate_context(result, rc.BIS_METRICS, NOW, NOW.isoformat())
+    assert result['schema'] == 1
+    assert [m['id'] for m in result['metrics']] == ['US','JP','GB','DE','FR','CA','CN','AU']
+    for m in result['metrics']:
+        assert m['source_url'] == f'https://data.bis.org/topics/TOTAL_CREDIT/BIS%2CWS_TC%2C2.0/Q.{m["id"]}.G.A.N.770.A'
+        assert m['source_sha256'] == hashlib.sha256(raw).hexdigest()
+        assert m['retrieved'] == NOW.isoformat()
+        assert m['freshness_budget_days'] == 210 and m['status'] == 'current'
+        assert m['points'] == [dict(date='2026-06-30',value=80.5)]
