@@ -4,11 +4,17 @@ from __future__ import annotations
 import calendar
 import csv
 from datetime import date, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+import errno
 import hashlib
-from http.client import HTTPException
+from http.client import HTTPException, IncompleteRead
 import io
 import math
 import re
+import socket
+import ssl
+from time import sleep
+from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 URL = 'https://www.twse.com.tw/rwd/zh/afterTrading/BWIBBU_d?response=open_data'
@@ -37,6 +43,28 @@ FRESHNESS_NOTE = ('A 14-calendar-day age window allows extended exchange holiday
                   'calendar-assessed. Always read the trading date. A snapshot within this window is not proof of the latest trading session.')
 TAIPEI = timezone(timedelta(hours=8))
 MAX_BYTES = 2 * 1024 * 1024
+MAX_ATTEMPTS = 2
+MAX_RETRY_WAIT = 5
+_RETRY_HTTP = frozenset({429, 500, 502, 503, 504})
+_OFFLINE = 'Offline preview; source not requested.'
+_LEGACY_ERROR = 'TWSE download or schema could not be verified.'
+_RESPONSE_ERROR = 'TWSE source URL or response could not be verified.'
+_HTTP_ERROR = 'TWSE returned a non-retryable HTTP response.'
+_TLS_ERROR = 'TWSE TLS connection could not be verified.'
+_TRANSPORT_ERROR = 'TWSE transport could not be verified.'
+_TRANSIENT_ERROR = 'TWSE temporary connection or incomplete read.'
+_RATE_ERROR = 'TWSE returned HTTP 429 (rate limited).'
+_SERVER_ERROR = 'TWSE returned a retryable HTTP server error.'
+_DEFERRED_ERROR = 'TWSE requested a retry interval outside the bounded retry policy.'
+_MIME_ERROR = 'TWSE response was not the expected CSV content type.'
+_SIZE_ERROR = 'TWSE source exceeded the CSV size limit.'
+_SCHEMA_ERROR = 'TWSE CSV data or schema could not be verified.'
+_EXHAUSTED = ' The two-attempt retry budget was exhausted.'
+_ERROR_MESSAGES = frozenset({
+    _OFFLINE, _LEGACY_ERROR, _RESPONSE_ERROR, _HTTP_ERROR, _TLS_ERROR, _TRANSPORT_ERROR,
+    _TRANSIENT_ERROR, _RATE_ERROR, _SERVER_ERROR, _DEFERRED_ERROR, _MIME_ERROR, _SIZE_ERROR, _SCHEMA_ERROR,
+    *[message + _EXHAUSTED for message in (_TRANSIENT_ERROR, _RATE_ERROR, _SERVER_ERROR)],
+})
 HEADERS = ('日期', '證券代號', '證券名稱', '收盤價', '殖利率(%)', '股利年度', '本益比', '股價淨值比', '財報年/季')
 LISTINGS = {
     '2330': ('Taiwan Semiconductor Manufacturing (TSMC)', '台積電'),
@@ -54,19 +82,116 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def fetch_csv(url):
+class _DownloadFailure(ValueError):
+    """Only fixed, public-safe error labels cross the export boundary."""
+    def __init__(self, reason, delay=None):
+        super().__init__(reason)
+        self.reason = reason
+        self.delay = delay
+
+
+def _retry_delay(headers, now):
+    # Honor a short server-supplied wait, or defer instead of retrying early.
+    values = headers.get_all('Retry-After', []) if headers is not None else []
+    if not values:
+        return 1
+    if len(values) != 1:
+        return None
+    value = values[0].strip()
+    if re.fullmatch(r'[0-9]+', value):
+        normalized = value.lstrip('0') or '0'
+        if len(normalized) > len(str(MAX_RETRY_WAIT)):
+            return None
+        delay = int(normalized)
+    else:
+        try:
+            requested = parsedate_to_datetime(value)
+            if requested.tzinfo is None:
+                return None
+            delay = math.ceil((requested - now).total_seconds())
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            return None
+    return max(1, delay) if delay <= MAX_RETRY_WAIT else None
+
+
+def _http_failure(status, actual_url, headers):
+    if actual_url != URL or 300 <= status < 400:
+        return _DownloadFailure(_RESPONSE_ERROR)
+    if status not in _RETRY_HTTP:
+        return _DownloadFailure(_HTTP_ERROR)
+    delay = _retry_delay(headers, datetime.now(timezone.utc))
+    if delay is None:
+        return _DownloadFailure(_DEFERRED_ERROR)
+    return _DownloadFailure(_RATE_ERROR if status == 429 else _SERVER_ERROR, delay)
+
+
+def _network_failure(exc):
+    underlying = exc.reason if isinstance(exc, URLError) else exc
+    if isinstance(underlying, ssl.SSLError):
+        return _DownloadFailure(_TLS_ERROR)
+    if (isinstance(underlying, (TimeoutError, ConnectionError, IncompleteRead))
+            or isinstance(underlying, socket.gaierror) and underlying.errno == socket.EAI_AGAIN
+            or isinstance(underlying, OSError) and underlying.errno in {
+                errno.ETIMEDOUT, errno.ECONNRESET, errno.ECONNABORTED, errno.ECONNREFUSED,
+                errno.EPIPE, errno.ENETUNREACH, errno.EHOSTUNREACH,
+            }):
+        return _DownloadFailure(_TRANSIENT_ERROR, 1)
+    return _DownloadFailure(_TRANSPORT_ERROR)
+
+
+def _fetch_once(url):
+    req = Request(url, headers={'User-Agent': 'MosaicIncome research (https://mosaicincome.com)'})
+    try:
+        with build_opener(_NoRedirect()).open(req, timeout=25) as response:
+            if response.geturl() != URL:
+                raise _DownloadFailure(_RESPONSE_ERROR)
+            if response.status != 200:
+                raise _http_failure(response.status, response.geturl(), response.headers)
+            if response.headers.get_content_type() != 'text/csv':
+                raise _DownloadFailure(_MIME_ERROR)
+            # A bounded read can return fewer bytes than Content-Length without
+            # raising IncompleteRead. Never parse a known incomplete download.
+            lengths = response.headers.get_all('Content-Length', [])
+            expected = None
+            if lengths:
+                if len(lengths) != 1 or response.headers.get('Transfer-Encoding') or not re.fullmatch(r'[0-9]+', lengths[0].strip()):
+                    raise _DownloadFailure(_RESPONSE_ERROR)
+                normalized = lengths[0].strip().lstrip('0') or '0'
+                if len(normalized) > len(str(MAX_BYTES)) or int(normalized) > MAX_BYTES:
+                    raise _DownloadFailure(_SIZE_ERROR)
+                expected = int(normalized)
+            raw = response.read(MAX_BYTES + 1)
+        if len(raw) > MAX_BYTES:
+            raise _DownloadFailure(_SIZE_ERROR)
+        if expected is not None and len(raw) != expected:
+            if len(raw) < expected:
+                raise _DownloadFailure(_TRANSIENT_ERROR, 1)
+            raise _DownloadFailure(_RESPONSE_ERROR)
+        return raw
+    except HTTPError as exc:
+        try:
+            failure = _http_failure(exc.code, exc.geturl(), exc.headers)
+        finally:
+            exc.close()
+        raise failure from None
+    except (OSError, HTTPException) as exc:
+        raise _network_failure(exc) from None
+
+
+def fetch_csv(url, *, wait=sleep):
     if url != URL:
         raise ValueError('Unapproved TWSE source URL')
-    req = Request(url, headers={'User-Agent': 'MosaicIncome research (https://mosaicincome.com)'})
-    with build_opener(_NoRedirect()).open(req, timeout=25) as response:
-        if response.status != 200 or response.geturl() != URL:
-            raise ValueError('Unverified TWSE source response')
-        if response.headers.get_content_type() != 'text/csv':
-            raise ValueError('Unexpected TWSE content type')
-        raw = response.read(MAX_BYTES + 1)
-    if len(raw) > MAX_BYTES:
-        raise ValueError('TWSE download exceeds size limit')
-    return raw
+    # The retry belongs to the verified download, not CSV parsing. A second
+    # response is subject to the same endpoint, MIME, size and schema requirements.
+    for attempt in range(MAX_ATTEMPTS):
+        try:
+            return _fetch_once(url)
+        except _DownloadFailure as exc:
+            if exc.delay is None:
+                raise
+            if attempt == MAX_ATTEMPTS - 1:
+                raise _DownloadFailure(exc.reason + _EXHAUSTED) from None
+            wait(exc.delay)
 
 
 def _decimal(value, *, strictly_positive=False):
@@ -158,16 +283,23 @@ def build_twse(now, get=fetch_csv, offline=False, clock=lambda: datetime.now(tim
     payload = dict(schema=1, generated=now.isoformat(), **METADATA, trading_date=None,
                    source_row_count=0, source_sha256=None, retrieved=None, error=None,
                    listings=[_blank(code) for code in LISTINGS])
+    if offline:
+        payload['error'] = _OFFLINE
+        return payload
     try:
-        if offline:
-            raise ValueError('Offline preview')
         raw = get(URL)
         retrieved = clock()
         session, count, rows = parse_twse(raw, retrieved.astimezone(TAIPEI).date())
         payload.update(trading_date=session, source_row_count=count, listings=rows,
                        source_sha256=hashlib.sha256(raw).hexdigest(), retrieved=retrieved.isoformat())
-    except (ValueError, OSError, HTTPException, UnicodeError, TypeError, OverflowError, csv.Error):
-        payload['error'] = 'Offline preview; source not requested.' if offline else 'TWSE download or schema could not be verified.'
+    except _DownloadFailure as exc:
+        payload['error'] = exc.reason if exc.reason in _ERROR_MESSAGES else _LEGACY_ERROR
+    except (OSError, HTTPException) as exc:
+        # A caller-supplied transport may raise directly; do not add an outer
+        # retry that would compound the approved transport's two-attempt budget.
+        payload['error'] = _network_failure(exc).reason if not isinstance(exc, HTTPError) else _HTTP_ERROR
+    except (ValueError, UnicodeError, TypeError, OverflowError, csv.Error):
+        payload['error'] = _SCHEMA_ERROR
     return payload
 
 
@@ -210,7 +342,7 @@ def validate_twse(payload, now, generated):
         if count < 1 or not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
             raise ValueError('Unverified TWSE source')
     else:
-        if not isinstance(error, str) or not error.strip() or any(x is not None for x in (trading, retr, digest)) or count != 0:
+        if not isinstance(error, str) or error not in _ERROR_MESSAGES or any(x is not None for x in (trading, retr, digest)) or count != 0:
             raise ValueError('Inconsistent TWSE failure')
         session = None
     for code, row in zip(LISTINGS, rows):
@@ -246,5 +378,10 @@ def assess_twse(payload, now):
     missing_fields = {k: v for k, v in missing_fields.items() if v}
     status = ('unavailable' if payload['error'] or age is None or age < 0 else 'late' if age > BUDGET
               else 'partial' if missing or missing_fields else 'within_window')
-    return dict(status=status, trading_date=trading, age_days=age, missing_listings=missing,
-                missing_fields=missing_fields, expected_session='not_calendar_assessed')
+    state = dict(status=status, trading_date=trading, age_days=age, missing_listings=missing,
+                 missing_fields=missing_fields, expected_session='not_calendar_assessed')
+    if payload['error']:
+        # Older releases may contain a generic failure; never expose arbitrary
+        # upstream exception text or a forged payload label in health reports.
+        state['source_error'] = payload['error'] if payload['error'] in _ERROR_MESSAGES else _LEGACY_ERROR
+    return state
