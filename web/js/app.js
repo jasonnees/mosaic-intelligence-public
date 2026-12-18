@@ -160,17 +160,43 @@ function nav(){
   document.title=(names[state.view]||'Overview')+' · Mosaic Income';
 }
 function indicatorAlertPanel(items,showAll=false){
-  const alerts=items.flatMap(i=>{
-    const o=obs(i),problem=issue(i),watch=o.status==='fresh'&&o.watch==='Watch',gap=Boolean(o.known_limitation);
-    if(!problem&&!watch&&!gap)return [];
-    return [{i,o,kind:problem?'Data needs attention':watch?'Active watch':'Known source gap',
-      priority:problem?0:watch?1:2,detail:problem?(o.detail||'This observation is unavailable or outside its expected update window.'):watch?(i.rule?.[2]||'The published watch condition is active.'):o.detail}];
-  }).sort((a,b)=>a.priority-b.priority||a.i.name.localeCompare(b.i.name));
-  if(!alerts.length)return '<section class="panel data-alerts" aria-label="Data alerts"><h2>Data warnings</h2><p>No current feed warnings, active watch conditions, or documented comparison gaps in this selection. An untriggered watch is not a guarantee of safety.</p></section>';
-  const shown=alerts.slice(0,showAll?alerts.length:12);
-  return '<section class="panel data-alerts" aria-label="Data alerts"><h2>Data warnings and active watch conditions</h2><p class="caption">'+(alerts.length===1?'1 item needs attention or has an active watch.':alerts.length+' items need attention or have active watches.')+' Data-quality problems appear before triggered watch rules and known gaps.</p><ul>'+
-    shown.map(({i,o,kind,detail})=>'<li><strong>'+esc(kind)+' · '+esc(i.name)+'</strong> <span class="series-id">'+esc(i.series_id)+' · '+esc(o.observed_at||'Observation unavailable')+'</span><p>'+esc(detail||'Review the source and comparison history.')+'</p><a href="?view='+encodeURIComponent(i.domain)+'&series='+encodeURIComponent(i.series_id)+'">Review '+esc(i.name)+'</a></li>').join('')+
-    '</ul>'+(!showAll&&alerts.length>shown.length?'<p class="caption">'+(alerts.length-shown.length)+' more items appear in <a href="?view=health">Data health</a>.</p>':'')+(!showAll?'<a href="?view=health">Open Data health</a>':'')+'</section>';
+  const holds=[],problems=[],watches=[],gaps=[];
+  for(const i of items){
+    const o=obs(i);
+    if(publicationHeld(i.series_id))holds.push({i,o,detail:o.detail});
+    else if(issue(i))problems.push({i,o,detail:o.detail||'This observation is unavailable or outside its expected update window.'});
+    else if(o.status==='fresh'&&o.watch==='Watch')watches.push({i,o,detail:i.rule?.[2]||'The published watch condition is active.'});
+    else if(o.known_limitation)gaps.push({i,o,detail:o.detail});
+  }
+  if(!holds.length&&!problems.length&&!watches.length&&!gaps.length)return '<section class="panel data-alerts" aria-label="Data alerts"><h2>Data warnings</h2><p>No current feed warnings, active watch conditions, or documented comparison gaps in this selection. An untriggered watch is not a guarantee of safety.</p></section>';
+  for(const group of [holds,problems,watches,gaps])group.sort((a,b)=>a.i.name.localeCompare(b.i.name));
+  function list(rows,kind){
+    if(!rows.length)return '';
+    return '<ul>'+rows.map(({i,o,detail})=>
+      '<li><strong>'+kind+' · '+esc(i.name)+'</strong> <span class="series-id">'+esc(i.series_id)+' · '+esc(o.observed_at||'Observation unavailable')+'</span><p>'+esc(detail||'Review the source and comparison history.')+'</p><a href="?view='+encodeURIComponent(i.domain)+'&series='+encodeURIComponent(i.series_id)+'">Review '+esc(i.name)+'</a></li>'
+    ).join('')+'</ul>';
+  }
+  // A publication hold is a durable coverage warning. Its detail must not
+  // consume the preview slots for broken feeds or hide active watch links.
+  const count=(n,label,plural=label+'s')=>n+' '+(n===1?label:plural);
+  const expandHolds=showAll||!['overview','catalog'].includes(state.view);
+  const rights=holds.length?'<details'+(expandHolds?' open':'')+'><summary>Publication withheld for '+count(holds.length,'indicator')+' pending verification of redistribution rights</summary>'+
+    list(holds,'Publication withheld')+'</details>':'';
+  const counts=[
+    problems.length&&count(problems.length,'data issue'),
+    watches.length&&count(watches.length,'active watch','active watches'),
+    gaps.length&&count(gaps.length,'known gap')
+  ].filter(Boolean);
+  function preview(rows,kind,label){
+    const limit=12;
+    if(showAll||rows.length<=limit)return list(rows,kind);
+    const remaining=rows.slice(limit);
+    return list(rows.slice(0,limit),kind)+'<details><summary>Show '+count(remaining.length,'more '+label)+'</summary>'+list(remaining,kind)+'</details>';
+  }
+  return '<section class="panel data-alerts" aria-label="Data alerts"><h2>Data warnings and active watch conditions</h2>'+
+    rights+(counts.length?'<p class="caption">'+counts.join(' · ')+'</p>':'')+preview(problems,'Data needs attention','data issue')+
+    list(watches,'Active watch')+preview(gaps,'Known source gap','known gap')+
+    (!showAll?'<a href="?view=health">Open Data health</a>':'')+'</section>';
 }
 
 function riskAnswer(items,isCatalog=false){
