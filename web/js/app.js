@@ -20,6 +20,7 @@ import {inventorySummary,inventorySnapshotStatus} from './commodity-inventory.js
 import {gasolineSeasonality} from './gasoline-seasonality.js';
 import {realDollarSummary} from './real-dollar-index.js';
 
+import {MARKET_PE_SOURCE,marketPeArchive} from './market-pe-archive.js';
 import {ANNUAL_SOURCE,annualEarningsArchive} from './us-equity-earnings-archive.js';
 import {HQM_TNC_SOURCE,hqmTncSpread} from './hqm-tnc-spread.js';
 import {MARKET_HISTORY_SOURCE,marketHoldMarked,verifiedTeachingHistory} from './market-history-rights.js';
@@ -1066,15 +1067,29 @@ function annualEarningsPanel(){
     '<details><summary>Sources, archive dates and integrity</summary><p>'+esc(ANNUAL_SOURCE.attribution)+' · Sources consulted '+esc(date(ANNUAL_SOURCE.checked))+'. The author permits reuse of processed data with attribution; raw workbooks and underlying company data are not republished here.</p><p><a href="'+ANNUAL_SOURCE.archive+'">Author’s annual archives</a> · <a href="'+ANNUAL_SOURCE.method+'">Aggregate multiple methodology</a> · <a href="'+ANNUAL_SOURCE.rights+'">Author’s reuse statement</a></p>'+
     '<ul>'+[...rows].reverse().map(r=>'<li><a href="'+esc(r.source)+'">'+esc(r.date)+' source workbook</a> · '+esc(String(r.bytes))+' bytes · SHA-256 <code style="overflow-wrap:anywhere">'+esc(r.sha256)+'</code></li>').join('')+'</ul></details></section>';
 }
+async function marketPePanel(){
+  const source=MARKET_PE_SOURCE,rows=await marketPeArchive();
+  const header='<section class="panel market-pe" aria-label="Historical market P/E ratios"><h2>Market P/E ratios · February–April 2026</h2>';
+  const attribution='<p class="caption">Taiwan · '+esc(source.agency)+' (2026). <a href="'+source.dataset+'" lang="zh-Hant">'+esc(source.title)+'</a> (dataset 103937, first listed in 2019), announced '+date(source.announcement)+'. Mosaic translated the labels, transposed the table and formatted the unchanged ratios to two decimals.</p>'+
+    '<p class="caption">The public may reuse this data under the terms of the <a href="'+source.license+'">Open Government Data License, version 1.0</a> · <a href="'+source.english+'">English terms</a>.</p>';
+  if(!rows)return header+notice('The archived market ratios could not be verified.')+attribution+'</section>';
+  return header+notice('Historical data only. Read each row separately. The source does not establish a common stock selection, weighting method or earnings period. Market labels do not identify specific indexes.')+
+    '<p>Each number shows the reported price as a multiple of earnings (P/E). The three months stay fixed when you change History.</p>'+
+    '<div class="table-wrap" tabindex="0" role="region" aria-label="Monthly market ratios"><table aria-label="Price divided by earnings, 2026"><thead><tr><th scope="col">Market</th><th scope="col">Feb</th><th scope="col">Mar</th><th scope="col">Apr</th></tr></thead><tbody>'+
+    rows.map(row=>'<tr><th scope="row">'+esc(row.market)+'</th>'+row.values.map(value=>'<td class="number">'+fmt(value,2)+'×</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+attribution+
+    '<details><summary>Archive and source file</summary><p>Retrieved '+date(source.retrieved)+' UTC. The <a href="'+source.csv+'">agency CSV</a> may change. This table uses the archived '+source.bytes+' bytes in the original market order.</p><p>SHA-256 <code style="overflow-wrap:anywhere">'+source.sha256+'</code></p></details></section>';
+}
 async function valuationView(){
-  let html=intro('EQUITY CONDITIONS','Corporate valuation','Explore U.S. nonfinancial corporations’ market equity relative to net worth and debt, plus separately modeled implied risk premiums when available.');
-  if(catalog.corporate_valuation_schema!==1)return html+notice('Corporate valuation data are not included in this snapshot.')+annualEarningsPanel()+(catalog.implied_erp_schema===1?await erpPanel():'');
+  let html=intro('EQUITY CONDITIONS','Corporate valuation','Explore U.S. corporate equity, net worth and debt, historical market P/E ratios and implied risk premiums when available.');
+  const view=activeView,archives=annualEarningsPanel()+await marketPePanel();
+  assertViewCurrent(view,task,refreshEpoch,catalog);
+  if(catalog.corporate_valuation_schema!==1)return html+notice('Corporate valuation data are not included in this snapshot.')+archives+(catalog.implied_erp_schema===1?await erpPanel():'');
   let data;
   const ids=['NCBCEPNW','NCBCMDPNWMV','NCBCMDPMVCE'];
   try{
     data=await load('corporate-valuation');
     if(data.generated!==catalog.generated||data.schema!==1||data.metrics?.length!==ids.length||ids.some(id=>!data.metrics.some(m=>m.id===id)))throw new Error('Release mismatch');
-  }catch(e){rethrowViewError(e);return html+notice('The corporate valuation snapshot could not be loaded or belongs to a different release.')+annualEarningsPanel()+(catalog.implied_erp_schema===1?await erpPanel():'');}
+  }catch(e){rethrowViewError(e);return html+notice('The corporate valuation snapshot could not be loaded or belongs to a different release.')+archives+(catalog.implied_erp_schema===1?await erpPanel():'');}
   html+=contextWarnings(data);
   const equityNet=data.metrics.find(m=>m.id==='NCBCEPNW');
   const latest=equityNet.points?.at(-1);
@@ -1084,7 +1099,7 @@ async function valuationView(){
   html+=answerPanel(current?'Market equity was '+fmt(latest.value/100,2)+' times net worth for U.S. nonfinancial corporations. This is a balance-sheet ratio, not a market-wide P/E.':'Current corporate valuation cannot be verified. Historical observations remain visible where available.',current?latest.date:'');
   html+='<div class="metrics">'+ids.map(id=>contextTile(data.metrics.find(m=>m.id===id),data)).join('')+'</div>';
   if(reference)html+='<section class="panel"><h2>How unusual is market equity relative to net worth?</h2><div class="metrics">'+metric('Historical percentile',fmt(reference.percentile,2)+'%','As of '+date(reference.observation))+metric('Prior 20-year median',fmt(reference.median,2)+'% of net worth',reference.n+' observed quarters')+'</div><p class="caption">Reference: '+esc(quarter(reference.first))+'–'+esc(quarter(reference.last))+'. Percentile is the share of prior readings below the latest plus half the share tied. The latest quarter is excluded; the chart history selector does not change this fixed comparison. Federal Reserve Z.1, revised historical data, not a market-wide P/E, fair value estimate or return forecast.</p></section>';
-  html+=annualEarningsPanel();
+  html+=archives;
   if(catalog.implied_erp_schema===1)html+=await erpPanel();
   html+=contextChart(data,['NCBCEPNW'],'How has market equity compared with net worth?','Percent of net worth');
   html+=contextChart(data,['NCBCMDPNWMV'],'How much debt is there relative to net worth?','Percent of net worth');
