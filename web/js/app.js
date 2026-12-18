@@ -17,6 +17,7 @@ import {twseStatus,twseProvenance,TWSE_METADATA,TWSE_LISTINGS} from './twse-valu
 import {erpSummary,ERP_METADATA} from './implied-erp.js';
 import {COUNTRIES as EQUITY_SIZE_COUNTRIES,equitySizeSummary,equitySizeSnapshotStatus} from './wdi-equity-size.js';
 import {inventorySummary,inventorySnapshotStatus} from './commodity-inventory.js';
+import {gasolineSeasonality} from './gasoline-seasonality.js';
 import {realDollarSummary} from './real-dollar-index.js';
 
 import {ANNUAL_SOURCE,annualEarningsArchive} from './us-equity-earnings-archive.js';
@@ -269,6 +270,22 @@ async function equitySizePanel(healthOnly=false){
   }catch(e){rethrowViewError(e);return heading+notice('Official WDI context unavailable, unverified, or belongs to another release.')+'</section>';}
 }
 
+async function gasolinePanel(){
+  const heading='<section class="panel" aria-label="Regular gasoline seasonality"><h2>How does regular gasoline compare with this time of year?</h2>';
+  const source='<p class="caption">U.S. Energy Information Administration (EIA) via <a href="https://fred.stlouisfed.org/series/GASREGW" target="_blank" rel="noopener noreferrer">FRED, GASREGW</a> · <a href="https://www.eia.gov/petroleum/gasdiesel/gas_proc-methods.php" target="_blank" rel="noopener noreferrer">Survey method</a> · <a href="https://www.eia.gov/about/copyrights_reuse.php" target="_blank" rel="noopener noreferrer">EIA reuse terms</a></p></section>';
+  try{
+    const data=await load('series/GASREGW'),r=gasolineSeasonality(catalog,data);
+    if(r.status!=='current')return heading+notice('Gasoline comparison unavailable. '+r.reason)+source;
+    const price=v=>'$'+fmt(v,3),gap=r.difference===0?'At the mean':fmt(Math.abs(r.difference)*100,2)+'¢ '+(r.difference>0?'above':'below');
+    return heading+'<p>U.S. average pump price for regular gasoline on <strong>'+date(r.latest)+'</strong>, in dollars per gallon including taxes.</p>'+
+      '<div class="metrics">'+metric('National price',price(r.price),'Latest Monday survey')+metric('Five-year seasonal mean',price(r.mean),'Five comparable Mondays')+
+      metric('Gap from mean',gap,'Per gallon')+metric('Prior range',price(r.min)+'–'+price(r.max),'Lowest to highest')+'</div>'+
+      '<p class="caption">Prices are in the dollars of each year. Local prices vary. This comparison does not adjust for inflation or predict future prices.</p>'+
+      '<details><summary>See the five survey dates and method</summary>'+table(r.reference.map(row=>({Monday:date(row.date),'Price per gallon':price(row.value)})))+
+      '<p>Mosaic averages the prices exactly 52, 104, 157, 209 and 261 weeks before the latest survey. The gap uses the unrounded mean. The comparison excludes surveys before the May 14, 2018 method change. All five dates are required, independent of the History selection. EIA publishes the prices. Mosaic calculates the comparison.</p></details>'+source;
+  }catch(e){rethrowViewError(e);return heading+notice('Gasoline comparison unavailable. The weekly prices could not be verified.')+source;}
+}
+
 async function inventoryPanel(healthOnly=false){
   const heading='<section class="panel commodity-inventory"><h2>U.S. crude oil inventory seasonality</h2>';
   try{
@@ -440,6 +457,7 @@ async function riskView(){
   if(state.view==='rates'&&catalog.treasury_curve_schema===1)html+=await treasuryCurvePanel();
   if(state.view==='inflation')html+=await inflationCompensationPanel();
   if(state.view==='credit')html+=hqmTncSpreadPanel();
+  if(state.view==='inflation')html+=await gasolinePanel();
   if(state.view==='inflation'&&catalog.commodity_inventory_schema===1)html+=await inventoryPanel();
   if(state.view==='equity'&&catalog.wdi_equity_size_schema===1)html+=await equitySizePanel();
   if(state.view==='rates')html+=await treasuryHistoryPanel()+await treasuryRegimesPanel();
