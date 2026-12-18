@@ -139,14 +139,16 @@ def check_catalog(report, scope, catalog):
                {'actual': len(ids), 'expected': EXPECTED_FEEDS})
     live = sum(i.get('live_ok') is True for i in indicators)
     unavailable = [i.get('series_id') for i in indicators if i.get('live_ok') is not True]
-    report.add(scope + '.feeds', 'FAIL' if live < MIN_LIVE_FEEDS else 'WARN' if live < EXPECTED_FEEDS else 'PASS',
-               'At least 65 of 77 feeds succeeded; partial failure remains visible',
-               {'live': live, 'minimum': MIN_LIVE_FEEDS, 'unavailable': unavailable})
     # Rights holds do not reduce the inventory or count toward successful feeds.
     # Old catalogs publishing these rows are invalid, even with valid hashes.
     withheld = {i['series_id']: i for i in indicators if isinstance(i.get('series_id'), str) and i['series_id'] in WITHHELD_IDS}
     valid_holds = {sid for sid, item in withheld.items()
                    if item == withheld_row(sid, catalog.get('generated'))}
+    failed = [sid for sid in unavailable if sid not in valid_holds]
+    report.add(scope + '.feeds', 'FAIL' if live < MIN_LIVE_FEEDS else 'WARN' if live < EXPECTED_FEEDS else 'PASS',
+               f'{live} feeds succeeded, {len(valid_holds)} source-only series, {len(failed)} other retrieval gaps',
+               {'live': live, 'minimum': MIN_LIVE_FEEDS, 'unavailable': unavailable,
+                'source_only': sorted(valid_holds), 'retrieval_gaps': failed})
     report.add(scope + '.publication_rights.catalog',
                'PASS' if valid_holds == WITHHELD_IDS else 'FAIL',
                'Rights-held sources have only reviewed metadata and explicitly unavailable values',
@@ -211,8 +213,9 @@ def check_catalog(report, scope, catalog):
                'Reference observations satisfy their individual publication or age budgets',
                {'stale_count': len(stale), 'series': stale})
     report.add(scope + '.availability', 'FAIL' if len(missing) > 15 else 'WARN' if missing else 'PASS',
-               'Usable observations exist independently of known comparison gaps',
-               {'unavailable_count': len(missing), 'series': sorted(set(missing))})
+               f'{len(set(missing)-valid_holds)} observation gaps beyond source-only series',
+               {'unavailable_count': len(missing), 'series': sorted(set(missing)),
+                'observation_gaps': sorted(set(missing)-valid_holds)})
     report.add(scope + '.known_gaps', 'WARN' if known else 'PASS',
                'Documented comparison gaps remain explicit and separate from feed failures',
                {'known_gaps': known}, alert=False)
@@ -554,9 +557,13 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                         attention.append({'id':metric['id'],'status':'late' if metric['status']=='current' else metric['status'],
                                           'latest_observation':observed})
                 mismatch=any(item['coverage_status']=='mismatch' for item in publication)
+                matched_late = sorted({x['id'] for x in attention if x['status'] == 'late'} &
+                                      {x['id'] for x in publication if x['coverage_status'] == 'matched'})
                 report.add(scope + '.context_freshness.' + filename.removesuffix('.json'),
                            'WARN' if attention or mismatch else 'PASS',
-                           'Research context freshness is separate from core indicator gates',
+                           (f'{len(matched_late)} late readings match publisher coverage through the dates below'
+                            if matched_late and len(matched_late) == len(attention) and not mismatch else
+                            'Research context freshness is separate from core indicator gates'),
                            {'noncurrent':attention, **({'publication':publication} if publication else {})},
                            alert=mismatch or any(x['status']=='unavailable' for x in attention))
             except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
@@ -1025,8 +1032,13 @@ def check_macro_sources(report, read):
                     problems[source] = 'invalid observation date'
     except (OSError, ValueError, KeyError, TypeError):
         problems['payload'] = 'missing or unreadable source inventory'
+    holds = next((g for g in report.gates if g['id'] == 'remote.publication_rights.portwatch'
+                  and g['status'] == 'PASS' and g['details'].get('shipping_sources_withheld') == 8), None)
+    shipping = {f'portwatch:{cp}' for cp in PORTWATCH_IDS}
+    shipping_only = holds and set(problems) == shipping and set(problems.values()) == {'unavailable'}
     report.add('remote.macro_watch.sources', 'WARN' if problems else 'PASS',
-               'Macro Watch source availability and publication evidence assessed',
+               ('Eight shipping sources excluded pending redistribution approval. No other source problems detected.'
+                if shipping_only else 'Macro Watch source availability and publication evidence assessed'),
                {'problems': problems, 'publication': publication,
                 **({'ecb_receipts': receipts} if receipts else {}),
                 **({'ecb_assessment_times': assessment_times} if assessment_times else {}),

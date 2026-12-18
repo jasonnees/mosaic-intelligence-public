@@ -906,3 +906,17 @@ def test_health_entrypoint_works_with_standard_library_only():
                             capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
     assert '--require-site' in result.stdout and '--remote-only' in result.stdout
+
+
+def test_only_exact_publication_holds_are_exempt_from_retrieval_gap_counts():
+    data = catalog()
+    first, held = data['indicators'][0], data['indicators'][-1]
+    first['live_ok'] = False
+    held['retrieved'] = NOW.isoformat()
+    report = health.Report(NOW)
+    health.check_catalog(report, 'test', data)
+    assert gate(report, '.publication_rights.catalog')['status'] == 'FAIL'
+    feeds = gate(report, '.feeds')
+    assert feeds['status'] == 'FAIL'
+    assert set(feeds['details']['retrieval_gaps']) == {first['series_id'], held['series_id']}
+    assert held['series_id'] in gate(report, '.availability')['details']['observation_gaps']
