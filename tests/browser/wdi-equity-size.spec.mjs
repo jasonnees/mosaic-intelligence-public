@@ -31,3 +31,16 @@ test('WDI health warns about the missing common year without unrelated synthetic
   await expect(panel.getByRole('link',{name:'Open listed equity size context'})).toBeVisible();
   expect(healthPaths.some(path=>/\/(?:household-stress|global-sovereign|treasury-curve|corporate-valuation|implied-erp|twse-valuation)\.json$/.test(path))).toBe(false);
 });
+
+test('Overview separates verified annual size from unavailable daily equity watches',async({page})=>{
+  const year=await mockSize(page);
+  await openView(page,'overview','Overview');
+  const card=page.locator('.domain-card').filter({has:page.locator('a[href="?view=equity"]')});
+  await expect(card).toContainText('Daily watches are unavailable');
+  await expect(card).toContainText(year+' · World Bank WDI / WFE');
+  await expect(card.locator('.domain-reading')).toContainText('% of GDP');
+  await mockSize(page,{bad:true});
+  await page.reload();
+  await expect(card).toContainText('Source links');
+  await expect(card.locator('.domain-reading')).toHaveCount(0);
+});

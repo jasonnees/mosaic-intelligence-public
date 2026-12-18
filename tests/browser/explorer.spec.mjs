@@ -158,6 +158,8 @@ test('Global Macro Watch shows ranked currency moves and responsive charts', asy
   await openView(page, 'macro', 'Global Macro Watch');
   await expect(page.getByRole('heading', {name: 'Current signals', exact: true})).toBeVisible();
   await expect(page.locator('#content .chart:visible')).toHaveCount(3);
+  await expect(page.locator('[data-portwatch-hold]')).toContainText('All eight routes');
+  await expect(page.locator('[aria-label="Global data alerts"]')).not.toContainText('IMF PortWatch');
   await expect(page.locator('[data-portwatch-hold]')).toContainText('explicit permission for automated bulk acquisition has not been verified');
   expect(await page.locator('[data-portwatch-hold]').evaluate(el=>Boolean(el.compareDocumentPosition(document.querySelector('.answer-panel')) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
   await expect(page.getByRole('heading',{name:'Shipping rerouting assessment paused',exact:true})).toBeVisible();

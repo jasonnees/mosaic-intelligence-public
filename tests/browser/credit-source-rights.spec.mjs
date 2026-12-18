@@ -16,7 +16,7 @@ test('credit publication holds are visible first; cached data is not requested o
   await page.goto('/?view=credit&series=BAMLC0A0CM');
   await expect(page.getByRole('heading',{name:'What is changing in credit stress?'})).toBeVisible();
   const alerts=page.locator('.data-alerts'),detail=page.locator('#indicator-detail');
-  await expect(alerts).toContainText('Publication withheld');
+  await expect(alerts).toContainText('available at the source only');
   const first=await page.evaluate(()=>Boolean(document.querySelector('.data-alerts').compareDocumentPosition(document.querySelector('#content .metrics'))&Node.DOCUMENT_POSITION_FOLLOWING));
   expect(first).toBeTruthy();
   for(const sid of ids){
@@ -25,7 +25,7 @@ test('credit publication holds are visible first; cached data is not requested o
     await expect(detail.getByRole('link',{name:'View source and redistribution terms'})).toHaveAttribute('href','https://fred.stlouisfed.org/series/'+sid);
     await expect(detail.getByRole('button',{name:'Download history'})).toHaveCount(0);
     await expect(detail.locator('.chart')).toHaveCount(0);
-    await expect(page.locator(`tr[data-series="${sid}"]`)).toContainText('Publication withheld');
+    await expect(page.locator(`tr[data-series="${sid}"] a`)).toHaveAttribute('href','https://fred.stlouisfed.org/series/'+sid);
     await expect(page.locator('#content')).not.toContainText('987,654,321');
   }
   expect(paths.some(path=>ids.some(id=>path.endsWith('/'+id+'.json')))).toBe(false);
@@ -57,22 +57,20 @@ test('held equity and housing series remain visible without values, requests, or
     await route.fulfill({response,json:data});
   });
   await page.goto('/?view=overview');
-  await expect(page.locator('.overview-metrics .metric').filter({hasText:'S&P 500 index level'})).toContainText('Publication withheld');
+  await expect(page.locator('.overview-metrics')).not.toContainText('S&P 500 index level');
+  await expect(page.locator('.overview-metrics')).toContainText('Housing starts');
+  await expect(page.locator('tr[data-series="SP500"]')).toHaveCount(0);
   const equityCard=page.locator('.domain-card').filter({has:page.locator('a[href="?view=equity"]')});
-  await expect(equityCard.locator('.badge')).toHaveText('Incomplete coverage');
-  await expect(equityCard).toContainText('4 of 4 series publication withheld.');
-  await expect(equityCard.locator('.domain-driver')).toHaveText('All indicators publication withheld');
-  await expect(equityCard.locator('.domain-reading')).toHaveText('—');
-  await expect(equityCard).toContainText('Current watch status is unknown');
+  await expect(equityCard.locator('.badge')).toHaveText(/^(Annual context|Source links)$/);
+  await expect(equityCard).toContainText('Daily watches are unavailable');
+  await expect(equityCard).not.toContainText('Within threshold');
   await expect(equityCard.locator('.chart')).toHaveCount(0);
-  await expect(equityCard).not.toContainText('Shown indicator:');
-  await expect(equityCard).toContainText('Current watch status is unknown');
   await expect(equityCard).not.toContainText('987,654,321');
   for(const [view,viewIds] of [['equity',equityIds],['housing',housingIds]]){
     await page.goto('/?view='+view+'&series='+viewIds[0]);
     const detail=page.locator('#indicator-detail');
     if(view==='equity'){
-      await expect(page.locator('.answer-panel')).toContainText('current watch status is unknown');
+      await expect(page.locator('.answer-panel')).toContainText('Current watch status is unknown');
       await expect(page.locator('.answer-panel')).not.toContainText('Latest relevant reading');
     }
     for(const sid of viewIds){
@@ -86,8 +84,8 @@ test('held equity and housing series remain visible without values, requests, or
       await expect(detail.getByRole('button',{name:'Download history'})).toHaveCount(0);
       await expect(detail.locator('.chart')).toHaveCount(0);
       const row=page.locator(`tr[data-series="${sid}"]`);
-      await expect(row).toContainText('Publication withheld');
-      await expect(row).toContainText('Unavailable');
+      await expect(row).toContainText('Source only');
+      await expect(row).toContainText('Watch unavailable');
       await expect(row.locator('.number')).toContainText('—');
       if(sid==='VIXCLS'){
         await expect(detail.locator('.notice')).toContainText('The VIX watch is not evaluated');
@@ -151,13 +149,13 @@ test('licensed energy spot-price holds retain units and provenance without leaki
 
   await page.goto('/?view=overview');
   const inflation=page.locator('.domain-card').filter({has:page.locator('a[href="?view=inflation"]')});
-  await expect(inflation.locator('.badge')).toHaveText('Incomplete coverage');
-  await expect(inflation).toContainText('3 of '+inflationCount+' series publication withheld.');
+  await expect(inflation.locator('.badge')).toHaveText(/^(Needs an update|Watch active|Selected reading)$/);
+  await expect(inflation).toContainText((inflationCount-3)+' of '+inflationCount+' series tracked here · 3 at source only');
   await expect(page.locator('#content')).not.toContainText('987,654,321');
 
   await page.goto('/?view=inflation&series='+ids[0]);
   const alerts=page.locator('.data-alerts'),detail=page.locator('#indicator-detail');
-  await expect(alerts).toContainText('Publication withheld');
+  await expect(alerts).toContainText('available at the source only');
   expect(await page.evaluate(()=>{
     const warnings=document.querySelector('.data-alerts'),metrics=document.querySelector('#content .metrics');
     return Boolean(warnings&&metrics&&(warnings.compareDocumentPosition(metrics)&Node.DOCUMENT_POSITION_FOLLOWING));
@@ -173,8 +171,8 @@ test('licensed energy spot-price holds retain units and provenance without leaki
     await expect(detail.locator('.chart')).toHaveCount(0);
     await expect(detail.getByRole('button',{name:'Download history'})).toHaveCount(0);
     const row=page.locator(`tr[data-series="${sid}"]`);
-    await expect(row).toContainText('Publication withheld');
-    await expect(row).toContainText('Unavailable');
+    await expect(row).toContainText('Source only');
+    await expect(row).toContainText('Watch unavailable');
     await expect(row).toContainText('Not evaluated');
     await expect(row.locator('.number')).toContainText('—');
     await expect(row.locator('.number')).toContainText(units[sid]);
@@ -229,15 +227,15 @@ test('Freddie Mac mortgage-rate holds suppress stale cached readings across Hous
   }}));
   await page.goto('/?view=overview');
   const housing=page.locator('.domain-card').filter({has:page.locator('a[href="?view=housing"]')});
-  await expect(housing.locator('.badge')).toHaveText('Incomplete coverage');
-  await expect(housing).toContainText('3 of '+housingCount+' series publication withheld.');
+  await expect(housing.locator('.badge')).toHaveText(/^(Needs an update|Watch active|Selected reading)$/);
+  await expect(housing).toContainText((housingCount-3)+' of '+housingCount+' series tracked here · 3 at source only');
   await expect(housing.locator('.domain-driver')).toHaveText('Housing starts');
-  await expect(housing).toContainText('Shown indicator:');
+  await expect(housing).not.toContainText('Within threshold');
   await expect(page.locator('#content')).not.toContainText('987,654,321');
 
   await page.goto('/?view=housing&series='+ids[0]);
   const detail=page.locator('#indicator-detail');
-  await expect(page.locator('.data-alerts')).toContainText('Publication withheld');
+  await expect(page.locator('.data-alerts')).toContainText('available at the source only');
   expect(await page.evaluate(()=>{
     const warnings=document.querySelector('.data-alerts'),metrics=document.querySelector('#content .metrics');
     return Boolean(warnings&&metrics&&(warnings.compareDocumentPosition(metrics)&Node.DOCUMENT_POSITION_FOLLOWING));
@@ -252,8 +250,8 @@ test('Freddie Mac mortgage-rate holds suppress stale cached readings across Hous
     await expect(detail.getByRole('button',{name:'Download history'})).toHaveCount(0);
     await expect(detail.locator('.chart')).toHaveCount(0);
     const row=page.locator(`tr[data-series="${sid}"]`);
-    await expect(row).toContainText('Publication withheld');
-    await expect(row).toContainText('Unavailable');
+    await expect(row).toContainText('Source only');
+    await expect(row).toContainText('Watch unavailable');
     await expect(row).toContainText('Not evaluated');
     await expect(row.locator('.number')).toContainText('—');
     await expect(row.locator('.number')).toContainText('%');
@@ -272,13 +270,14 @@ test('Freddie Mac mortgage-rate holds suppress stale cached readings across Hous
   // Household context preserves both related series' missingness and clear rights notice.
   await page.goto('/?view=household');
   const baseline=page.locator('#content section.panel').filter({has:page.getByRole('heading',{name:'Household borrowing and housing conditions',exact:true})});
+  await baseline.getByText('Mortgage rates are available at the source only').click();
   await expect(baseline.locator('.notice')).toContainText('Freddie Mac offers limited website publication terms');
   await expect(baseline.getByRole('link',{name:'Freddie Mac content use and syndication terms'})).toHaveAttribute('href',terms);
   await expect(baseline.locator('.reference-rate-notices')).toContainText('Secured Overnight Financing Rate (SOFR) is subject to the Terms of Use');
   expect(await baseline.evaluate(el=>Boolean(el.querySelector('.notice').compareDocumentPosition(el.querySelector('table'))&Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
   for(const name of names){
     const row=baseline.getByRole('row').filter({has:page.getByRole('cell',{name,exact:true})});
-    await expect(row.getByRole('cell')).toHaveText([name,'—','%','—','Publication withheld']);
+    await expect(row.getByRole('cell')).toHaveText([name,'—','%','—','Source only']);
   }
   await expect(page.locator('#content')).not.toContainText('987,654,321');
 
