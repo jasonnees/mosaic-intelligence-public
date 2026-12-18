@@ -255,3 +255,9 @@ def test_health_keeps_age_warning_and_surfaces_confirmed_period_mismatch():
     assert g['status']=='WARN' and not g['alert']
     assert g['details']['publication'][0]['coverage_status']=='matched'
     assert g['details']['noncurrent'][0]['status']=='late'
+    assert 'match publisher coverage' in g['claim']
+    target['points'].append({'date':'2026-03-31','value':None})
+    target['release_evidence']['reported_through']='2026-03-31'
+    g=report()
+    assert g['status']=='WARN'
+    assert 'match publisher coverage' not in g['claim']

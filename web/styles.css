@@ -81,3 +81,9 @@ nav a.nav-subitem{font-size:.81rem;padding:7px 10px 7px 26px;margin:1px 0}
 .reading-archive{border-left:4px solid #ad701d;padding:12px 18px;background:#fff8ea;color:#263c50;margin:1rem 0;overflow-wrap:anywhere}
 .reading-archive h3,.reading-archive p{margin:0 0 .55rem}
 .reading-archive p:last-child{margin:0}
+.case-figure .metrics{grid-template-columns:repeat(2,minmax(0,1fr));margin:15px 0}
+.market-image,.market-image img{display:block;width:100%;height:auto;cursor:zoom-in}
+.dated-coverage p{margin:4px 0}
+.dated-coverage ul{margin:6px 0;padding-left:20px}
+.dated-coverage li+li{margin-top:5px}
+@media(max-width:600px){.case-figure .metrics{grid-template-columns:1fr}.case-figure .metric{padding:12px}}

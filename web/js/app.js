@@ -5,7 +5,8 @@ import {publicationHeld,protectHeldCatalog,heldReason,heldPublisherEvidence} fro
 import {referenceRateRights,referenceRateIds,referenceRateRows,referenceRateTableRows} from './nyfed-reference-rights.js';
 import {assessPublication} from './ecb-calendar.js';
 import {protectPortwatchSnapshot,PORTWATCH_DATASET,PORTWATCH_TERMS,PORTWATCH_REASON} from './portwatch-hold.js';
-import {mortgageReset, contextMetricStatus, publicationCoverageLabel} from './household.js';
+import {figures} from './market-figures.js';
+import {mortgageReset, contextMetricStatus, publicationCoverageLabel, datedHouseholdCoverage} from './household.js';
 import {JST_SHA256, verifiedJstAudit} from './jst-audit.js';
 import {ReleaseMismatch, ViewSuperseded, ReleaseRetryBudget, RELEASE_RETRY_DELAY_MS, assertViewCurrent, settleViewLoads, requireAddressedCatalog, verifySnapshot, fetchSnapshot} from './release-data.js';
 import {readRoute, routeSearch, isPlainLinkClick} from './navigation.js';
@@ -665,17 +666,32 @@ async function macroView(){
 function macroAge(v,budget){const age=Math.floor((Date.now()-Date.parse(v))/86400000);return age>budget?notice(`Latest reference period is ${date(v)}; it exceeds the ${budget}-day expected age.`):age<0?notice('Future-dated source observations detected. Do not interpret these readings.'):'';}
 function macroTable(rows,title,filename){const selected=state.macroRecent?rows.slice(-12):rows;return `<section class="panel"><div class="panel-heading"><h2>${esc(title)}</h2>${download('Export history',rows,filename)}</div><label class="check"><input id="macro-recent" type="checkbox" ${state.macroRecent?'checked':''}>Show latest 12 periods</label><div style="margin-top:15px">${table(selected.slice().reverse().map(r=>Object.fromEntries(Object.entries(r).map(([k,v])=>[k==='date'?'Period':k,k==='date'?date(v):v]))),{heat:true,markEstimates:true})}</div><p class="caption">Color represents arithmetic sign, not risk. Missing values remain blank. Scroll sideways for all components.</p></section>`;}
 
-function marketHistoryHoldNotice(){
-  return `<section class="panel source-notes" aria-label="Daily market history publication hold"><h2>Daily market history withheld</h2>${notice(MARKET_HISTORY_SOURCE.reason)}<p>The daily equity benchmark, returns, drawdowns and history download are unavailable. The economic case studies remain separate; no other market series is substituted. <a href="${esc(MARKET_HISTORY_SOURCE.url)}" target="_blank" rel="noopener noreferrer">Kenneth French Data Library · source terms</a>.</p></section>`;
+function marketAccess(){
+  return `<p class="caption market-access">The <a href="${esc(MARKET_HISTORY_SOURCE.url)}" target="_blank" rel="noopener noreferrer">Kenneth French Data Library</a> allows figures and summary statistics. For the daily observations, use the library’s Fama/French 3 Factors daily file. Mosaic does not redistribute that file.</p>`;
+}
+function caseFigure(r,pre){
+  const f=figures[r.id+(pre?'-pre':'-full')];
+  if(!f||f.start!==r.start||f.end!==r.end||f.viewStart!==r.view_start||f.viewEnd!==r.view_end||
+    f.first<r.view_start||f.last>r.view_end||(pre&&f.last>=r.start))return notice('No verified market figure matches these case dates.');
+  const path='/assets/market-figures/'+f.image;
+  const alt='US stock market from '+date(f.first)+' to '+date(f.last)+'. Total return '+fmt(f.gain)+'%. Largest drawdown '+fmt(f.decline)+'% on '+date(f.low)+'.';
+  return `<section class="panel case-figure"><h2>US equity returns and drawdowns</h2>
+    <p>${date(f.first)} – ${date(f.last)} · ${pre?'Only closes before the stress period are included.':'Shading marks the stress period from '+date(r.start)+' to '+date(r.end)+'.'}</p>
+    <div class="metrics">${metric('Total return',fmt(f.gain)+'%','Entire displayed period')}${metric('Largest drawdown',fmt(f.decline)+'%','Low on '+date(f.low))}</div>
+    <a class="market-image" href="${esc(path)}" target="_blank" rel="noopener noreferrer"><img src="${esc(path)}" alt="${esc(alt)}"></a>
+    <p class="caption">Select the chart to enlarge it. Both measures use the full displayed window.</p>
+    <details><summary>Market benchmark and calculation</summary><p>We add the daily risk-free rate to the excess market return in the <a href="${esc(MARKET_HISTORY_SOURCE.definition_url)}">Fama/French three factors</a>. This estimates the value-weighted US stock market total return. Starting at 100 at the first close, we compound each subsequent daily return. Drawdown measures the fall from the highest close so far within this window. The October 2026 research vintage includes revisions. These figures use hindsight.</p></details>
+    ${marketAccess()}</section>`;
 }
 async function historyView(){
-  let html=intro('PERSPECTIVE FROM THE PAST','Different shocks. Different lessons.','Explore twelve historical stress periods and their economic evidence. History offers context, not a template for the next downturn.')+marketHistoryHoldNotice();
+  let html=intro('PERSPECTIVE FROM THE PAST','Different shocks. Different lessons.','Explore twelve historical stress periods and their economic evidence. History offers context, not a template for the next downturn.');
   let data;
   try{data=await load('history');}catch(e){rethrowViewError(e);return html+notice('Historical economic evidence is unavailable because its publication-hold release could not be verified. Check for an update and try again.');}
   const r=data.cases.find(c=>c.id===state.regime)||data.cases[0];state.regime=r.id;
   const v=r.variants[state.pre?'pre':'full'];
   html+=`<section class="panel"><label class="field">Historical period<select id="regime" aria-label="Historical period">${data.cases.map(c=>`<option value="${c.id}" ${c.id===r.id?'selected':''}>${esc(c.button)}</option>`).join('')}</select></label><div style="margin-top:18px"><label class="check"><input type="checkbox" id="pre-only" ${state.pre?'checked':''}>Show pre-stress reference periods only</label></div></section>`;
   html+=`<div class="eyebrow">${esc(r.kind)}</div><h2>${esc(r.title)}</h2>${answerPanel(r.context,r.end)}<p class="intro">${esc(r.context)}</p>${notice('Historical economic teaching snapshot through December 2024. Revised macro history contains hindsight.',true)}`;
+  html+=caseFigure(r,state.pre);
   html+=`<div class="grid-equal"><section class="panel"><h3>What was under pressure</h3><ul class="source-notes">${r.stresses.map(s=>`<li>${esc(s)}</li>`).join('')}</ul></section><section class="panel"><h3>What to look for</h3><p class="source-notes">${esc(r.investigate)}</p><h3>What this view cannot tell you</h3><p class="source-notes">${esc(r.blind_spot)}</p><a href="${esc(r.source_url)}" target="_blank" rel="noopener noreferrer">${esc(r.source_title)}</a></section></div>`;
   const shade=state.pre?[]:[{type:'rect',xref:'x',yref:'paper',x0:r.start,x1:r.end,y0:0,y1:1,fillcolor:'#c96c8319',line:{width:0},layer:'below'}];
   html+=`<div class="grid-equal">${Object.entries(v.indicators).map(([sid,d])=>`<section class="panel"><h3>${esc(d.definition.name)}</h3><p class="caption">${esc(d.definition.role)} · ${esc(d.definition.unit)}</p>${referenceRateNotices([sid],d.points.some(p=>p.value!=null))}${d.points.some(p=>p.value!=null)?plot([line(d.points,'value',d.definition.name)],{height:280,shapes:shade},true,true,null,sid):empty('No usable observations for this series and period.')}</section>`).join('')}</div>`;
@@ -725,7 +741,7 @@ async function healthView(){
   const tracked=catalog.indicators.filter(i=>!publicationHeld(i.series_id)),verified=tracked.filter(i=>i.live_ok===true),fresh=catalog.indicators.filter(i=>obs(i).status==='fresh'),gaps=catalog.indicators.filter(i=>obs(i).known_limitation),attention=catalog.indicators.filter(issue);
   let macroHealth='';
   try{const macro=await load('macro-watch');const sources=(macro.sources||[]).map(s=>{const age=s.latest_observation?Math.floor((Date.now()-Date.parse(s.latest_observation+'T00:00:00Z'))/86400000):null;const observationStatus=s.status==='unavailable'||s.status==='invalid'?s.status:expiry(catalog)||age==null||!Number.isFinite(age)?'late':age<0?'invalid':age>s.freshness_budget_days?'late':'current';const publication=s.id?.startsWith('currency:')?assessPublication(s):{};const status=observationStatus==='current'&&publication.publication_status?publication.publication_status:observationStatus;return {...s,...publication,age,observationStatus,status};});const bad=sources.filter(macroIssue);const rank={unavailable:0,invalid:1,late:2};bad.sort((x,y)=>(rank[x.status]??3)-(rank[y.status]??3));macroHealth='<section class="panel"><h2>Global Macro Watch feeds</h2>'+portwatchNotice()+(bad.length?'<div class="health-card-grid">'+bad.map(s=>'<article class="health-card"><strong>'+esc(statusLabel(s.status))+' · '+esc(s.name)+'</strong><p>'+esc(s.latest_observation||'Observation unavailable')+' · '+(s.age==null?'last seen at unknown age':'last seen '+s.age+' days ago')+' · expected within '+esc(String(s.freshness_budget_days))+' days</p><p class="caption">'+esc(s.note||s.error||'Review source availability and publication timing.')+'</p></article>').join('')+'</div>':'<p>No additional source warnings outside the shipping pause.</p>')+'<details><summary>Domain health and source coverage ('+Object.keys(macro.domain_health||{}).length+')</summary>'+table(Object.entries(macro.domain_health||{}).map(([domain,h])=>({Domain:domain,Status:h.status,'Current sources':h.current_sources,'Sources checked':h.source_count,Quorum:h.quorum_met?'Met':'Not met',Meaning:h.meaning})))+'</details><details><summary>All source retrieval and freshness details ('+sources.length+')</summary>'+table(sources.map(s=>({Source:s.name,Publisher:s.publisher,Status:s.status,Observation:s.latest_observation,Age:s.age==null?'—':s.age+' days',Budget:s.freshness_budget_days+' days',Retrieved:s.retrieved,Notes:s.error||s.note})))+'</details></section>';}catch(e){rethrowViewError(e);macroHealth='<section class="panel"><h2>Global Macro Watch feeds</h2>'+portwatchNotice()+'<p>Source health is unavailable because the snapshot could not be loaded.</p></section>';}
-  let researchHealth=marketHistoryHoldNotice();
+  let researchHealth='<section class="panel"><h2>Historical market figures</h2><p><a href="?view=history">Explore US equity returns and drawdowns</a> for the 12 historical cases.</p>'+marketAccess()+'</section>';
   if([1,2].includes(catalog.research_context_schema)){
     for(const [key,view,title] of [['household-stress','household','Household financial stress'],['global-sovereign','sovereign','Global sovereign debt']]){
       try{
@@ -1109,16 +1125,26 @@ async function macroWatchView(){
 
 function contextWarnings(data){
   const bad=data.metrics.filter(m=>contextMetricStatus(m,data.generated)!=='current');
-  const ageWarnings=bad.map(m=>{
-    const e=m.release_evidence;
-    const age=m.name+': '+statusLabel(contextMetricStatus(m,data.generated))+(m.latest_observation?' (last '+date(m.latest_observation)+')':'');
-    if(e?.coverage_status!=='matched')return age;
-    return age+' — publisher-listed period matched at retrieval'+(e.reported_through?'; listed through '+e.reported_through:'')+
-      (e.published?'; listed publication '+e.published+(e.precision==='month'?' (month only)':''):'')+'.';
+  const groups=new Map(),ageWarnings=[];
+  for(const m of bad){
+    const coverage=Date.parse(catalog.expires)>Date.now()?datedHouseholdCoverage(m,data.generated):null;
+    if(coverage){
+      const key=[coverage.publisher,coverage.through,coverage.published].join('|');
+      if(!groups.has(key))groups.set(key,{...coverage,labels:[]});
+      groups.get(key).labels.push(coverage.label);
+    }else{
+      const age=m.name+': '+statusLabel(contextMetricStatus(m,data.generated))+(m.latest_observation?' (last '+date(m.latest_observation)+')':'');
+      ageWarnings.push(age+(m.release_evidence?.coverage_status==='matched'&&m.points?.at(-1)?.value==null?' · Final value missing':''));
+    }
+  }
+  const lag=[...groups.values()].map(g=>{
+    const publication=g.month?new Date(g.published+'-01T00:00:00Z').toLocaleDateString('en-US',{month:'long',year:'numeric',timeZone:'UTC'}):date(g.published);
+    return g.publisher+' · '+g.labels.join(' and ')+' through '+date(g.through)+'. Published '+publication+'.';
   });
   const mismatchWarnings=data.metrics.filter(m=>m.release_evidence?.coverage_status==='mismatch').map(m=>m.name+': publisher-listed period '+m.release_evidence.reported_through+' differs from the downloaded archive; investigate source.');
   const warnings=[...ageWarnings,...mismatchWarnings];
-  return warnings.length?(data.metrics.some(m=>m.release_evidence)?noticeList('',warnings):notice(warnings.join(' · '))):'';
+  const issues=warnings.length?(data.metrics.some(m=>m.release_evidence)?noticeList('',warnings):notice(warnings.join(' · '))):'';
+  return issues+(lag.length?'<div class="notice info dated-coverage"><strong>Historical readings</strong><p>These observations are older than the current-data window. The files matched the periods listed by each publisher when checked.</p><ul>'+lag.map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul></div>':'');
 }
 function contextTile(m,data){
   const current=contextMetricStatus(m,data.generated)==='current'&&m?.release_evidence?.coverage_status!=='mismatch';

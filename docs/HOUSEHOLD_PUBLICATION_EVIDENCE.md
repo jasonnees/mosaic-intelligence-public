@@ -32,3 +32,9 @@ The following publisher pages were actually retrieved and parsed. These are date
 Initial retrieved publisher page digests: FHFA `e98d33e50ebeb93402cac29ca4d99d11fc05ee0e8d0950412b9b2f41db178b3e`; CFPB `90d90a1f8c1ae70cc4965309670db54e63af3b52ea9869a2b4da43737775da6f`. Webpage content can change without a data revision. The feature stores hashes and extracted metadata, not the publisher page HTML.
 
 Do not interpret matching coverage as proof no newer release exists or as evidence of the original release vintage. It means the observed final archive period matches a publisher-listed period at the recorded page retrieval time.
+
+## Historical readings in the interface
+
+Rechecked December 18, 2026. FHFA new originations still ended in December 2025. Its separate outstanding loan release cannot extend the origination series. Both CFPB delinquency downloads ended in March 2026. The publisher gives only a month for the November publication.
+
+Household and Data health group these four readings by publisher, observation date and publication date when they exceed their 210-day FHFA or 180-day CFPB window. Grouping requires an unexpired release, recent source checks, a recognized publisher listing with a digest, matching coverage and a finite value for the listed final period. The age status remains late in diagnostics. Missing data, a suppressed final value, a mismatch or an unverified listing still gets a separate warning. No missing months or quarters are filled.
