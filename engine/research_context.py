@@ -8,6 +8,8 @@ import hashlib
 import io
 import math
 import re
+import time
+import zlib
 from zipfile import ZipFile, BadZipFile
 
 from publication_evidence import read_publisher_page, release_evidence, validate_release_evidence
@@ -50,6 +52,9 @@ FHFA_ARCHIVES = (
 )
 
 
+FHFA_ZIP_URLS = frozenset(FHFA_BASE + stem + '.zip' for stem, _ in FHFA_ARCHIVES)
+
+
 def cfpb_archive_period(url, suffix):
     pattern = re.escape(CFPB_BASE + 'StateMortgagesPercent-' + suffix + '-thru-')
     match = re.fullmatch(pattern + r'([0-9]{4}-(?:0[1-9]|1[0-2]))\.csv', url)
@@ -64,9 +69,13 @@ def cfpb_archive_period(url, suffix):
 def approved_source_url(url):
     if not isinstance(url, str):
         return False
-    if url in (FHFA, CFPB, BIS_URL) or any(url == FHFA_BASE + stem + '.zip' for stem, _ in FHFA_ARCHIVES):
+    if url in (FHFA, CFPB, BIS_URL) or url in FHFA_ZIP_URLS:
         return True
     return any(cfpb_archive_period(url, spec[3]) is not None for spec in CFPB_METRICS.values())
+
+
+class _FHFAResponseError(ValueError):
+    """Only local categories and HTTP status codes may reach published diagnostics."""
 
 
 def fetch_bytes(url, limit=MAX_DOWNLOAD):
@@ -74,18 +83,36 @@ def fetch_bytes(url, limit=MAX_DOWNLOAD):
     import requests
     if not approved_source_url(url):
         raise ValueError('Unapproved research source URL')
-    with requests.get(url, timeout=(10, 40), stream=True, allow_redirects=False) as response:
-        # Reject all redirects, including between files on the same publisher.
-        # A different file can share the same schema and dates, so origin alone
-        # cannot prove the response is the requested research series.
-        if response.status_code != 200 or response.url != url or response.history:
-            raise ValueError('Unverified research source response')
-        result = bytearray()
-        for data in response.iter_content(65536):
-            result.extend(data)
-            if len(result) > limit:
-                raise ValueError('Source exceeds bounded download size')
-        return bytes(result)
+    archive = url in FHFA_ZIP_URLS
+    attempts = 2 if archive else 1
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(2)
+        with requests.get(url, timeout=(10, 40), stream=True, allow_redirects=False) as response:
+            # Even a redirect between two same-schema files can change series identity.
+            if response.url != url or response.history:
+                if archive:
+                    raise _FHFAResponseError('FHFA archive response identity could not be verified.')
+                raise ValueError('Unverified research source response')
+            status = response.status_code
+            if status != 200:
+                if not archive:
+                    raise ValueError('Unverified research source response')
+                # Close the response before waiting. Defer any server-directed
+                # retry to a later refresh rather than guessing when to resume.
+                if (attempt == 0 and status in (502, 503, 504)
+                        and 'Retry-After' not in response.headers and 'Location' not in response.headers):
+                    continue
+                suffix = ' after one retry' if attempt else ''
+                raise _FHFAResponseError(f'FHFA archive request returned HTTP {status:d}{suffix}.')
+            result = bytearray()
+            for data in response.iter_content(65536):
+                result.extend(data)
+                if len(result) > limit:
+                    if archive:
+                        raise _FHFAResponseError('FHFA archive exceeded the download size limit.')
+                    raise ValueError('Source exceeds bounded download size')
+            return bytes(result)
 
 
 def period_end(period, *, step=None):
@@ -239,11 +266,20 @@ def household_context(now, get=fetch_bytes, offline=False):
             if offline:
                 raise ValueError('Offline preview')
             raw = get(url)
-            parsed = parse_fhfa(raw, stem + '.csv', specs, now.date())
-            digest = hashlib.sha256(raw).hexdigest()
-            retrieved = utc_now()
-        except (ValueError, KeyError, TypeError, UnicodeError, BadZipFile, OSError, csv.Error):
-            error = 'Offline preview; source not requested.' if offline else 'FHFA download or schema could not be verified.'
+        except _FHFAResponseError as exc:
+            error = str(exc)
+        except (ValueError, KeyError, TypeError, OSError):
+            error = 'Offline preview; source not requested.' if offline else 'FHFA archive download could not be verified.'
+        else:
+            try:
+                parsed = parse_fhfa(raw, stem + '.csv', specs, now.date())
+            except (BadZipFile, zlib.error, EOFError, RuntimeError, OSError):
+                error = 'FHFA ZIP archive could not be read or verified.'
+            except (ValueError, KeyError, TypeError, csv.Error):
+                error = 'FHFA archive contents did not pass validation.'
+            else:
+                digest = hashlib.sha256(raw).hexdigest()
+                retrieved = utc_now()
         for sid,spec in specs.items():
             metric=make_metric(sid,spec,parsed.get(sid,[]),'FHFA NMDB',now,210,digest,error,url,retrieved)
             metric['release_evidence']=release_evidence(fhfa_page,fhfa_state,url,metric['points'],now.date())
