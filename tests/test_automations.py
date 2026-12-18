@@ -24,6 +24,7 @@ class FakeAPI:
         self.run_branch = 'main'
         self.event = 'schedule'
         self.calls = []
+        self.schedule_hours = list(range(1, 25))
 
     def __call__(self, path, params=None):
         self.calls.append((path, params))
@@ -31,7 +32,8 @@ class FakeAPI:
             return {'default_branch': 'main'}
         if path.endswith('/jobs'):
             run_id = int(path.split('/runs/')[1].split('/')[0])
-            name = next(name for name, value in self.run_ids.items() if value == run_id)
+            name = 'health.yml' if run_id >= 100 else next(
+                name for name, value in self.run_ids.items() if value == run_id)
             if name in self.missing_jobs:
                 return {'jobs': []}
             return {'jobs': [{'name': audit.REQUIRED_JOBS[name],
@@ -46,6 +48,11 @@ class FakeAPI:
             return {'workflow_runs': []}
         run = {'id': self.run_ids[name], 'head_branch': self.run_branch, 'event': self.event, 'status': 'completed',
                'conclusion': 'success', 'updated_at': (NOW-timedelta(hours=self.ages[name])).isoformat()}
+        run['created_at'] = run['updated_at']
+        if params.get('event') == 'schedule' and name == 'health.yml':
+            return {'workflow_runs': [dict(run, id=run['id'] if n == 0 else 100+n,
+                                           created_at=(NOW-timedelta(hours=h)).isoformat())
+                                      for n, h in enumerate(self.schedule_hours)]}
         if name in self.failures and 'status' not in params:
             run.update(id=11, conclusion='failure', updated_at=NOW.isoformat())
         return {'workflow_runs': [run]}
@@ -232,3 +239,51 @@ def test_report_written_without_live_calls_when_bootstrap_unconfigured(tmp_path,
     path = tmp_path/'audit.json'
     assert audit.main(['--report', str(path)]) == 1
     assert json.loads(path.read_text())['status'] == 'FAIL'
+
+
+@pytest.mark.parametrize('event', ['workflow_run', 'workflow_dispatch', 'push', 'repository_dispatch'])
+def test_followup_success_does_not_prove_schedule(event):
+    api = FakeAPI()
+    api.event = event
+    result = run(api)
+    assert gate(result, 'automation.health.recency')['status'] == 'PASS'
+    assert gate(result, 'automation.health.schedule')['status'] == 'FAIL'
+
+
+@pytest.mark.parametrize('hours,expected', [([1, 9, 18, 22], 'WARN'), ([16], 'FAIL'),
+                                            ([], 'FAIL'), ([-1], 'FAIL'), ([1], 'WARN'),
+                                            (list(range(1, 25)), 'PASS')])
+def test_schedule_gaps_and_original_creation_time(hours, expected):
+    api = FakeAPI()
+    api.schedule_hours = hours
+    result = run(api)
+    assert gate(result, 'automation.health.recency')['status'] == 'PASS'
+    assert gate(result, 'automation.health.schedule')['status'] == expected
+
+
+def test_skipped_schedule_job_is_not_a_success():
+    api = FakeAPI()
+    api.schedule_hours = [1]
+    api.job_conclusions['health.yml'] = 'skipped'
+    assert gate(run(api), 'automation.health.schedule')['status'] == 'FAIL'
+
+
+def test_schedule_uses_an_older_actual_success_after_a_skipped_run():
+    class SkippedLatest(FakeAPI):
+        def __call__(self, path, params=None):
+            if path.endswith(f"/runs/{self.run_ids['health.yml']}/jobs"):
+                return {'jobs': [{'name': 'health', 'status': 'completed', 'conclusion': 'skipped'}]}
+            return super().__call__(path, params)
+    report = run(SkippedLatest())
+    assert gate(report, 'automation.health.schedule')['details']['age_hours'] == 2
+
+
+def test_unreadable_schedule_does_not_erase_operational_check():
+    class BadHistory(FakeAPI):
+        def __call__(self, path, params=None):
+            if params and params.get('event') == 'schedule':
+                raise ValueError('Unreadable')
+            return super().__call__(path, params)
+    report = run(BadHistory())
+    assert gate(report, 'automation.health.schedule')['status'] == 'FAIL'
+    assert gate(report, 'automation.health.recency')['status'] == 'PASS'

@@ -52,3 +52,9 @@ GitHub schedules can be delayed or disabled. A daily auditor running inside GitH
 The audit verifies script/workflow completion and exposed health evidence. It cannot certify that a site has no vulnerabilities, that all dependencies are vulnerability-free, or that an email reached the recipient's inbox. Incident delivery and recovery must be tested after activation.
 
 GitHub API contracts: [workflow details](https://docs.github.com/en/rest/actions/workflows#get-a-workflow) and [workflow run history](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow).
+
+### Checking the scheduler separately
+
+Each workflow has a separate schedule check. Only scheduled runs on the default branch with a successful required job qualify. The audit uses the original creation time and the operating windows above. A retry of an old run cannot make it recent. Pushes, manual runs and post-deployment checks still count toward operational recency.
+
+For hourly site health, the audit also warns when any interval without a scheduled arrival exceeds three hours in the preceding 24 hours, including either edge of that window. This tolerates short delays. The arrival count includes failed and pending attempts. A gap describes the history visible in GitHub, without identifying its cause. Inspect the scheduled runs and the independent monitor before deciding on recovery. The audit never dispatches a deployment.
