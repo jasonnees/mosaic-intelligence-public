@@ -27,10 +27,10 @@ test('publication holds and failed feeds do not crowd out active watch links',as
   for(const [view,title] of [['overview','Overview'],['catalog','Data catalog']]){
     await openView(page,view,title);
     const alerts=page.getByRole('region',{name:'Data alerts'});
-    const summary=alerts.locator('summary').filter({hasText:'Publication withheld'});
+    const summary=alerts.locator('summary').filter({hasText:'available at the source only'});
     expect(holdCount).toBeGreaterThan(0);
     await expect(summary).toBeVisible();
-    await expect(summary).toContainText('Publication withheld for '+holdCount+' indicators');
+    await expect(summary).toContainText(holdCount+' indicators available at the source only');
     await expect(alerts).toContainText('13 data issues · 2 active watches · 1 known gap');
     const watches=alerts.getByRole('listitem').filter({hasText:'Active watch'});
     await expect(watches).toHaveCount(2);
@@ -41,7 +41,23 @@ test('publication holds and failed feeds do not crowd out active watch links',as
     await alerts.getByText('Show 1 more data issue',{exact:true}).click();
     await expect(alerts.getByText('Synthetic retrieval failure',{exact:true}).last()).toBeVisible();
     await summary.click();
-    await expect(alerts.locator('details').first().getByRole('link')).toHaveCount(holdCount);
+    await expect(alerts.locator('details').first().locator('a[href^="https://fred.stlouisfed.org/series/"]')).toHaveCount(holdCount);
     await expect(alerts.locator('a[href="?view=equity&series=SP500"]')).toBeVisible();
   }
+});
+
+
+test('source-only links are separate from retrieval failures and tracked credit series',async({page})=>{
+  await openView(page,'credit','Credit stress');
+  const held=page.locator('tr[data-series="BAMLC0A0CM"]');
+  await expect(held).toHaveCount(0);
+  await expect(page.locator('.source-access')).not.toHaveAttribute('open','');
+  await page.locator('button[data-filter="Source links"]').click();
+  await expect(held.locator('a')).toHaveAttribute('href','https://fred.stlouisfed.org/series/BAMLC0A0CM');
+  await expect(page.locator('#indicator-detail')).toHaveCount(0);
+  await page.locator('button[data-filter="Needs attention"]').click();
+  await expect(held).toHaveCount(0);
+  await page.locator('button[data-filter="All"]').click();
+  await expect(page.locator('tr[data-series="NFCI"]')).toBeVisible();
+  await expect(held).toHaveCount(0);
 });

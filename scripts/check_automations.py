@@ -91,6 +91,23 @@ def audit(repository, site_url, monitor_url='', *, api=None, get=read_http, now=
         add('automation.authentication', 'FAIL', 'Read-only GitHub Actions access is configured', {'state': 'BOOTSTRAP_PENDING'})
     else:
         base = f'/repos/{repository}'
+        jobs_by_run = {}
+
+        def job_succeeded(run, filename):
+            # A skipped maintenance job can leave a green workflow.
+            run_id = run.get('id')
+            if type(run_id) is not int or run_id <= 0:
+                raise ValueError('Invalid run identifier')
+            if run_id not in jobs_by_run:
+                jobs = api(base + f'/actions/runs/{run_id}/jobs',
+                           {'filter': 'latest', 'per_page': 100}).get('jobs')
+                if not isinstance(jobs, list):
+                    raise ValueError('Invalid job evidence')
+                jobs_by_run[run_id] = jobs
+            return any(job.get('name') == REQUIRED_JOBS[filename]
+                       and job.get('status') == 'completed'
+                       and job.get('conclusion') == 'success' for job in jobs_by_run[run_id])
+
         try:
             branch = api(base).get('default_branch')
             if not isinstance(branch, str) or not branch:
@@ -117,38 +134,64 @@ def audit(repository, site_url, monitor_url='', *, api=None, get=read_http, now=
                         {'state': 'MISSING_OR_UNREADABLE'})
                     continue
                 try:
+                    # A rerun keeps its original creation time. Push, dispatch and
+                    # deployment follow-ups cannot establish scheduler coverage.
+                    history = api(endpoint + '/runs', {'branch': branch, 'event': 'schedule',
+                                                       'per_page': 30})['workflow_runs']
+                    if not isinstance(history, list):
+                        raise ValueError('Invalid schedule history')
+                    scheduled = [(timestamp(r['created_at']), r) for r in history
+                                 if r.get('event') == 'schedule' and r.get('head_branch') == branch]
+                    scheduled.sort(key=lambda pair: pair[0], reverse=True)
+                    if scheduled and scheduled[0][0] > now + timedelta(minutes=5):
+                        raise ValueError('Future scheduled run')
+                    verified = next(((t, r) for t, r in scheduled if r.get('status') == 'completed'
+                                     and r.get('conclusion') == 'success'
+                                     and t <= timestamp(r['updated_at']) <= now + timedelta(minutes=5)
+                                     and job_succeeded(r, filename)), None)
+                    details = {'target_hours': target, 'fail_hours': fail, 'branch': branch,
+                               'required_job': REQUIRED_JOBS[filename]}
+                    status = 'FAIL'
+                    if verified:
+                        created, success = verified
+                        age = (now - created).total_seconds() / 3600
+                        details.update(run_id=success['id'], created_at=created.isoformat(),
+                                       age_hours=round(age, 2))
+                        status = 'FAIL' if age > fail else 'WARN' if age > target else 'PASS'
+                    else:
+                        details['reason'] = 'No verified scheduled success in the last 30 scheduled runs'
+                    if filename == 'health.yml':
+                        # Arrival gaps measure schedule delivery, independently of job outcomes.
+                        start = now - timedelta(hours=24)
+                        arrivals = [t for t, _ in scheduled if start <= t <= now]
+                        bounds = [now, *arrivals, start]
+                        gap = max(a-b for a, b in zip(bounds, bounds[1:]))
+                        details.update(arrivals_24h=len(arrivals), max_gap_hours=round(gap.total_seconds()/3600, 2),
+                                       gap_target_hours=3)
+                        if gap > timedelta(hours=3) and status == 'PASS':
+                            status = 'WARN'
+                    add(gate_id + '.schedule', status, f'{filename} scheduled runs meet coverage targets', details)
+                except Exception:
+                    add(gate_id + '.schedule', 'FAIL', f'{filename} schedule evidence is accessible and valid')
+                try:
                     payload = api(endpoint + '/runs', {'branch': branch, 'status': 'success', 'per_page': 30})
                     candidates = payload.get('workflow_runs')
                     if not isinstance(candidates, list):
                         raise ValueError('Invalid workflow run response')
-                    valid = []
-                    for run in candidates:
-                        if (run.get('head_branch') != branch or run.get('conclusion') != 'success'
-                                or run.get('status') != 'completed' or run.get('event') == 'pull_request'):
-                            continue
-                        completed = timestamp(run['updated_at'])
+                    successes = [(timestamp(r['updated_at']), r) for r in candidates
+                                 if r.get('head_branch') == branch and r.get('conclusion') == 'success'
+                                 and r.get('status') == 'completed' and r.get('event') != 'pull_request']
+                    for completed, run in sorted(successes, key=lambda pair: pair[0], reverse=True):
                         if completed > now + timedelta(minutes=5):
                             raise ValueError('Future successful run')
-                        # GitHub can report workflow success when its actual checks were skipped.
-                        run_id = run.get('id')
-                        if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
-                            raise ValueError('Invalid run identifier')
-                        jobs = api(base + f'/actions/runs/{run_id}/jobs',
-                                   {'filter': 'latest', 'per_page': 100}).get('jobs')
-                        if not isinstance(jobs, list):
-                            raise ValueError('Invalid job evidence')
-                        if not any(job.get('name') == REQUIRED_JOBS[filename]
-                                   and job.get('status') == 'completed'
-                                   and job.get('conclusion') == 'success' for job in jobs):
-                            continue
-                        valid.append((completed, run))
-                    if not valid:
+                        if job_succeeded(run, filename):
+                            break
+                    else:
                         add(gate_id + '.recency', 'FAIL', f'{filename} has a completed successful default-branch run',
                             {'state': 'BOOTSTRAP_PENDING', 'reason': 'No verified successful run',
                              'target_hours': target, 'fail_hours': fail,
                              'required_job': REQUIRED_JOBS[filename]})
                         continue
-                    completed, run = max(valid, key=lambda row: row[0])
                     age = (now - completed).total_seconds() / 3600
                     status = 'FAIL' if age > fail else 'WARN' if age > target else 'PASS'
                     add(gate_id + '.recency', status, f'{filename} last succeeded within its operating window',

@@ -87,7 +87,7 @@ test('Rejected provenance timestamps stay unavailable on valuation and health vi
   const healthPaths=[];page.on('request',request=>healthPaths.push(new URL(request.url()).pathname));
   await openView(page,'health','Data health');
   await expect(page.getByRole('heading',{name:'Global Macro Watch feeds',exact:true})).toBeVisible();
-  await expect(page.getByText('No warnings among the listed Global Macro Watch sources.',{exact:true})).toBeVisible();
+  await expect(page.getByText('No additional source warnings outside the shipping pause.',{exact:true})).toBeVisible();
   await expect(page.locator('[data-portwatch-hold]')).toContainText('Shipping data paused.');
   const health=page.locator('section.panel').filter({has:page.getByRole('heading',{name:'Taiwan-listed stock valuation'})});
   await expect(health).toContainText('Unavailable');

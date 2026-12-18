@@ -62,3 +62,24 @@ test('automation and browser incidents recover independently and cannot override
   assert.equal((await e.STATE.get('incident:browser')).issues.length,0);
   assert.equal(e.mail.length,3);assert.ok(e.mail.every(m=>m.to==='jason.nees@live.com'));
 });
+
+test('verified holds are reported once alongside real failures and malformed holds still alert',async()=>{
+  const {heldReason}=await import('../web/js/source-rights.js');
+  const catalog=await healthyFetch('https://example.org/data/catalog.json',{redirect:'manual'}).json();
+  const macro=await healthyFetch('https://example.org/data/macro.json',{redirect:'manual'}).json();
+  const held={series_id:'SP500',live_ok:false,retrieved:null,estimate:null,
+    rights_policy:{status:'withheld',checked_at:catalog.generated,reason:heldReason('SP500'),
+      source_url:'https://fred.stlouisfed.org/series/SP500'},
+    direction:{label:'Not evaluated',change:null},
+    observation:{status:'rights-withheld',watch:'Unavailable',value:null,observed_at:null}};
+  catalog.indicators[0]=held;
+  const warnings=evaluate(catalog,macro);
+  assert.equal(warnings.length,1);
+  assert.match(warnings[0],/Source-only series \(1\).*SP500/);
+  catalog.indicators[1]={series_id:'DGS10',live_ok:false};
+  assert.match(evaluate(catalog,macro)[0],/Unavailable feeds \(1\): DGS10/);
+  held.observation.value=123;
+  assert.match(evaluate(catalog,macro)[0],/Invalid publication hold for SP500/);
+  held.live_ok=true;
+  assert.match(evaluate(catalog,macro)[0],/Invalid publication hold for SP500/);
+});
