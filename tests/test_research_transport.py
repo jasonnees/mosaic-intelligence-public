@@ -151,6 +151,7 @@ def test_wrong_identity_cfpb_archive_preserves_verified_sibling(
         monkeypatch, failed_url, survivor_url, failed_sid, survivor_sid):
     monkeypatch.setattr(rc, 'utc_now', lambda: NOW)
     failed = Response(survivor_url, [CSV])
+    monkeypatch.setattr(rc.time, 'sleep', lambda _: None)
     calls = []
     def get(url, **kwargs):
         assert kwargs['allow_redirects'] is False
@@ -187,6 +188,7 @@ def test_wrong_identity_cfpb_archive_preserves_verified_sibling(
 ])
 def test_unverified_publisher_page_never_yields_archive_provenance(monkeypatch, status, final_url):
     monkeypatch.setattr(rc, 'utc_now', lambda: NOW)
+    monkeypatch.setattr(rc.time, 'sleep', lambda _: None)
     calls = []
     def get(url, **kwargs):
         assert kwargs['allow_redirects'] is False
@@ -241,3 +243,116 @@ def test_bis_current_v2_transport_preserves_sovereign_series_scope_and_receipts(
         assert m['retrieved'] == NOW.isoformat()
         assert m['freshness_budget_days'] == 210 and m['status'] == 'current'
         assert m['points'] == [dict(date='2026-06-30',value=80.5)]
+
+
+@pytest.mark.parametrize('status', [502, 503, 504])
+@pytest.mark.parametrize('url', SOURCES[1:4])
+def test_fhfa_archive_transient_retry_closes_response_and_reuses_exact_url(monkeypatch, status, url):
+    events = []
+
+    class Unavailable(Response):
+        def __exit__(self, *_):
+            events.append('closed')
+
+    failure = Unavailable(url, [b'ignored'], status=status)
+    responses = iter([failure, Response(url, [b'fresh'])])
+
+    def get(target, **kwargs):
+        assert_request([(target, kwargs)], url)
+        events.append('get')
+        return next(responses)
+
+    monkeypatch.setattr(requests, 'get', get)
+    monkeypatch.setattr(rc.time, 'sleep', events.append)
+    assert rc.fetch_bytes(url) == b'fresh'
+    assert events == ['get', 'closed', 2, 'get']
+    assert failure.reads == 0
+
+
+@pytest.mark.parametrize('url,response', [
+    (SOURCES[1], Response(SOURCES[1], status=302, location=SOURCES[2])),
+    (SOURCES[1], Response(SOURCES[1], status=503, location=SOURCES[2])),
+    (SOURCES[1], Response(SOURCES[2], status=503)),
+    (SOURCES[1], Response(SOURCES[1], status=503, history=[Response(SOURCES[1])])),
+    (SOURCES[1], Response(SOURCES[1], status=403)),
+    (SOURCES[1], Response(SOURCES[1], status=429)),
+    (SOURCES[1], Response(SOURCES[1], status=206)),
+    (SOURCES[1], Response(SOURCES[1], [b'oversize'])),
+    (SOURCES[1], Response(SOURCES[1], [b'a', requests.exceptions.ChunkedEncodingError()])),
+    (rc.FHFA, Response(rc.FHFA, status=503)),
+    (rc.BIS_URL, Response(rc.BIS_URL, status=503)),
+    (CFPB_30, Response(CFPB_30, status=503)),
+])
+def test_fhfa_retry_is_scoped_and_never_reuses_partial_data(monkeypatch, url, response):
+    calls = mock_get(monkeypatch, response)
+    monkeypatch.setattr(rc.time, 'sleep', lambda _: pytest.fail('unexpected retry'))
+    with pytest.raises((ValueError, requests.exceptions.ChunkedEncodingError)):
+        rc.fetch_bytes(url, limit=3)
+    assert_request(calls, url)
+
+
+def test_fhfa_archive_retry_outcomes_stay_independent_and_sanitized(monkeypatch):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    outstanding, new, performance = SOURCES[1:4]
+    deferred = Response(new, status=503)
+    deferred.headers['Retry-After'] = '120'
+    raw = BytesIO()
+    with ZipFile(raw, 'w') as z:
+        z.writestr(rc.FHFA_ARCHIVES[2][0] + '.csv',
+                   'SOURCE,FREQUENCY,GEOLEVEL,GEOID,GEONAME,MARKET,PERIOD,YEAR,QUARTER,MONTH,SUPPRESSED,SERIESID,VALUE1\n'
+                   'NMDB,Quarterly,National,USA,United States,All Mortgages,2026Q2,2026,2,6,0,P3089DL,1.2\n')
+    responses = {
+        outstanding: iter([Response(outstanding, status=503), Response(outstanding, status=502)]),
+        new: iter([deferred]),
+        performance: iter([Response(performance, status=504), Response(performance, [raw.getvalue()])]),
+    }
+    waits = []
+    monkeypatch.setattr(rc.time, 'sleep', waits.append)
+    monkeypatch.setattr(rc, 'utc_now', lambda: NOW)
+    monkeypatch.setattr(requests, 'get', lambda url, **kw: next(responses[url]) if url in responses
+                        else Response(url, status=403))
+    payload = rc.household_context(NOW)
+    assert rc.validate_context(payload, rc.HOUSEHOLD_METRICS, NOW, NOW.isoformat())
+    assert waits == [2, 2]
+    by_id = {m['id']: m for m in payload['metrics']}
+    for sid in (*rc.OUTSTANDING, *rc.ORIGINATIONS):
+        m = by_id[sid]
+        assert m['status'] == 'unavailable' and m['points'] == []
+        assert m['retrieved'] is None and m['source_sha256'] is None
+        assert m['error'] == ('FHFA archive request returned HTTP 502 after one retry.'
+                              if sid in rc.OUTSTANDING else 'FHFA archive request returned HTTP 503.')
+    verified = by_id['fhfa_past_due_30_89']
+    assert verified['source_sha256'] == hashlib.sha256(raw.getvalue()).hexdigest()
+    assert verified['latest_observation'] == '2026-06-30'
+    assert verified['status'] == 'current' and verified['error'] is None
+
+
+def test_fhfa_rejected_archives_never_retry_or_publish_exception_details(monkeypatch):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    invalid = BytesIO()
+    with ZipFile(invalid, 'w') as z:
+        z.writestr('private-detail.csv', 'untrusted')
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        if url == SOURCES[1]:
+            return Response(url, [b'private-detail'])
+        if url == SOURCES[2]:
+            return Response(url, [invalid.getvalue()])
+        raise requests.Timeout('private-detail')
+
+    monkeypatch.setattr(requests, 'get', get)
+    monkeypatch.setattr(rc, 'utc_now', lambda: NOW)
+    payload = rc.household_context(NOW)
+    assert rc.validate_context(payload, rc.HOUSEHOLD_METRICS, NOW, NOW.isoformat())
+    assert 'private-detail' not in str(payload)
+    assert calls == [*SOURCES[:4], rc.CFPB]
+    errors = {m['id']: m['error'] for m in payload['metrics']}
+    assert errors['arm_count_share'] == 'FHFA ZIP archive could not be read or verified.'
+    assert errors['arm_origination_share'] == 'FHFA archive contents did not pass validation.'
+    assert errors['fhfa_past_due_90_plus'] == 'FHFA archive download could not be verified.'
