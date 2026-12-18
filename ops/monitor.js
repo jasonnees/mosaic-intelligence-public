@@ -1,5 +1,17 @@
 // A separate free-tier Worker: scheduled health checks and verified-recipient alerts.
 // It cannot change the website, DNS, source data, or dependency versions.
+import {publicationHeld,heldReason} from '../web/js/source-rights.js';
+
+// Keep a coverage warning, without reporting each paused series as both
+// a transport failure and an overdue observation.
+function sourceOnly(row,generated){
+  const id=row.series_id,policy=row.rights_policy,o=row.observation;
+  return publicationHeld(id)&&row.live_ok===false&&row.retrieved===null&&
+    policy?.status==='withheld'&&policy.checked_at===generated&&policy.reason===heldReason(id)&&
+    policy.source_url==='https://fred.stlouisfed.org/series/'+id&&
+    o?.status==='rights-withheld'&&o.watch==='Unavailable'&&o.value===null&&o.observed_at===null&&
+    row.estimate===null&&row.direction?.label==='Not evaluated'&&row.direction.change===null;
+}
 const RECIPIENT='jason.nees@live.com';
 const MAX_RESPONSE=5_000_000;
 export function evaluate(catalog,macro,now=Date.now()) {
@@ -7,10 +19,18 @@ export function evaluate(catalog,macro,now=Date.now()) {
   if(!catalog||!Array.isArray(catalog.indicators)||catalog.indicators.length!==77)return ['Catalog is unavailable or does not contain 77 indicators.'];
   if(!Number.isFinite(Date.parse(catalog.expires))||Date.parse(catalog.expires)<now)issues.push('The published data snapshot has expired.');
   if(!Number.isFinite(Date.parse(catalog.generated))||Date.parse(catalog.generated)>now+300000)issues.push('The snapshot timestamp is invalid or future-dated.');
-  const failed=catalog.indicators.filter(i=>i.live_ok!==true).map(i=>i.series_id);
+  const held=[],tracked=[];
+  for(const row of catalog.indicators){
+    if(sourceOnly(row,catalog.generated))held.push(row.series_id);
+    else{
+      tracked.push(row);
+      if(publicationHeld(row.series_id))issues.push('Invalid publication hold for '+row.series_id+'.');
+    }
+  }
+  const failed=tracked.filter(i=>i.live_ok!==true).map(i=>i.series_id);
   if(failed.length)issues.push(`Unavailable feeds (${failed.length}): ${failed.join(', ')}.`);
   const today=new Date(now).toISOString().slice(0,10);
-  const stale=catalog.indicators.filter(i=>{
+  const stale=tracked.filter(i=>{
     if(i.observation?.known_limitation)return false;
     const o=i.observation||{};
     return o.status!=='fresh'||(i.timing?.deadline?today>i.timing.deadline:(now-Date.parse(o.observed_at))/86400000>i.max_age_days+1);
@@ -23,6 +43,7 @@ export function evaluate(catalog,macro,now=Date.now()) {
     else if((now-Date.parse(rows.at(-1).date))/86400000>budget)issues.push(`${key.toUpperCase()} reference period exceeds its freshness budget.`);
     if(macro?.[key]?.errors?.length)issues.push(`${key.toUpperCase()} source diagnostics require review.`);
   }
+  if(held.length)issues.push(`Source-only series (${held.length}) excluded pending redistribution review: ${held.join(', ')}.`);
   return issues;
 }
 async function get(url,fetcher=fetch,head=false) {
