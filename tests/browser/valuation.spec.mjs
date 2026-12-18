@@ -76,6 +76,7 @@ test('Unavailable and mismatched snapshots do not invent ratios',async ({page})=
   const archive=page.getByRole('region',{name:'Archived U.S. aggregate earnings valuation'});
   await expect(archive.locator('.notice')).toContainText('not a current market valuation');
   await expect(archive.getByRole('row').filter({hasText:'Jan 5, 2026'})).toContainText('34.22');
+  await expect(page.getByRole('region',{name:'Historical market P/E ratios'})).toContainText('Historical data only');
   await page.unrouteAll({behavior:'wait'});
   const paths=[];
   page.on('request',request=>{
@@ -91,11 +92,12 @@ test('Unavailable and mismatched snapshots do not invent ratios',async ({page})=
   await expect(page.locator('#content .metric')).toHaveCount(0);
   await expect(page.locator('#content .answer-panel')).toHaveCount(0);
   await expect(archive).toHaveCount(0);
+  await expect(page.getByRole('region',{name:'Historical market P/E ratios'})).toHaveCount(0);
   expect(paths.filter(path=>path==='/data/catalog.json')).toHaveLength(2);
   expect(paths.filter(path=>path.endsWith('/corporate-valuation.json'))).toEqual(Array(2).fill('/data/releases/'+releaseId+'/corporate-valuation.json'));
 });
 
-test('Ordinary corporate schema failure preserves only the dated historical annual exhibit',async ({page})=>{
+test('Ordinary corporate schema failure preserves the two fixed historical exhibits',async ({page})=>{
   // A valid-generation but unsupported schema is not a retryable generation mismatch.
   // Return HTTP 200 so browser diagnostics remain strict about actual HTTP failures.
   await mockValuation(page,{addressed:true,malformed:true});
@@ -108,6 +110,7 @@ test('Ordinary corporate schema failure preserves only the dated historical annu
   await expect(archive).toBeVisible();
   await expect(archive.locator('.notice')).toContainText('not a current market valuation');
   await expect(archive.getByRole('row').filter({hasText:'Jan 5, 2026'})).toContainText('34.22');
+  await expect(page.getByRole('region',{name:'Historical market P/E ratios'})).toContainText('Historical data only');
 });
 
 test('Corporate valuation fixed reference remains unchanged when chart history changes',async ({page})=>{

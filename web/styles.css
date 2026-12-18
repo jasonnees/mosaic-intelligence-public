@@ -72,3 +72,8 @@ nav a.nav-subitem{font-size:.81rem;padding:7px 10px 7px 26px;margin:1px 0}
 .freshness-warning-list{margin:0;padding-inline-start:1.3em}.notice>div+.freshness-warning-list{margin-top:.5rem}.freshness-warning-list li+li{margin-top:.35rem}
 
 .reference-rate-notices,.reference-rate-product-notice{overflow-wrap:anywhere;color:#42576b;font-size:.875rem;line-height:1.55}.reference-rate-notices{margin:12px 0 14px;padding:10px 12px;border-left:3px solid #d9e2ea;background:#f4f7fa}.reference-rate-notices p{margin:0}.reference-rate-notices p+p{margin-top:.65rem}.reference-rate-product-notice{margin:24px 0 0;border-top:1px solid #d9e2ea;padding-top:12px}.reference-rate-product-notice p{margin:0 0 .6rem}
+
+.market-pe .table-wrap{margin-bottom:1rem}
+.market-pe th[scope="row"]{position:static;background:transparent;color:inherit;font-size:inherit}
+.market-pe th:not(:first-child){text-align:right}
+@media(max-width:480px){.market-pe th,.market-pe td{padding:10px 5px}}
