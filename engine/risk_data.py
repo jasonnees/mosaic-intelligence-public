@@ -209,7 +209,11 @@ class RiskDataService:
             if verified_release_context(indicator, live['date'].iloc[-1], release, current) is None:
                 warnings.append(publisher_ahead_warning(indicator, live['date'].iloc[-1], release, current)
                                 or 'Publisher release evidence invalid or mismatched; using observation-age budget')
-        merged = clean_frame(pd.concat([archive, live], ignore_index=True), indicator.series_id)
+        # Keep live last on overlapping dates. Avoid concatenating the empty,
+        # object-typed placeholder, whose dtype treatment differs across pandas versions.
+        frames = [frame for frame in (archive, live) if not frame.empty]
+        combined = pd.concat(frames, ignore_index=True) if len(frames) == 2 else next(iter(frames), empty)
+        merged = clean_frame(combined, indicator.series_id)
         if not merged.empty:
             merged = merged[merged['date'] >= pd.Timestamp(start.date())].reset_index(drop=True)
         provenance = 'Unavailable'
