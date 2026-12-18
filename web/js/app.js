@@ -17,6 +17,7 @@ import {twseStatus,twseProvenance,TWSE_METADATA,TWSE_LISTINGS} from './twse-valu
 import {erpSummary,ERP_METADATA} from './implied-erp.js';
 import {COUNTRIES as EQUITY_SIZE_COUNTRIES,equitySizeSummary,equitySizeSnapshotStatus} from './wdi-equity-size.js';
 import {inventorySummary,inventorySnapshotStatus} from './commodity-inventory.js';
+import {gasolineSeasonality} from './gasoline-seasonality.js';
 import {realDollarSummary} from './real-dollar-index.js';
 
 import {ANNUAL_SOURCE,annualEarningsArchive} from './us-equity-earnings-archive.js';
@@ -159,17 +160,43 @@ function nav(){
   document.title=(names[state.view]||'Overview')+' · Mosaic Income';
 }
 function indicatorAlertPanel(items,showAll=false){
-  const alerts=items.flatMap(i=>{
-    const o=obs(i),problem=issue(i),watch=o.status==='fresh'&&o.watch==='Watch',gap=Boolean(o.known_limitation);
-    if(!problem&&!watch&&!gap)return [];
-    return [{i,o,kind:problem?'Data needs attention':watch?'Active watch':'Known source gap',
-      priority:problem?0:watch?1:2,detail:problem?(o.detail||'This observation is unavailable or outside its expected update window.'):watch?(i.rule?.[2]||'The published watch condition is active.'):o.detail}];
-  }).sort((a,b)=>a.priority-b.priority||a.i.name.localeCompare(b.i.name));
-  if(!alerts.length)return '<section class="panel data-alerts" aria-label="Data alerts"><h2>Data warnings</h2><p>No current feed warnings, active watch conditions, or documented comparison gaps in this selection. An untriggered watch is not a guarantee of safety.</p></section>';
-  const shown=alerts.slice(0,showAll?alerts.length:12);
-  return '<section class="panel data-alerts" aria-label="Data alerts"><h2>Data warnings and active watch conditions</h2><p class="caption">'+(alerts.length===1?'1 item needs attention or has an active watch.':alerts.length+' items need attention or have active watches.')+' Data-quality problems appear before triggered watch rules and known gaps.</p><ul>'+
-    shown.map(({i,o,kind,detail})=>'<li><strong>'+esc(kind)+' · '+esc(i.name)+'</strong> <span class="series-id">'+esc(i.series_id)+' · '+esc(o.observed_at||'Observation unavailable')+'</span><p>'+esc(detail||'Review the source and comparison history.')+'</p><a href="?view='+encodeURIComponent(i.domain)+'&series='+encodeURIComponent(i.series_id)+'">Review '+esc(i.name)+'</a></li>').join('')+
-    '</ul>'+(!showAll&&alerts.length>shown.length?'<p class="caption">'+(alerts.length-shown.length)+' more items appear in <a href="?view=health">Data health</a>.</p>':'')+(!showAll?'<a href="?view=health">Open Data health</a>':'')+'</section>';
+  const holds=[],problems=[],watches=[],gaps=[];
+  for(const i of items){
+    const o=obs(i);
+    if(publicationHeld(i.series_id))holds.push({i,o,detail:o.detail});
+    else if(issue(i))problems.push({i,o,detail:o.detail||'This observation is unavailable or outside its expected update window.'});
+    else if(o.status==='fresh'&&o.watch==='Watch')watches.push({i,o,detail:i.rule?.[2]||'The published watch condition is active.'});
+    else if(o.known_limitation)gaps.push({i,o,detail:o.detail});
+  }
+  if(!holds.length&&!problems.length&&!watches.length&&!gaps.length)return '<section class="panel data-alerts" aria-label="Data alerts"><h2>Data warnings</h2><p>No current feed warnings, active watch conditions, or documented comparison gaps in this selection. An untriggered watch is not a guarantee of safety.</p></section>';
+  for(const group of [holds,problems,watches,gaps])group.sort((a,b)=>a.i.name.localeCompare(b.i.name));
+  function list(rows,kind){
+    if(!rows.length)return '';
+    return '<ul>'+rows.map(({i,o,detail})=>
+      '<li><strong>'+kind+' · '+esc(i.name)+'</strong> <span class="series-id">'+esc(i.series_id)+' · '+esc(o.observed_at||'Observation unavailable')+'</span><p>'+esc(detail||'Review the source and comparison history.')+'</p><a href="?view='+encodeURIComponent(i.domain)+'&series='+encodeURIComponent(i.series_id)+'">Review '+esc(i.name)+'</a></li>'
+    ).join('')+'</ul>';
+  }
+  // A publication hold is a durable coverage warning. Its detail must not
+  // consume the preview slots for broken feeds or hide active watch links.
+  const count=(n,label,plural=label+'s')=>n+' '+(n===1?label:plural);
+  const expandHolds=showAll||!['overview','catalog'].includes(state.view);
+  const rights=holds.length?'<details'+(expandHolds?' open':'')+'><summary>Publication withheld for '+count(holds.length,'indicator')+' pending verification of redistribution rights</summary>'+
+    list(holds,'Publication withheld')+'</details>':'';
+  const counts=[
+    problems.length&&count(problems.length,'data issue'),
+    watches.length&&count(watches.length,'active watch','active watches'),
+    gaps.length&&count(gaps.length,'known gap')
+  ].filter(Boolean);
+  function preview(rows,kind,label){
+    const limit=12;
+    if(showAll||rows.length<=limit)return list(rows,kind);
+    const remaining=rows.slice(limit);
+    return list(rows.slice(0,limit),kind)+'<details><summary>Show '+count(remaining.length,'more '+label)+'</summary>'+list(remaining,kind)+'</details>';
+  }
+  return '<section class="panel data-alerts" aria-label="Data alerts"><h2>Data warnings and active watch conditions</h2>'+
+    rights+(counts.length?'<p class="caption">'+counts.join(' · ')+'</p>':'')+preview(problems,'Data needs attention','data issue')+
+    list(watches,'Active watch')+preview(gaps,'Known source gap','known gap')+
+    (!showAll?'<a href="?view=health">Open Data health</a>':'')+'</section>';
 }
 
 function riskAnswer(items,isCatalog=false){
@@ -267,6 +294,22 @@ async function equitySizePanel(healthOnly=false){
     }
     return html+'<p class="caption">Source: <a href="https://databank.worldbank.org/metadataglossary/world-development-indicators/series/CM.MKT.LCAP.GD.ZS" target="_blank" rel="noopener noreferrer">World Bank World Development Indicators, CM.MKT.LCAP.GD.ZS</a>, originating with the World Federation of Exchanges. <a href="https://datacatalog.worldbank.org/public-licenses#cc-by" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>. Excludes investment funds and holding-only companies; may include foreign companies exclusively listed on a domestic exchange. WDI replaced the prior S&amp;P series with WFE data in December 2015; definitions and accounting practices can differ by market. WDI annual data may be revised.</p></section>';
   }catch(e){rethrowViewError(e);return heading+notice('Official WDI context unavailable, unverified, or belongs to another release.')+'</section>';}
+}
+
+async function gasolinePanel(){
+  const heading='<section class="panel" aria-label="Regular gasoline seasonality"><h2>How does regular gasoline compare with this time of year?</h2>';
+  const source='<p class="caption">U.S. Energy Information Administration (EIA) via <a href="https://fred.stlouisfed.org/series/GASREGW" target="_blank" rel="noopener noreferrer">FRED, GASREGW</a> · <a href="https://www.eia.gov/petroleum/gasdiesel/gas_proc-methods.php" target="_blank" rel="noopener noreferrer">Survey method</a> · <a href="https://www.eia.gov/about/copyrights_reuse.php" target="_blank" rel="noopener noreferrer">EIA reuse terms</a></p></section>';
+  try{
+    const data=await load('series/GASREGW'),r=gasolineSeasonality(catalog,data);
+    if(r.status!=='current')return heading+notice('Gasoline comparison unavailable. '+r.reason)+source;
+    const price=v=>'$'+fmt(v,3),gap=r.difference===0?'At the mean':fmt(Math.abs(r.difference)*100,2)+'¢ '+(r.difference>0?'above':'below');
+    return heading+'<p>U.S. average pump price for regular gasoline on <strong>'+date(r.latest)+'</strong>, in dollars per gallon including taxes.</p>'+
+      '<div class="metrics">'+metric('National price',price(r.price),'Latest Monday survey')+metric('Five-year seasonal mean',price(r.mean),'Five comparable Mondays')+
+      metric('Gap from mean',gap,'Per gallon')+metric('Prior range',price(r.min)+'–'+price(r.max),'Lowest to highest')+'</div>'+
+      '<p class="caption">Prices are in the dollars of each year. Local prices vary. This comparison does not adjust for inflation or predict future prices.</p>'+
+      '<details><summary>See the five survey dates and method</summary>'+table(r.reference.map(row=>({Monday:date(row.date),'Price per gallon':price(row.value)})))+
+      '<p>Mosaic averages the prices exactly 52, 104, 157, 209 and 261 weeks before the latest survey. The gap uses the unrounded mean. The comparison excludes surveys before the May 14, 2018 method change. All five dates are required, independent of the History selection. EIA publishes the prices. Mosaic calculates the comparison.</p></details>'+source;
+  }catch(e){rethrowViewError(e);return heading+notice('Gasoline comparison unavailable. The weekly prices could not be verified.')+source;}
 }
 
 async function inventoryPanel(healthOnly=false){
@@ -440,6 +483,7 @@ async function riskView(){
   if(state.view==='rates'&&catalog.treasury_curve_schema===1)html+=await treasuryCurvePanel();
   if(state.view==='inflation')html+=await inflationCompensationPanel();
   if(state.view==='credit')html+=hqmTncSpreadPanel();
+  if(state.view==='inflation')html+=await gasolinePanel();
   if(state.view==='inflation'&&catalog.commodity_inventory_schema===1)html+=await inventoryPanel();
   if(state.view==='equity'&&catalog.wdi_equity_size_schema===1)html+=await equitySizePanel();
   if(state.view==='rates')html+=await treasuryHistoryPanel()+await treasuryRegimesPanel();

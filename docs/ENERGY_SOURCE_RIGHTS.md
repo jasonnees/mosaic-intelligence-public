@@ -54,3 +54,29 @@ context, archived market/vintage data or tracked review screenshots requiring a
 separate deletion in this correction. Do not include old values in test fixtures,
 checkpoint patches or reports. Historical Git objects, prior deployments and
 client/external caches have **not** been erased; verify the active release separately.
+
+## Weekly U.S. regular gasoline comparison
+
+On December 17, 2026 we checked the
+[EIA retail survey methodology](https://www.eia.gov/petroleum/gasdiesel/gas_proc-methods.php),
+[reuse terms](https://www.eia.gov/about/copyrights_reuse.php) and
+[FRED GASREGW series notes](https://fred.stlouisfed.org/series/GASREGW).
+EIA estimates the national volume-weighted regular gasoline price, including
+taxes, from its Monday retail survey. FRED distributes the weekly data in
+dollars per gallon and requests attribution. Mosaic uses only this existing
+series. The comparison introduces no new feed, proprietary spot price or
+replacement for a held observation.
+
+The Inflation risk page compares the latest verified survey with the mean and
+range of five earlier Mondays. Mosaic applies the same fixed week offsets as
+its [crude inventory exhibit](COMMODITY_INVENTORY.md), 52, 104, 157, 209 and
+261 weeks, to put the surveys at similar times of year. This is a Mosaic
+calculation. All prices are nominal and the comparison provides no estimate
+of future prices or household spending. The gap in cents uses the unrounded
+mean. The History selector changes the indicator chart without changing the
+five reference dates.
+
+The series must match the catalog, its generation, price and latest survey
+date. Missing reference dates or prices, a stale observation, an expired
+release, or a reference before EIA changed survey methods on May 14, 2018
+withhold the comparison. No nearby weeks are substituted.
