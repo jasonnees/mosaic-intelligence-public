@@ -20,3 +20,29 @@ Actual direct HTTPS downloads below, checked Dec 15, 2026. These are dated obser
 | [2025 real CSV](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/2025/all?type=daily_treasury_real_yield_curve&field_tdr_date_value=2025&page&_format=csv) | `d3d3131c41e1f93f4661d227ce7079049d51888b395aaff863b6ad8e08838b64` | Dec 31 2025 10y 1.93% |
 
 Source observation timestamps differ from download timestamps. Treasury's rate page may carry a publisher date, but the CSV itself does not establish publication time; no exact publication timestamp is inferred from file retrieval.
+
+### Long-end historical yield-gap context
+
+The nominal 30-year minus 5-year Treasury constant-maturity yield gap uses only
+the Federal Reserve Board's daily H.15 series [DGS30](https://fred.stlouisfed.org/series/DGS30)
+and [DGS5](https://fred.stlouisfed.org/series/DGS5), via FRED (public domain,
+citation requested; units percent per annum, not seasonally adjusted). These
+are synthetic constant-maturity yields on nominal Treasury securities, not
+investment total returns. The difference is a curve slope, not a modeled term
+premium or fair value.
+
+The fixed comparison starts March 2006, the first full calendar month after
+DGS30 was reintroduced February 9, 2006. FRED's DGS30 metadata documents cessation February 18, 2002 through
+February 8, 2006, but its public CSV and the existing Mosaic series both
+include observations in that interval. Their interpretation is unresolved;
+published values are retained in the indicator's historical chart and
+download, and all pre-March 2006 observations are excluded from this comparison.
+No observation is interpolated across a gap.
+Use the last date where both published yields are present within seven
+calendar days of each prior month end, excluding the latest observation month.
+Rank the current gap by the share of prior gaps below it plus half the share
+tied (midrank). Report the prior median and actual sample count/date bounds.
+Basis points are derived from reported one-basis-point-precision yields.
+Current readings must be fresh, exact matches to the catalog, same date and
+generation; missing or malformed rows, any missing benchmark month, or stale
+or mismatched releases withhold the comparison.
