@@ -993,15 +993,17 @@ def _fetch_tic_holdings(now):
 
 def _fetch_trade_series(kind, series_id, now):
     url = f"https://fred.stlouisfed.org/series/{series_id}"
-    if os.environ.get("FRED_API_KEY"):
+    # Monthly FRED observations are labelled on the first of the requested
+    # month, even when the query starts later that month.
+    configured = bool(os.environ.get("FRED_API_KEY"))
+    end = now.astimezone(FRED_ZONE).date() if configured else now.date()
+    start = end.replace(year=end.year - 20, day=1)
+    if configured:
         # Select one transport before requesting data. Never try a second route
         # on access denial, a malformed table, or any other source failure.
-        end = now.astimezone(FRED_ZONE).date()
-        start = end - timedelta(days=365 * 20)
         rows = fetch_observations(series_id, as_of=end, start=start)
         points = _trade_points(rows, start, end)
     else:
-        start = now.date() - timedelta(days=365 * 20)
         response = _get(FRED_GRAPH_CSV, params={"id": series_id, "cosd": start.isoformat()})
         points = parse_fred_csv(response.text, series_id, start, now.date())
     return kind, url, points

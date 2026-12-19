@@ -10,7 +10,7 @@ from macro_sources import assess_domain_health
 
 
 NOW = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
-START = NOW.date() - timedelta(days=365 * 20)
+START = NOW.date().replace(year=2006, day=1)
 SECRET = "test-value-never-publish"
 
 
@@ -108,7 +108,7 @@ def test_api_vintage_uses_chicago_day_before_local_midnight(api):
     early_utc = NOW.replace(hour=2)
     watch._fetch_trade_series("exports", "BOPTEXP", early_utc)
     day = NOW.date() - timedelta(days=1)
-    api.assert_called_once_with("BOPTEXP", start=day - timedelta(days=365 * 20), as_of=day)
+    api.assert_called_once_with("BOPTEXP", start=day.replace(year=2006, day=1), as_of=day)
 
 
 @pytest.mark.parametrize("text", [
@@ -120,3 +120,9 @@ def test_api_vintage_uses_chicago_day_before_local_midnight(api):
 def test_graph_csv_requires_exact_series_and_valid_table(text):
     with pytest.raises(ValueError):
         watch.parse_fred_csv(text, "BOPTEXP")
+
+def test_midmonth_request_includes_the_first_month_label(api):
+    api.return_value = [("2006-12-01", "100"), ("2026-10-01", "250")]
+    _, _, points = watch._fetch_trade_series("exports", "BOPTEXP", NOW)
+    assert api.call_args.kwargs["start"].isoformat() == "2006-12-01"
+    assert points[0]["date"] == "2006-12-01"
