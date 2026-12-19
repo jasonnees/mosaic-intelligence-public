@@ -47,7 +47,7 @@ const initialRoute=readRoute(location.search,names,aliases);
 const state={...initialRoute,filter:'All',search:'',details:false,
   pre:false,months:12,macroRecent:true,cpiApproximate:true,cpiSeries:['Headline CPI','Core CPI','Shelter','Energy'],
   weights:{stocks:60,treasuries:30,cash:10},balance:100000,real:false,scenario:4,start:1928,end:2025,highlight:'60/40',log:true};
-const resetInputs={balance:250000,months:300,current:3.5,index:4,margin:2.5,periodicCap:2,lifetimeCap:5,initial:3.5,floor:0};
+const resetInputs={stage:'first',firstCap:2,balance:250000,months:300,current:3.5,index:4,margin:2.5,periodicCap:2,lifetimeCap:5,initial:3.5,floor:0};
 const mobileNavigation=window.matchMedia('(max-width: 800px)');
 let navigationView=null,pendingFocus=initialRoute.series?'detail':null;
 const overview=new Set(['SP500','VIXCLS','UNRATE','IC4WSA','A191RL1Q225SBEA','CPIAUCSL','GASREGW','DGS10','T10Y2Y','STLFSI4','NFCI','MORTGAGE30US','HOUST']);
@@ -1221,6 +1221,29 @@ async function stockValuationView(){
   html+='<section class="panel"><h2>Source and methodology</h2><p>'+esc(TWSE_METADATA.method)+'</p><p>'+esc(TWSE_METADATA.freshness_note)+'</p><p>'+esc(TWSE_METADATA.attribution)+'</p><p><a href="https://data.gov.tw/en/datasets/11764">Official government open dataset</a> · <a href="https://www.twse.com.tw/en/trading/historical/bwibbu.html">TWSE methodology</a> · <a href="https://data.gov.tw/en/license">Open Government Data License v1.0</a></p>'+table([{Cadence:TWSE_METADATA.cadence,'Trading date':proof.tradingDate??'Unavailable',Retrieved:proof.retrieved??'Unavailable','Market time zone':'Asia/Taipei','Age (days)':proof.age??'Unavailable',Status:twseLabel(state.status),'Source rows':proof.sourceRows??'Unavailable'}])+'</section>';
   return html;
 }
+function resetFields(){
+  const first=resetInputs.stage==='first';
+  const fields=[
+    ['balance','Remaining balance ($)',0.01,100000000],
+    ['months','Remaining months',1,480],['initial','Initial rate (%)'],
+    ...(first?[]:[['current','Current rate (%)']]),
+    ['index','Index at next reset (%)'],['margin','Margin (percentage points)'],
+    first?['firstCap','First adjustment cap (percentage points)']:['periodicCap','Later adjustment cap (percentage points)'],
+    ['lifetimeCap','Lifetime increase cap (percentage points)'],['floor','Rate floor (%)'],
+  ];
+  return fields.map(([key,label,min=0,max=40])=>{
+    const value=Number.isFinite(resetInputs[key])?resetInputs[key]:'';
+    return `<label>${esc(label)} <input type="number" data-reset="${key}" value="${value}" required min="${min}" max="${max}" step="${key==='months'?1:'any'}"></label>`;
+  }).join('');
+}
+function resetResult(){
+  const result=mortgageReset(resetInputs);
+  if(!result)return notice('Complete each field. Use a balance from $0.01 to $100,000,000, 1–480 whole months and rates and caps from 0 to 40. The starting rate must fall between the floor and the initial rate plus the lifetime cap.');
+  const rate=v=>v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:5})+'%';
+  const payment=v=>(Math.abs(v)<0.005?0:v).toLocaleString('en-US',{style:'currency',currency:'USD'});
+  return `<p>Index plus margin gives ${rate(resetInputs.index+resetInputs.margin)}. The allowed range for this adjustment is ${rate(result.lower)} to ${rate(result.upper)}.</p>
+    <div class="metrics">${metric('Next illustrative rate',rate(result.reset))}${metric('Current monthly P&I',payment(result.before))}${metric('New monthly P&I',payment(result.after))}${metric('Monthly change',payment(result.change))}</div>`;
+}
 async function householdView(){
   let data;
   let html=intro('HOUSEHOLD CONDITIONS','Household financial stress','Mortgage exposure, observed delinquency and a transparent adjustable-rate payment scenario.');
@@ -1243,9 +1266,18 @@ async function householdView(){
   html+=contextChart(data,['delinquency_30_89','delinquency_90_plus'],'Monthly delinquency history (CFPB)','% of mortgage sample');
   const baseline=['MORTGAGE30US','MORTGAGE15US','SOFR','TDSP','DRSFRMACBS','DRCLACBS','DRCCLACBS','HOUST','MSACSR','CSUSHPINSA'].map(id=>catalog.indicators.find(i=>i.series_id===id)).filter(Boolean);
   html+='<section class="panel"><h2>Household borrowing and housing conditions</h2>'+referenceRateNotices(baseline.map(i=>i.series_id))+(baseline.some(i=>['MORTGAGE15US','MORTGAGE30US'].includes(i.series_id)&&publicationHeld(i.series_id))?'<details><summary>Mortgage rates are available at the source only</summary>'+notice(heldReason('MORTGAGE30US'))+'<p><a href="'+esc(heldPublisherEvidence('MORTGAGE30US'))+'" target="_blank" rel="noopener noreferrer">Freddie Mac content use and syndication terms</a></p></details>':'')+table(baseline.map(i=>({Indicator:i.name,Value:obs(i).value,Units:i.unit,Date:obs(i).observed_at,Status:publicationHeld(i.series_id)?'Source only':obs(i).status})))+'</section>';
-  const fields=[['balance','Remaining balance ($)'],['months','Remaining months'],['current','Current rate (%)'],['index','Index at next reset (%)'],['margin','Margin (percentage points)'],['periodicCap','Periodic cap (percentage points)'],['initial','Initial rate (%)'],['lifetimeCap','Lifetime increase cap (percentage points)'],['floor','Rate floor (%)']];
-  const result=mortgageReset(resetInputs);
-  html+='<section class="panel"><h2>Illustrative next payment reset</h2><p>These are user-editable assumptions, not measured national exposure. Fully amortizing principal and interest only. First-reset and subsequent-reset terms may differ: enter the applicable periodic cap. Taxes, insurance, fees, negative amortization and payment caps are excluded.</p><div class="reset-fields">'+fields.map(([key,label])=>'<label>'+esc(label)+' <input type="number" data-reset="'+key+'" value="'+(Number.isFinite(resetInputs[key])?resetInputs[key]:'')+'" step="'+(['balance','months'].includes(key)?'1':'0.01')+'" min="0"></label>').join('')+'</div>'+(result?'<div class="metrics">'+metric('Next illustrative rate',fmt(result.reset,2)+'%')+metric('Current monthly P&I',money(result.before))+metric('New monthly P&I',money(result.after))+metric('Monthly change',money(result.change))+'</div>':notice('Enter valid nonnegative rates, a positive balance and 1–480 remaining months; rate cap and floor must be consistent.'))+'</section>';
+  html+=`<section class="panel">
+    <h2>Illustrative next payment reset</h2>
+    <p>Model one loan using the balance and term remaining at the reset. Inputs stay in this browser. This example cannot estimate national exposure or predict reset dates.</p>
+    <label>Next adjustment <select id="reset-stage">
+      <option value="first"${resetInputs.stage==='first'?' selected':''}>First adjustment</option>
+      <option value="later"${resetInputs.stage==='later'?' selected':''}>Later adjustment</option>
+    </select></label>
+    <div class="reset-fields" id="reset-fields">${resetFields()}</div>
+    <div id="reset-result" role="status" aria-atomic="true">${resetResult()}</div>
+    <p class="caption">Use your loan’s <a href="https://www.consumerfinance.gov/ask-cfpb/what-are-rate-caps-with-an-adjustable-rate-mortgage-arm-and-how-do-they-work-en-1951/">adjustment caps</a>. The first adjustment starts from the initial rate. Later adjustments start from the current rate. This example applies the same adjustment cap up and down, a rate floor and a lifetime ceiling based on the initial rate.</p>
+    <p class="caption">Fully amortizing principal and interest only. Excludes taxes, insurance, fees, negative amortization and payment caps.</p>
+  </section>`;
   html+='<section class="panel"><details><summary>Source dates, interpretation and coverage</summary><p>FHFA NMDB national estimates: age of ARM origination is not a reset schedule. Coupon is the rate at origination. No future reset calendar or already-adjusted share is available from these aggregates. CFPB delinquency uses its published national row, not a mean of state rates. FHFA quarterly past-due rates use active loans and its stale-account rule; they are not substituted for CFPB observations. Source vintages may be revised. Publisher listing dates and reference periods are separate from observation age and download retrieval; a matching listing does not make older data current.</p>'+table(data.metrics.map(m=>({Measure:m.name,Publisher:m.publisher,Denominator:m.denominator,Observation:m.latest_observation,'Observation age':statusLabel(contextMetricStatus(m,data.generated)),Retrieved:m.retrieved,'Archive retrieval':m.retrieved?'Verified':'Unverified','Listed publication':m.release_evidence?.published,'Listed through':m.release_evidence?.reported_through,'Listing comparison':publicationCoverageLabel(m),'Listing checked':m.release_evidence?.checked_at,Cadence:m.cadence,Source:m.source_url,Reason:m.error})))+'<p><a href="https://www.fhfa.gov/data/nmdb">FHFA national mortgage statistics</a> · <a href="https://www.consumerfinance.gov/data-research/mortgage-performance-trends/download-the-data/">CFPB published data</a></p></details></section>';
   return html;
 }
@@ -1333,8 +1365,20 @@ document.addEventListener('click',e=>{
   const scenario=e.target.closest('[data-scenario]');if(scenario){state.scenario=Number(scenario.dataset.scenario);render();return;}
   if(e.target.id==='reload'||e.target.id==='retry')void refreshSnapshot();
 });
+document.addEventListener('input',e=>{
+  const t=e.target;
+  if(!t.matches('input[data-reset]'))return;
+  resetInputs[t.dataset.reset]=t.valueAsNumber;
+  $('#reset-result').innerHTML=resetResult();
+});
 document.addEventListener('change',e=>{
   const t=e.target;
+  if(t.id==='reset-stage'){
+    resetInputs.stage=t.value;
+    $('#reset-fields').innerHTML=resetFields();
+    $('#reset-result').innerHTML=resetResult();
+    return;
+  }
   if(t.id==='history'){state.yearsCustomized=true;state.years=Number(t.value);history.replaceState({},'',routeSearch({...state,series:new URLSearchParams(location.search).get('series')}));}
   else if(t.id==='search')state.search=t.value;
   else if(t.id==='details')state.details=t.checked;
@@ -1343,7 +1387,6 @@ document.addEventListener('change',e=>{
   else if(t.id==='cpi-approximate')state.cpiApproximate=t.checked;
   else if(t.id==='macro-recent')state.macroRecent=t.checked;
   else if(t.dataset.cpiSeries){state.cpiSeries=t.checked?[...state.cpiSeries,t.dataset.cpiSeries]:state.cpiSeries.filter(s=>s!==t.dataset.cpiSeries);}
-  else if(t.dataset.reset){resetInputs[t.dataset.reset]=t.value.trim()===''?NaN:Number(t.value);}
   else if(t.dataset.weight)state.weights[t.dataset.weight]=Number(t.value);
   else if(['balance','start','end'].includes(t.id))state[t.id]=Number(t.value);
   else if(['real','log'].includes(t.id))state[t.id]=t.checked;

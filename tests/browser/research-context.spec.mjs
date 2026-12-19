@@ -55,3 +55,51 @@ test('Unavailable household context never claims current exposure',async ({page}
   await expect(page.locator('.chart')).toHaveCount(0);
   await expect(page.getByText('No source observations in this history window.',{exact:true})).toHaveCount(4);
 });
+
+test('Reset edits clear stale payments immediately and keep keyboard focus',async ({page})=>{
+  await contextFixture(page,'household-stress',[]);
+  await openView(page,'household','Household financial stress');
+  const months=page.getByLabel('Remaining months',{exact:true});
+  const rate=page.locator('.metric').filter({hasText:'Next illustrative rate'});
+  await expect(rate).toContainText('5.50%');
+  await months.fill('');
+  await expect(rate).toHaveCount(0);
+  await expect(months).toBeFocused();
+  await months.pressSequentially('12.5');
+  await expect(rate).toHaveCount(0);
+  await months.fill('300');
+  await expect(rate).toContainText('5.50%');
+  const index=page.getByLabel('Index at next reset (%)',{exact:true});
+  await index.fill('1');
+  await expect(rate).toContainText('3.50%');
+  await index.press('Tab');
+  await expect(page.getByLabel('Margin (percentage points)',{exact:true})).toBeFocused();
+  await expect(index).toHaveValue('1');
+});
+
+test('First and later resets keep independent caps and reject conflicts',async ({page})=>{
+  await contextFixture(page,'household-stress',[]);
+  await openView(page,'household','Household financial stress');
+  const stage=page.getByRole('combobox',{name:'Next adjustment',exact:true});
+  const result=page.locator('#reset-result');
+  const rate=result.locator('.metric').filter({hasText:'Next illustrative rate'});
+  await expect(result).toContainText('$1,251.56');
+  await expect(result).toContainText('$1,535.22');
+  await expect(result).toContainText('$283.66');
+  await page.getByLabel('Initial rate (%)',{exact:true}).fill('3.125');
+  await page.getByLabel('First adjustment cap (percentage points)').fill('3');
+  await expect(rate).toContainText('6.125%');
+  await stage.selectOption('later');
+  await page.getByLabel('Current rate (%)',{exact:true}).fill('4');
+  await page.getByLabel('Later adjustment cap (percentage points)').fill('0.5');
+  await expect(rate).toContainText('4.50%');
+  await page.getByLabel('Lifetime increase cap (percentage points)').fill('0.75');
+  await expect(rate).toHaveCount(0);
+  await expect(result).toContainText('lifetime cap');
+  await page.getByLabel('Lifetime increase cap (percentage points)').fill('5');
+  await stage.selectOption('first');
+  await expect(rate).toContainText('6.125%');
+  await stage.selectOption('later');
+  await expect(rate).toContainText('4.50%');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+});

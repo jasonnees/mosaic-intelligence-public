@@ -1,15 +1,22 @@
 // Illustrative fully amortizing principal and interest only. Nothing is transmitted.
-export function mortgageReset({balance,months,current,index,margin,periodicCap,lifetimeCap,initial,floor}){
+export function mortgageReset(inputs){
+  const {balance,months,index,margin,lifetimeCap,initial,floor,stage='later'}=inputs;
+  if(stage!=='first'&&stage!=='later')return null;
+  const current=stage==='first'?initial:inputs.current;
+  const periodicCap=stage==='first'?inputs.firstCap:inputs.periodicCap;
   if(![balance,months,current,index,margin,periodicCap,lifetimeCap,initial,floor].every(Number.isFinite)
-    || balance<=0 || balance>100000000 || !Number.isInteger(months) || months<1 || months>480
+    || balance<0.01 || balance>100000000 || !Number.isInteger(months) || months<1 || months>480
     || ![current,index,margin,periodicCap,lifetimeCap,initial,floor].every(x=>x>=0&&x<=40))return null;
-  const upper=Math.min(current+periodicCap,initial+lifetimeCap);
-  const lower=Math.max(0,current-periodicCap,floor);
-  if(lower>upper||current>initial+lifetimeCap||current<floor)return null;
-  const reset=Math.min(upper,Math.max(lower,index+margin));
+  // A decimal cap boundary can round one binary step below the entered rate.
+  const ceiling=initial+lifetimeCap;
+  if(current-ceiling>Number.EPSILON*current||current<floor)return null;
+  const upper=Math.min(current+periodicCap,Math.max(current,ceiling));
+  const lower=Math.max(current-periodicCap,floor);
+  const adjusted=Math.min(upper,Math.max(lower,index+margin));
+  const reset=Math.abs(adjusted-current)<=Number.EPSILON*current?current:adjusted;
   const payment=rate=>{const r=rate/1200;return r===0?balance/months:balance*r/-Math.expm1(-months*Math.log1p(r));};
   const before=payment(current),after=payment(reset);
-  return {reset,before,after,change:after-before};
+  return {reset,before,after,change:after-before,lower,upper};
 }
 
 export function contextMetricStatus(metric, generated, now=new Date()){
