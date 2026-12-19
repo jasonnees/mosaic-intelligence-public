@@ -30,6 +30,7 @@ from macro_sources import (SOURCE_REGISTRY, assess_domain_health, PORTWATCH_IDS,
 from research_context import validate_context, HOUSEHOLD_METRICS, HOUSEHOLD_V1_METRICS, BIS_METRICS
 from treasury_curve import validate_curve_context, assess_curve_context, SPECS
 from corporate_valuation import validate_valuation
+from reading_archive import validate_archive
 from wdi_equity_size import validate_size_context, assess_size
 from commodity_inventory import validate_inventory, assess_inventory
 from real_dollar_index import validate_real_dollar, assess_real_dollar
@@ -128,6 +129,15 @@ def check_snapshot(report, scope, payload):
 
 def check_catalog(report, scope, catalog):
     check_snapshot(report, scope, catalog)
+    if 'reading_archive' in catalog:
+        try:
+            archive = validate_archive(catalog['reading_archive'], catalog['generated'])
+            valid = catalog.get('mode') == 'scheduled' and all(
+                timestamp(r['retrieved']) <= report.now + timedelta(minutes=5) for r in archive.values())
+        except (ValueError, TypeError, KeyError, OverflowError):
+            valid = False
+        report.add(scope + '.reading_archive', 'PASS' if valid else 'FAIL',
+                   'Historical context contains only qualified readings with dated evidence')
     indicators = catalog.get('indicators')
     if not isinstance(indicators, list) or any(not isinstance(i, dict) for i in indicators):
         report.add(scope + '.catalog', 'FAIL', 'Catalog contains indicator objects')

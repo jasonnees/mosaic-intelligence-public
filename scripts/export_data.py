@@ -190,6 +190,9 @@ def export(output, offline=False):
                 'macro_watch_sources_total': len(macro_watch['sources']),
                 'files': {str(p.relative_to(output)): hashlib.sha256(p.read_bytes()).hexdigest()
                           for p in sorted(output.rglob('*.json')) if p.name != 'manifest.json'}}
+    if not offline:
+        from reading_archive import retain, fetch_previous
+        retain(output, manifest, datetime.now(timezone.utc), fetch_previous)
     write(output / 'manifest.json', manifest)
     print(f'Export complete: {good}/{len(indicators)} live feeds; historical snapshots verified.', flush=True)
     return manifest

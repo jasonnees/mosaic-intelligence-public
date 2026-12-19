@@ -1,4 +1,5 @@
 import {THESIS,DFA_SOURCE,cohortSummary,phaseComparison,predictiveComparison,period} from './boomer-cycle.js';
+import {historicalReading,tradeHeading} from './reading-archive.js';
 import {simulate, PRESETS, effectiveObservation, clip, toCSV, latestAvailableReading, effectiveEstimate} from './model.js';
 import {publicationHeld,protectHeldCatalog,heldReason,heldPublisherEvidence} from './source-rights.js';
 import {referenceRateRights,referenceRateIds,referenceRateRows,referenceRateTableRows} from './nyfed-reference-rights.js';
@@ -959,6 +960,15 @@ function directLine(points,key,label,color){
   return {...line(points,key,label,color),mode:'lines+text',text:points.map((p,i)=>i===points.length-1?label:''),textposition:'middle right',textfont:{size:11,color:color}};
 }
 
+function archivedReadings(ids){
+  const rows=ids.map(id=>historicalReading(catalog,id)).filter(Boolean);
+  if(!rows.length)return '';
+  return '<aside class="reading-archive" aria-label="Historical readings"><h3>Earlier readings</h3>'+
+    '<p>The latest update was unavailable. These archived values are excluded from current signals and comparisons.</p>'+
+    rows.map(r=>'<p><strong>'+esc(r.label)+' · '+fmt(r.value,r.id.startsWith('BOPT')?0:2)+'</strong> '+esc(r.unit)+
+      '<br>Observation '+esc(r.observed)+' · retrieved '+esc(r.retrieved.slice(0,10))+' UTC · <a href="https://fred.stlouisfed.org/series/'+r.id+'">'+esc(r.publisher)+' via FRED ('+r.id+')</a></p>').join('')+'</aside>';
+}
+
 async function realDollarPanel(healthOnly=false){
   const heading='<section class="panel" aria-label="Real broad U.S. dollar history"><h2>How strong is the real broad U.S. dollar relative to its history?</h2>';
   const attribution='<p class="caption">Source: <a href="https://fred.stlouisfed.org/series/RTWEXBGS">Board of Governors via FRED (RTWEXBGS)</a> · public domain, citation requested. <a href="https://www.federalreserve.gov/releases/H10/summary/default.htm">Federal Reserve H.10 index definitions</a>. Monthly observations may be revised.</p>';
@@ -966,7 +976,7 @@ async function realDollarPanel(healthOnly=false){
     const data=await load('real-dollar-index'),r=realDollarSummary(data,catalog);
     let html=heading;
     if(r.snapshot==='unverified'||r.snapshot==='expired')html+=notice('Published snapshot is expired or its timing is unverified; readings are not current.');
-    if(r.status==='unavailable')return html+notice(r.reason)+attribution+'</section>';
+    if(r.status==='unavailable')return html+notice(r.reason)+(!data.points?.length&&data.error&&r.snapshot?archivedReadings(['RTWEXBGS']):'')+attribution+'</section>';
     if(r.status==='late')html+=notice('Past update window. The latest nonmissing observation is '+r.age+' days old; historical readings are not current.');
     if(r.latest.value===null)html+=notice('The most recent reference month is missing. No earlier level is substituted.');
     if(r.missing||!r.benchmark&&r.status==='partial')html+=notice('Historical benchmark incomplete: '+r.missing+' missing month(s) in the returned history, or less than 13 months of coverage. Percentile and median withheld.');
@@ -1016,6 +1026,8 @@ async function macroWatchView(){
       watchAlerts.map(s=>'<li><strong>Active watch · '+esc(s.name)+'</strong><p>'+esc(macroReading(s))+' · '+esc(s.observed_at||'observation date unavailable')+'.</p></li>').join('')+
       '</ul></section>';
   }else html+='<section class="panel data-alerts" aria-label="Global data alerts"><h2>Data warnings</h2><p>No additional warnings among listed sources; shipping remains paused.</p></section>';
+  const missingTrade=['exports','imports'].filter(kind=>freshById.get('trade:'+kind)==='unavailable'&&!data.series?.trade?.[kind]?.length);
+  html+=archivedReadings(missingTrade.map(kind=>kind==='exports'?'BOPTEXP':'BOPTIMP'));
   if(catalog.real_dollar_schema===1)html+=await realDollarPanel();
   const currencyWatches=signals.filter(s=>s.change_90d_pct!=null);
   const largestCurrency=[...currencyWatches].sort((a,b)=>Math.abs(b.change_90d_pct)-Math.abs(a.change_90d_pct))[0];
@@ -1085,8 +1097,7 @@ async function macroWatchView(){
   const flowPoints=data.series?.capital_flows||[],flowLatest=[...data.series?.capital_flows||[]].reverse().find(p=>Number.isFinite(p.total_net_inflows_millions));
   if(flowPoints.length)html+=`<section class="panel"><h2>${flowLatest?(flowLatest.total_net_inflows_millions>=0?'U.S. portfolio inflows reached $'+fmt(flowLatest.total_net_inflows_millions/1000,1)+' billion':'U.S. portfolio flows recorded $'+fmt(Math.abs(flowLatest.total_net_inflows_millions)/1000,1)+' billion in net outflows'):'U.S. portfolio flows · reading unavailable'}</h2><p class="caption">Monthly Treasury TIC net inflows in billions of dollars. These portfolio flows exclude direct investment and may be revised.</p>${plot([line(flowPoints.map(p=>({date:p.date,value:p.total_net_inflows_millions/1000})),'value','Total net inflows','#8164a3',{mode:'lines+text',text:flowPoints.map((p,n)=>n===flowPoints.length-1?' Total':''),textposition:'middle right'}),line(flowPoints.map(p=>({date:p.date,value:p.private_net_inflows_millions/1000})),'value','Private','#5995b0',{mode:'lines+text',text:flowPoints.map((p,n)=>n===flowPoints.length-1?' Private':''),textposition:'middle right'}),line(flowPoints.map(p=>({date:p.date,value:p.official_net_inflows_millions/1000})),'value','Official','#d79b45',{mode:'lines+text',text:flowPoints.map((p,n)=>n===flowPoints.length-1?' Official':''),textposition:'middle right'})],{xaxis:{autorange:true,type:'date',automargin:true},yaxis:{title:{text:'Billions of U.S. dollars'},automargin:true}})}</section>`;
   const tradeEntries=Object.entries(data.series?.trade||{}).filter(([,points])=>points.length);
-  const tradeLatest=Object.fromEntries(tradeEntries.map(([kind,points])=>[kind,points.at(-1)?.value_millions]));
-  const tradeTitle=tradeLatest.exports!=null&&tradeLatest.imports!=null?(tradeLatest.exports<tradeLatest.imports?'U.S. goods and services imports exceed exports':'U.S. goods and services exports exceed imports'):'U.S. goods and services trade';
+  const tradeTitle=tradeHeading(data.series?.trade,sources);
   if(tradeEntries.length)html+=`<section class="panel"><h2>${esc(tradeTitle)}</h2><p class="caption">Monthly seasonally adjusted balance-of-payments exports and imports, distributed by FRED from BEA. This is U.S. trade data, not global trade coverage.</p>${plot(tradeEntries.map(([kind,points],n)=>line(points.map(p=>({date:p.date,value:p.value_millions/1000})),'value',kind==='exports'?'Exports':'Imports',palette[n%palette.length],{mode:'lines+text',text:points.map((p,i)=>i===points.length-1?' '+(kind==='exports'?'Exports':'Imports'):''),textposition:'middle right'})) ,{xaxis:{autorange:true,type:'date',automargin:true},yaxis:{title:{text:'Billions of U.S. dollars'},automargin:true}})}</section>`;
   html+='</details>';
   html+=`<section class="panel"><details><summary><strong>Source freshness</strong></summary><p class="caption">Observation age, retrieval, and publication coverage are separate. ECB fixings are expected around 16:00 Frankfurt time on TARGET working days, excluding weekends and TARGET closures; Mosaic allows two additional hours. A snapshot predating the latest deadline cannot establish whether the publisher released that fixing. A previously confirmed missing fixing remains missing until a newer observation clears it; its confirmed date is shown separately from the latest expected date. We do not carry old values forward as current signals.</p>${table(sources.map(s=>({Domain:s.domain||'—',Publisher:s.publisher||'—',Source:s.name,Status:statText(s),'Observation status':s.observation_status,Observation:s.latest_observation,Age:s.age_days==null?'—':`${s.age_days} days`,Budget:`${s.freshness_budget_days} days`,Retrieved:s.retrieved?new Date(s.retrieved).toLocaleString():'—','Retrieval status':s.retrieval_status||(s.error||s.status==='unavailable'?'unavailable':typeof s.retrieved==='string'&&/(Z|[+-]\d{2}:\d{2})$/.test(s.retrieved)&&Number.isFinite(Date.parse(s.retrieved))&&Date.parse(s.retrieved)<=Date.now()+300000?'success':'unknown'),'Publication status':s.publication_status||'Not calendar-assessed','Expected fixing':s.expected_observation_date||'—','Publication deadline':s.publication_deadline||'—','Confirmed missing fixing':s.missed_observation_date||'—','Confirmed missed deadline':s.missed_publication_deadline||'—',Cadence:s.cadence,Notes:s.error||s.note})))}</details></section>`;
@@ -1173,6 +1184,7 @@ async function valuationView(){
     if(data.generated!==catalog.generated||data.schema!==1||data.metrics?.length!==ids.length||ids.some(id=>!data.metrics.some(m=>m.id===id)))throw new Error('Release mismatch');
   }catch(e){rethrowViewError(e);return html+notice('The corporate valuation snapshot could not be loaded or belongs to a different release.')+archives+(catalog.implied_erp_schema===1?await erpPanel():'');}
   html+=contextWarnings(data);
+  html+=archivedReadings(data.metrics.filter(m=>m.status==='unavailable'&&m.error&&!m.points?.length).map(m=>m.id));
   const equityNet=data.metrics.find(m=>m.id==='NCBCEPNW');
   const latest=equityNet.points?.at(-1);
   const current=contextMetricStatus(equityNet,data.generated)==='current'&&Number.isFinite(latest?.value);
