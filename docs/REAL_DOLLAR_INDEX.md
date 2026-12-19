@@ -2,8 +2,8 @@
 
 This independent research context does not change the 77 core-indicator coverage,
 existing Macro Watch source registry or its domain quorums, or any watch rule.
-It reads one public official series through the scheduled export, with no key,
-new third-party service, or browser-side publisher request.
+It reads one public official series through the scheduled export, with no new
+third-party service or browser-side publisher request.
 
 - Source: Board of Governors of the Federal Reserve System (US), **Real Broad
   Dollar Index [RTWEXBGS]**, retrieved from FRED, Federal Reserve Bank of St.
@@ -41,9 +41,18 @@ new third-party service, or browser-side publisher request.
   dated, and stale or expired snapshots suppress current comparative metrics.
   This is an age/coverage judgment only; the publisher can publish new data
   while a snapshot is still within its age budget.
-- Transport and integrity: one bounded exact HTTPS CSV request per normal
-  scheduled data export, no redirect, approved MIME, size/identity/date/finite
-  value/order checks, no alternate host, credentials or fallback. The JSON
+- Scheduled exports with the existing server-side FRED key use the
+  [observations API](https://fred.stlouisfed.org/docs/api/fred/series_observations.html).
+  They request untransformed RTWEXBGS observations since January 2006 for
+  a single vintage, the Chicago calendar date of release generation. The
+  [API terms](https://fred.stlouisfed.org/docs/api/terms_of_use.html) leave
+  the underlying series restrictions in effect. The source metadata uses
+  `api_url` without query parameters. No key or request URL enters the snapshot.
+  Without a key the original `csv_url` applies. Neither path retries a refusal
+  or switches sources after an error.
+- Each API response must fit a complete page of at most 1,200 observations
+  and 256 KiB. Both paths enforce exact URL, MIME, date, finite value, order
+  and size checks. Redirects are refused. The JSON
   companion records publisher/distributor, exact source and retrieval stamp,
   raw-byte SHA-256, date coverage, and explicit errors. Both catalog and
   manifest advertise schema 1; canonical and immutable generation-addressed
