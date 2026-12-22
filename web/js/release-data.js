@@ -1,6 +1,6 @@
 // Release-scoped payloads must match the catalog, not just return HTTP 200.
 // Historical tools and the JST audit have separate revision lifecycles.
-const STATIC = new Set(['history','portfolio','cycles-source-audit']);
+const STATIC = new Set(['history','portfolio','cycles-source-audit','boomer-source']);
 export const RELEASE_RETRY_DELAY_MS=2500;
 export class ReleaseMismatch extends Error {
   constructor(reason='unclassified',retryable=false){
