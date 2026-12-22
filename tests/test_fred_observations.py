@@ -187,3 +187,46 @@ def test_context_requests_are_paced(monkeypatch):
 def test_unknown_exception_text_and_http_codes_cannot_enter_diagnostics():
     assert KEY not in str(fred.FredError(KEY, KEY))
     assert str(fred.FredError('http', 403)) == 'http 403'
+
+
+def test_six_api_series_reach_only_the_dated_catalog_archive(tmp_path, transport, monkeypatch):
+    """Exercise the release handoff with the real builders and a synthetic transport."""
+    import macro_watch as watch
+    import reading_archive as archive
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz)
+
+    transport()
+    monkeypatch.setattr(rd, 'datetime', Clock)
+    monkeypatch.setattr(watch, 'datetime', Clock)
+    generated = NOW.isoformat()
+    rid = archive.release_id_for(generated)
+    manifest = dict(generated=generated, release_id=rid, files={})
+    _, sources, series = watch._fetch_trade(NOW)
+    payloads = {
+        'catalog.json': dict(generated=generated, release_id=rid, mode='scheduled', indicators=[]),
+        'corporate-valuation.json': cv.valuation_context(NOW),
+        'real-dollar-index.json': rd.build_real_dollar(NOW),
+        'macro-watch.json': dict(generated=generated, sources=sources, series={'trade': series}),
+    }
+    for name, data in payloads.items():
+        raw = json.dumps(data).encode()
+        (tmp_path / name).write_bytes(raw)
+        manifest['files'][name] = hashlib.sha256(raw).hexdigest()
+
+    archive.retain(tmp_path, manifest, NOW, lambda _: pytest.fail('Unexpected previous release read'))
+    for name, data in payloads.items():
+        raw = (tmp_path / name).read_bytes()
+        assert KEY.encode() not in raw
+        published = archive.verify_file(raw, manifest, name)
+        if name == 'catalog.json':
+            rows = published.pop('reading_archive')
+            assert rows.keys() == fred.SERIES
+            for sid, row in rows.items():
+                assert row['generated'] == row['retrieved'] == generated
+                assert row['value'] == float(DATA[sid][-1][1])
+                assert row['observed'] == ('2026-09-30' if sid in cv.METRICS else DATA[sid][-1][0])
+        assert published == data
