@@ -18,7 +18,6 @@ nav a.nav-subitem{font-size:.81rem;padding:7px 10px 7px 26px;margin:1px 0}
 .answer-panel{max-width:980px;background:#fff;border-left:4px solid #4e8cac;padding:17px 22px;margin:0 0 20px;border-radius:0 9px 9px 0;box-shadow:0 3px 12px #203d5810}
 .answer-panel p{font-size:1.08rem;line-height:1.5;font-weight:600;color:#17324f;margin:0 0 5px}
 .answer-panel span{font-size:.78rem;color:#60758b}
-.overview-metrics .metric{border-top:3px solid #8aafc4}
 .domain-cards{align-items:stretch}
 .domain-card{min-width:0}
 .domain-card .chart{min-height:110px;height:110px}
@@ -87,3 +86,70 @@ nav a.nav-subitem{font-size:.81rem;padding:7px 10px 7px 26px;margin:1px 0}
 .dated-coverage ul{margin:6px 0;padding-left:20px}
 .dated-coverage li+li{margin-top:5px}
 @media(max-width:600px){.case-figure .metrics{grid-template-columns:1fr}.case-figure .metric{padding:12px}}
+
+/* Keep coverage visible without putting watch entries before the analysis. */
+.coverage-line{display:flex;align-items:center;justify-content:space-between;gap:6px 16px;color:#50677d;font-size:.84rem;line-height:1.4;margin:0 0 16px}
+.coverage-line.needs-update span{color:#85500e}
+.watch-jump{flex:none;background:none;border:0;padding:5px 0;min-height:36px;font-size:.84rem;color:#225d83;text-decoration:underline;text-underline-offset:4px}
+.watch-jump:hover{background:transparent;color:#143955}
+.watchlist>ul{list-style:none;padding:0;margin:0 0 12px}
+.watchlist>ul>li{border-top:1px solid #dee7ee;padding:14px 0;overflow-wrap:anywhere}
+.watchlist li p{margin:3px 0 6px;color:#52677b}
+.watchlist .source-access{margin:10px 0 20px}
+.watchlist h2:focus{outline:2px solid #4f8daf;outline-offset:4px}
+.macro-highlights{grid-template-columns:repeat(3,minmax(0,1fr))}
+main:has(.overview-title) .utility{float:right;margin:0 0 6px 8px}
+main:has(.overview-title) #snapshot-status{min-height:42px}
+main:has(.overview-title) .snapshot{padding:3px 0 0}
+main:has(.overview-title) #snapshot-status .notice{clear:both}
+.overview-title{clear:both;font-size:clamp(1.85rem,3vw,2.45rem);margin-bottom:2px}
+.overview-brief{background:white;border:1px solid #d2dfe9;border-radius:12px;box-shadow:0 4px 16px #163b5b08;margin:0 0 12px}
+.overview-brief+.fred-notice{font-size:.8rem;margin:0 0 26px;color:#50677d}
+.overview-metrics{margin:0;gap:0;background:#f9fbfd;border-radius:12px 12px 0 0}
+.overview-metrics button{min-width:0;text-align:left;display:grid;align-content:start;color:#38546e;gap:4px;border:0;border-radius:0;border-bottom:1px solid #dce5ec;background:transparent;padding:18px 22px;font-size:.89rem;line-height:1.35;overflow-wrap:anywhere}
+.overview-metrics button:first-child{border-top-left-radius:11px}
+.overview-metrics button:last-child{border-top-right-radius:11px}
+.overview-metrics button+button{border-left:1px solid #dce5ec}
+.overview-metrics button:hover{background:#eaf3f8}
+.overview-metrics button[aria-pressed=true]{background:#173b5a;color:white;box-shadow:inset 0 -4px #61b5c1}
+.overview-metrics button:focus-visible{outline-offset:-4px;outline-color:#409cc8}
+.overview-metrics strong{font-size:clamp(1.55rem,2.3vw,2.1rem);line-height:1.25;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.035em}
+.overview-metrics small{font-size:.76rem;font-weight:450;color:#536b80}
+.overview-metrics button[aria-pressed=true] small{color:#d3e7f1}
+#insight{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);align-items:center;gap:22px;padding:24px 26px}
+.insight-copy h2{font-size:clamp(1.3rem,1.95vw,1.8rem);line-height:1.2}
+.insight-copy p{margin:0 0 14px;font-size:.96rem;color:#425971}
+.insight-copy a{font-weight:600;font-size:.92rem}
+.insight-chart{min-width:0}
+.insight-chart .chart{height:224px;min-height:0}
+.domain-card-top{display:flex;gap:10px;align-items:baseline;justify-content:space-between}
+.domain-card-top h3{margin:0}
+.domain-card-top .badge{flex:none;font-size:.7rem;max-width:44%}
+.domain-card p.domain-driver{margin-bottom:3px}
+.domain-card p.domain-note{margin:0 0 10px}
+.domain-card .chart.small{min-height:112px}
+@media(max-width:1050px){
+  .overview-metrics button{padding:14px}
+  #insight{padding:18px;gap:12px}
+  .overview-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .overview-metrics button:nth-child(odd){border-left:0}
+  .overview-metrics button:nth-child(2){border-top-right-radius:11px}
+  .overview-metrics button:last-child{border-radius:0}
+}
+@media(max-width:700px){
+  .coverage-line{flex-wrap:wrap;gap:0;margin:6px 0 10px}
+  .coverage-line span:empty{display:none}
+  .overview-metrics button{padding:12px;font-size:.82rem}
+  .overview-metrics small{font-size:.72rem}
+  #insight{grid-template-columns:minmax(0,1fr);gap:10px;padding:18px 14px 10px}
+  .insight-copy p{font-size:.9rem;margin-bottom:8px}
+  .macro-highlights,.domain-cards{grid-template-columns:minmax(0,1fr)}
+  .macro-highlights .metric{padding:12px}
+}
+@media(max-width:520px){
+  main:has(.overview-title) .utility label{display:none}
+  main:has(.overview-title) .utility select{max-width:112px}
+  main:has(.overview-title) .snapshot{display:flex;align-items:center;flex-wrap:wrap;gap:3px 6px;padding-bottom:6px}
+  main:has(.overview-title) .snapshot button{margin-left:0!important;font-size:.71rem!important}
+  .overview-metrics button{padding:11px 10px}
+}

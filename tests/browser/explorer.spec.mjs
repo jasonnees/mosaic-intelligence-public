@@ -59,6 +59,15 @@ for (const [view, title] of routes) {
   test(`${title} route renders without browser errors`, async ({page}, testInfo) => {
     if(view==='health') await page.route(url=>/^\/data\/(?:releases\/[a-f0-9]{64}\/)?macro-watch\.json$/.test(url.pathname),route=>fulfillMacro(route,{json:{schema:1,sources:[{id:'test',name:'Test source',status:'current',latest_observation:new Date().toISOString().slice(0,10),freshness_budget_days:5}],domain_health:{trade:{status:'current',current_sources:1,source_count:1,quorum_met:true,meaning:'Test source is current.'}},watches:{currencies:[],shipping:[],climate:[],sovereign_debt:[],capital_flows:[],trade:[]},series:{}}}));
     await openView(page, view, title);
+    if(['overview','equity','growth','inflation','rates','credit','housing','catalog','health'].includes(view)){
+      const anchor=view==='health'?'#content .metrics':view==='equity'?'.answer-panel':'#indicator-detail';
+      const order=await page.evaluate(selector=>{
+        const insight=document.querySelector(selector),watch=document.querySelector('#watchlist');
+        return Boolean(insight&&watch&&(insight.compareDocumentPosition(watch)&Node.DOCUMENT_POSITION_FOLLOWING));
+      },anchor);
+      expect(order).toBeTruthy();
+      await expect(page.locator('.coverage-line')).not.toContainText('Active watch ·');
+    }
     await expect(page.getByRole('link', {name: 'Mosaic Income overview', exact: true})).toBeVisible();
     if(view==='health'){
       await expect(page.getByRole('heading',{name:'Global Macro Watch feeds'})).toBeVisible();
@@ -171,6 +180,8 @@ test('Global Macro Watch shows ranked currency moves and responsive charts', asy
   const climatePanel = page.locator('#content .panel').filter({
     has: page.getByRole('heading', {name: 'Global temperature anomaly stays within its seasonal range', exact: true}),
   });
+  expect(await climatePanel.evaluate(panel=>Boolean(panel.compareDocumentPosition(document.querySelector('#watchlist')) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+  await expect(page.locator('[aria-label="Global data alerts"]')).not.toContainText('Active watch ·');
   const climateChart = climatePanel.locator('.chart');
   await expect(climateChart.locator('svg.main-svg').first()).toBeAttached();
   const climateTrace = await climateChart.evaluate(el => ({x: el.data[0].x, y: el.data[0].y}));
