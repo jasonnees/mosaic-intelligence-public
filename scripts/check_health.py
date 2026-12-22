@@ -447,8 +447,14 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
         len(dollar_markers) == 2 and all(type(marker) is int and marker == 1 for marker in dollar_markers))
     if dollar_markers:
         expected.add('real-dollar-index.json')
+    boomer_markers = [obj.get('boomer_cycle_schema') for obj in (manifest, catalog or {})
+                      if 'boomer_cycle_schema' in obj]
+    boomer_valid = (not boomer_markers and (not isinstance(files, dict) or 'boomer-source.json' not in files)) or (
+        len(boomer_markers) == 2 and all(type(marker) is int and marker == 1 for marker in boomer_markers))
+    if boomer_markers:
+        expected.add('boomer-source.json')
     valid = isinstance(files, dict) and len(files) <= 200 and all(safe_path(p) and isinstance(h, str) and re.fullmatch(r'[0-9a-f]{64}', h) for p, h in files.items())
-    valid = valid and version_valid and curve_version_valid and valuation_valid and twse_valid and erp_valid and size_valid and inventory_valid and dollar_valid and expected <= set(files)
+    valid = valid and version_valid and curve_version_valid and valuation_valid and twse_valid and erp_valid and size_valid and inventory_valid and dollar_valid and boomer_valid and expected <= set(files)
     report.add(scope + '.manifest.coverage', 'PASS' if valid else 'FAIL',
                'Manifest lists every required data file with a SHA-256 digest',
                {'expected_files': len(expected), 'listed_files': len(files) if isinstance(files, dict) else 0})

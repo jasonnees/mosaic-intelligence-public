@@ -1,3 +1,4 @@
+import {THESIS,DFA_SOURCE,cohortSummary,phaseComparison,predictiveComparison,period} from './boomer-cycle.js';
 import {simulate, PRESETS, effectiveObservation, clip, toCSV, latestAvailableReading, effectiveEstimate} from './model.js';
 import {publicationHeld,protectHeldCatalog,heldReason,heldPublisherEvidence} from './source-rights.js';
 import {referenceRateRights,referenceRateIds,referenceRateRows,referenceRateTableRows} from './nyfed-reference-rights.js';
@@ -40,7 +41,7 @@ const cache=new Map();let catalog,task=0,plots=[],downloads=new Map(),rendering=
 let activeView=null,refreshing=false,addressedSeen=false;
 const retryBudget=new ReleaseRetryBudget();
 const aliases={'Overview':'overview','CPI & components':'cpi','GDP & components':'gdp','Market history':'history','Portfolio Stress Lab':'portfolio','Portfolio implications':'portfolio','Data catalog':'catalog','Equity risk':'equity','Recession & growth risk':'growth','Inflation risk':'inflation','Interest-rate risk':'rates','Credit stress':'credit','Housing conditions':'housing'};
-const names={overview:'Overview',equity:'Equity risk',valuation:'Corporate valuation',stocks:'Listed-stock valuation',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',household:'Household financial stress',sovereign:'Global sovereign debt',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
+const names={overview:'Overview',equity:'Equity risk',valuation:'Corporate valuation',stocks:'Listed-stock valuation',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',household:'Household financial stress',sovereign:'Global sovereign debt',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',boomer:'Boomer cycle (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
 const initialRoute=readRoute(location.search,names,aliases);
 const state={...initialRoute,filter:'All',search:'',details:false,
   pre:false,months:12,macroRecent:true,cpiApproximate:true,cpiSeries:['Headline CPI','Core CPI','Shelter','Energy'],
@@ -152,11 +153,11 @@ function nav(){
   const openGroups=new Set([...$('#navigation').querySelectorAll('.nav-group[open]')].map(g=>g.dataset.group));
   const group=(title,views)=>'<details class="nav-group" data-group="'+esc(title)+'" '+(views.includes(state.view)||openGroups.has(title)?'open':'')+'><summary>'+esc(title)+'</summary>'+views.map(v=>link(v,'','nav-subitem')).join('')+'</details>';
   if(navigationView!==state.view){
-    $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('sovereign','¤')+link('health','◉')+link('catalog','▤')+group('Risk areas',['equity','valuation','stocks','growth','inflation','rates','credit','housing','household'])+group('Explore history',['cpi','gdp','jst','cycles','history'])+group('Portfolio tools',['portfolio','compare'])+group('Reference',['method']);
+    $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('sovereign','¤')+link('health','◉')+link('catalog','▤')+group('Risk areas',['equity','valuation','stocks','growth','inflation','rates','credit','housing','household'])+group('Explore history',['cpi','gdp','jst','cycles','boomer','history'])+group('Portfolio tools',['portfolio','compare'])+group('Reference',['method']);
     navigationView=state.view;
   }
   $('#breadcrumb').textContent='Mosaic Income / '+(names[state.view]||'Overview');
-  $('#history-control').hidden=['stocks','history','portfolio','compare','method','health','jst','cycles'].includes(state.view);
+  $('#history-control').hidden=['stocks','history','portfolio','compare','method','health','jst','cycles','boomer'].includes(state.view);
   $('#history').value=String(state.years);
   document.title=(names[state.view]||'Overview')+' · Mosaic Income';
 }
@@ -801,6 +802,62 @@ function jstView(){
     '<section class="panel source-notes"><h2>Citations</h2><p>Database: Òscar Jordà, Moritz Schularick, and Alan M. Taylor (2017), “Macrofinancial History and the New Business Cycle Facts,” <em>NBER Macroeconomics Annual 2016</em>, volume 31.</p><p>For rates of return: Òscar Jordà, Katharina Knoll, Dmitry Kuvshinov, Moritz Schularick, and Alan M. Taylor (2019), “The Rate of Return on Everything, 1870–2015,” <em>Quarterly Journal of Economics</em>, 134(3), 1225–1298.</p><p>For bank balance-sheet ratios: Òscar Jordà, Björn Richter, Moritz Schularick, and Alan M. Taylor (2021), “Bank capital redux: solvency, liquidity, and crisis,” <em>The Review of Economic Studies</em>, 88(1), 260–286.</p><p>Database page and documentation consulted December 13, 2026. The authors note that statistics may be revised; check the current release before reuse or analysis. <a href="https://www.macrohistory.net/database/">Citations and source materials</a></p></section>';
 }
 
+async function boomerView(){
+  const portfolio=await load('portfolio');
+  let dfa=null;
+  if(catalog.boomer_cycle_schema===1){
+    try{dfa=await load('boomer-source');}catch(e){rethrowViewError(e);}
+  }
+  const cohort=cohortSummary(dfa),phases=phaseComparison(portfolio),predictive=predictiveComparison(portfolio,dfa);
+  const labels={netWorth:'Net worth',equities:'Corporate equities & mutual funds',realEstate:'Real estate',stocks:'Real US large-cap stocks',treasuries:'Real 10-year Treasury return',inflation:'Inflation'};
+  const warnings=['The United States provides one Boomer cohort and one proposed regime transition. Historical associations do not establish causation.'];
+  if(!cohort)warnings.push('Federal Reserve generation shares are unavailable or unverified in this snapshot. Direct cohort tests and the predictive comparison are withheld.');
+  else {
+    const now=new Date(),latest=cohort.latest;
+    const lag=now.getUTCFullYear()*4+Math.floor(now.getUTCMonth()/3)-(latest.year*4+latest.quarter-1);
+    if(lag>2)warnings.push('The DFA observation is more than two quarters behind the current calendar quarter. Treat it as historical, not current.');
+  }
+  if(!phases)warnings.push('The historical annual return sample is incomplete. Regime comparison withheld.');
+  if(cohort&&!predictive)warnings.push('The predictive comparison does not have its required uninterrupted training and evaluation sample.');
+  let html=intro('EXPERIMENTAL RESEARCH','Boomer cycle (experimental)','Does the Baby Boomer generation’s wealth accumulation and eventual retirement change asset markets and the economic regime? Test the idea against data, not a market-timing clock.')+
+    '<section class="panel data-alerts" aria-label="Boomer research warnings"><h2>Data warnings first</h2><ul>'+warnings.map(w=>'<li>'+esc(w)+'</li>').join('')+'</ul></section>'+
+    answerPanel('The thesis is unproven. '+(cohort?'Generation wealth shares can track the proposed transition, but ownership shares are not sales. ':'Direct generation data are pending. ')+(phases?'The annual market history provides an initial regime comparison.':'No regime comparison is available.'),phases?.phases.at(-1).end||'')+
+    '<div class="metrics">'+metric('Boomer wealth share',cohort?fmt(cohort.latest.netWorth,1)+'%':'Unavailable',cohort?period(cohort.latest)+' · Fed DFA':'Direct cohort test pending')+
+    metric('Change over four quarters',cohort?fmt(cohort.metrics[0].yearChange,1)+' pp':'Unavailable','Net worth share; not net selling')+
+    metric('Transition sample',phases?phases.phases.at(-1).n+' years':'Unavailable',phases?'2021–'+phases.phases.at(-1).end:'Annual observations')+
+    metric('Prediction comparison',predictive?(predictive.modelRmse<predictive.baselineRmse?'Lower model error':'No model improvement'):'Pending','Revised-data expanding-window diagnostic')+'</div>';
+  html+='<section class="panel"><h2>Are Boomers actually relinquishing ownership?</h2>';
+  if(cohort){
+    const chartPoints=cohort.points.map(p=>({...p,date:new Date(Date.UTC(p.year,p.quarter*3,0)).toISOString().slice(0,10)}));
+    html+=keysHtml(['Net worth','Corporate equities & mutual funds','Real estate'])+
+      plot(['netWorth','equities','realEstate'].map((key,i)=>line(chartPoints,key,labels[key],palette[i])),{xaxis:{type:'date',autorange:true},yaxis:{title:'Share of US household total (%)'}},false,false,'Boomer shares of household net worth, corporate equities and real estate')+
+      table(cohort.metrics.map(v=>({Measure:labels[v.key],'Latest (%)':v.latest,'Peak (%)':v.peak,'Peak period':v.peakPeriod,'From peak (pp)':v.fromPeak,'Four-quarter change (pp)':v.yearChange})))+
+      '<p class="caption">Latest observation '+esc(period(cohort.latest))+' · retrieved '+esc(date(dfa.retrieved))+'. Share declines can arise from valuation changes, inheritance, household composition or other generations accumulating faster. They cannot by themselves demonstrate liquidation.</p>'+
+      '<div class="download-row">'+download('Download generation-share history',cohort.points,'mosaic-boomer-shares.csv')+'</div>';
+  }else html+=empty('Direct cohort observations unavailable. No values or inferred trend are shown.');
+  html+='</section><section class="panel"><h2>Did market behavior change after 2020?</h2>';
+  if(phases){
+    const keys=['stocks','treasuries','inflation'];
+    html+=keysHtml(keys.map(k=>labels[k]))+
+      plot(keys.map((key,i)=>({x:phases.phases.map(p=>p.label),y:phases.phases.map(p=>100*p[key]),name:labels[key],type:'bar',marker:{color:palette[i]},hovertemplate:'%{y:.2f}%<extra>%{fullData.name}</extra>'})),{barmode:'group',xaxis:{type:'category',autorange:true},yaxis:{title:'Annualized (%)'}},false,false,'Annualized equity, Treasury and inflation rates by thesis window')+
+      table(phases.phases.map(p=>({Period:p.start+'–'+p.end,Phase:p.label,Years:p.n,'Real stocks (%)':100*p.stocks,'Real Treasuries (%)':100*p.treasuries,'Inflation (%)':100*p.inflation})))+
+      '<h3>Transition versus compact: historical placebo windows</h3>'+table(phases.outcomes.map(p=>({Measure:labels[p.key],'Change (pp)':100*p.delta,'Historical percentile':p.percentile,'Earlier matched windows':p.windows})))+
+      '<p class="caption">Real returns use (1 + nominal return) / (1 + CPI inflation) − 1. Annualized rates are geometric. Percentile is the share of earlier, overlapping matched windows with equal or lower change, not a p-value. A high or low rank cannot identify a demographic effect. The 2021+ sample is short and contains the pandemic aftermath and rate shock.</p>';
+  }else html+=empty('Verified annual return history is unavailable or incomplete.');
+  html+='</section><section class="panel"><h2>Does cohort wealth improve a return prediction?</h2>';
+  if(predictive){
+    const pp=predictive.predictions;
+    html+='<div class="metrics">'+metric('Demographic model RMSE',fmt(100*predictive.modelRmse,2)+' pp','Lower is better')+metric('Historical mean RMSE',fmt(100*predictive.baselineRmse,2)+' pp','Same training and evaluation years')+metric('Evaluation',pp[0].year+'–'+pp.at(-1).year,pp.length+' annual observations')+'</div>'+
+      keysHtml(['Actual real stocks','Demographic model','Historical mean'])+
+      plot(['actual','model','baseline'].map((key,i)=>line(pp.map(p=>({...p,[key]:100*p[key]})),key,['Actual real stocks','Demographic model','Historical mean'][i],palette[i])),{xaxis:{type:'linear',autorange:true},yaxis:{title:'Annual real return (%)'}},false,false,'Annual actual and model real stock returns versus historical mean')+
+      '<p class="caption">Latest training coefficient: '+esc(fmt(100*predictive.lastBeta,2))+' return percentage points per percentage-point change in lagged Boomer wealth share. '+(predictive.modelRmse<predictive.baselineRmse?'The demographic model has lower error in this sample only.':'The demographic model did not beat the historical average in this sample.')+' No real-time out-of-sample claim: the DFA is revised and interpolated, and the evaluation history predates this research plan.</p>'+
+      '<div class="download-row">'+download('Download prediction evaluation',pp,'mosaic-boomer-prediction.csv')+'</div>';
+  }else html+=empty('Pending verified cohort history and the locked minimum sample. No predictive result is shown.');
+  html+='</section><section class="panel"><h2>What would weaken the thesis?</h2><ul><li>Wealth shares do not fall persistently, or asset sales are offset by younger households, institutional investors or foreign capital.</li><li>The regime change is explained by inflation, monetary policy, valuation, productivity or fiscal policy without demographic variables.</li><li>Lagged cohort measures fail to improve forecasts relative to simple benchmarks, or results disappear in other aging countries or after excluding crisis years.</li></ul><p>Further tests (not run): actual net transactions and inheritances; housing inventory and affordability; inflation and real rates; monetary/fiscal response; a country panel with age-adjusted and time controls.</p></section>'+
+    '<details class="panel"><summary>Locked specifications, sources and limitations</summary><p>Version 1 · December 21, 2026. Baby Boomers are the 1946–1964 birth cohort; 2011 and 2029 are the years its earliest and latest birth cohorts turn 65, not retirement dates. The paper describes a possible post-2020 transition; the compact window is fixed at 1987–2020, with 1946–1986 for context. These dates are historical hypotheses chosen after the events, not independent holdout evidence. No fixed-period cycle is fitted.</p><p>The Fed DFA uses the generation of the household reference person and estimates quarterly distribution from Financial Accounts and Survey of Consumer Finances; interpolation, extrapolation and revisions limit interpretation. Corporate equities and mutual fund shares are not all retirement equity exposure. Real estate is not a count of listed homes.</p><p>Predictive diagnostic: expanding-window OLS with intercept for annual real equity returns on the change in Boomer net worth share from Q4 of t−3 to Q4 of t−2, compared to the training mean. Minimum 15 training observations; fixed 2015 start and minimum 10 evaluation years. Both models exclude target-year and later returns. RMSE is descriptive; vintage data and independent prospective evidence are required.</p><p><a href="'+THESIS+'" target="_blank" rel="noopener noreferrer">Istari Capital: The Boomer Bubble</a> · <a href="https://www.federalreserve.gov/releases/z1/dataviz/dfa/" target="_blank" rel="noopener noreferrer">Federal Reserve DFA methodology</a> · <a href="'+DFA_SOURCE+'" target="_blank" rel="noopener noreferrer">Federal Reserve generation-share CSV</a> · <a href="https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/histretSP.html" target="_blank" rel="noopener noreferrer">Damodaran’s historical returns</a> · <a href="https://www.nber.org/papers/w6774" target="_blank" rel="noopener noreferrer">Poterba: counterevidence on asset returns</a>.</p><p>Economic and financial research only; no investment recommendation, live risk signal, or market forecast. <a href="https://github.com/jasonnees/mosaic-intelligence-public/blob/main/docs/BOOMER_CYCLE_RESEARCH.md">Read the research protocol.</a></p></details>';
+  return html;
+}
+
 async function cyclesView(){
   let payload=null;
   try{payload=await load('cycles-source-audit');}catch(e){rethrowViewError(e);}
@@ -1202,10 +1259,10 @@ async function render(){
   rendering=true;
   const current=++task;activeView={task:current,epoch:refreshEpoch,catalog};plots=[];downloads=new Map();
   try{
-    let html=state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='cycles'?await cyclesView():state.view==='health'?await healthView():state.view==='sovereign'?await sovereignView():state.view==='valuation'?await valuationView():state.view==='stocks'?await stockValuationView():state.view==='household'?await householdView():state.view==='macro'?await macroWatchView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():['cpi','gdp'].includes(state.view)?await macroView():await riskView();
+    let html=state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='cycles'?await cyclesView():state.view==='boomer'?await boomerView():state.view==='health'?await healthView():state.view==='sovereign'?await sovereignView():state.view==='valuation'?await valuationView():state.view==='stocks'?await stockValuationView():state.view==='household'?await householdView():state.view==='macro'?await macroWatchView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():['cpi','gdp'].includes(state.view)?await macroView():await riskView();
     if(current!==task)return;
     $('#content').innerHTML=html;
-    $('#snapshot-status').innerHTML=['history','portfolio','compare','method','health','jst','cycles'].includes(state.view)?'':expiry(catalog)?notice('The current-data snapshot is overdue. Previously retrieved readings remain visible; watch conditions and direction are withheld. Historical tools still work.'):catalog.mode==='offline'?notice('Current feeds are not connected yet. Historical cases and portfolio tools use verified bundled data.'): `<div class="snapshot">Data snapshot retrieved ${esc(date(catalog.generated))} <button id="reload" style="margin-left:10px;font-size:.75rem;min-height:30px;padding:3px 9px">Check for update</button></div>`;
+    $('#snapshot-status').innerHTML=['history','portfolio','compare','method','health','jst','cycles','boomer'].includes(state.view)?'':expiry(catalog)?notice('The current-data snapshot is overdue. Previously retrieved readings remain visible; watch conditions and direction are withheld. Historical tools still work.'):catalog.mode==='offline'?notice('Current feeds are not connected yet. Historical cases and portfolio tools use verified bundled data.'): `<div class="snapshot">Data snapshot retrieved ${esc(date(catalog.generated))} <button id="reload" style="margin-left:10px;font-size:.75rem;min-height:30px;padding:3px 9px">Check for update</button></div>`;
     let focusTarget=null;
     if(pendingFocus){
       const target=pendingFocus==='detail'?$('#indicator-detail h2')||$('#content h1'):$('#content h1');

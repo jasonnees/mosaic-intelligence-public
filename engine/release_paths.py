@@ -3,7 +3,7 @@ import hashlib
 
 # These files follow independent revision lifecycles, or advertise the release.
 INDEPENDENT = frozenset({
-    'catalog.json', 'manifest.json', 'history.json', 'portfolio.json', 'cycles-source-audit.json',
+    'catalog.json', 'manifest.json', 'history.json', 'portfolio.json', 'cycles-source-audit.json', 'boomer-source.json',
 })
 
 
