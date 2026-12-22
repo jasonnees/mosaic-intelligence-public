@@ -106,6 +106,7 @@ def test_fetch_rejects_unqualified_host_or_oversized_response(monkeypatch,final_
 
 def test_truncated_http_valuation_response_is_isolated(monkeypatch):
     """http.client.IncompleteRead is HTTPException, not OSError."""
+    monkeypatch.delenv("FRED_API_KEY", raising=False)
     from http.client import IncompleteRead
 
     class TruncatedResponse:

@@ -31,8 +31,14 @@ observations or reconstructible paths; retained documentation identifies the
 original source and the reason for holding publication. This is a precautionary
 source-governance correction, not a conclusion about past legal liability.
 Current-tree cleanup does not rewrite Git history or erase prior deployments,
-artifacts, caches, or copies that other parties may have retained. A future
-summary-only exhibit or static figure would require independent review of the
-actual author statement, visible credit, and proof that the artifact does not
-carry underlying daily data. Restoration of the daily dataset requires verified
-source-specific redistribution authorization.
+artifacts, caches, or copies that other parties may have retained.
+
+## Static figures reviewed December 22, 2026
+
+The library’s usage statement permits charts, figures and summary statistics.
+[Market History](MARKET_FIGURES.md) uses a raster figure for each full and
+pre-stress window. Each credits the library and identifies the October 2026
+vintage. Only case dates, summary statistics and image names accompany them.
+The daily-data hold remains in force. The publication tests check the PNG
+chunks, file digests, summary fields and empty daily arrays. The browser
+rejects the figures if the catalog or historical evidence fails the hold checks.

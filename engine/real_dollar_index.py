@@ -7,8 +7,11 @@ from datetime import date, datetime, timedelta, timezone
 import hashlib
 import io
 import math
+import os
 import re
 from zoneinfo import ZoneInfo
+
+from fred_observations import API_URL, FRED_ZONE, FredError, fetch_observations
 
 FIRST = date(2006, 1, 1)
 MAX_AGE_DAYS = 70  # reference-month age budget; not a verified release calendar
@@ -30,6 +33,8 @@ SOURCE = {
     'history_from': FIRST.isoformat(),
     'freshness_budget_days': MAX_AGE_DAYS,
 }
+API_SOURCE = {k: v for k, v in SOURCE.items() if k != 'csv_url'}
+API_SOURCE['api_url'] = API_URL
 UNAVAILABLE = 'Official FRED source unavailable or not verified.'
 OFFLINE = 'Offline preview; source not fetched.'
 
@@ -94,6 +99,22 @@ def _empty(now, error):
 def build_real_dollar(now, offline=False, get=None):
     if offline:
         return _empty(now, OFFLINE)
+    if get is None and os.environ.get('FRED_API_KEY'):
+        digests = {}
+        try:
+            sid = SOURCE['series_id']
+            rows = fetch_observations(sid, start=FIRST, as_of=now.astimezone(FRED_ZONE).date(), digests=digests)
+            table = io.StringIO()
+            writer = csv.writer(table)
+            writer.writerow(['observation_date', sid])
+            writer.writerows(rows)
+            points = parse_source(table.getvalue().encode(), now.astimezone(ET).date())
+            return {**_empty(now, None), 'source': API_SOURCE, 'retrieved': datetime.now(timezone.utc).isoformat(),
+                    'sha256': digests[sid], 'points': points}
+        except (ValueError, UnicodeError, csv.Error, OverflowError) as exc:
+            reason = str(exc) if isinstance(exc, FredError) else 'validation'
+            print(f'FRED real broad dollar unavailable ({reason})', flush=True)
+            return {**_empty(now, UNAVAILABLE), 'source': API_SOURCE}
     try:
         import requests
     except ImportError:
@@ -127,7 +148,7 @@ def _stamp(value):
 
 def validate_real_dollar(data, now, generated):
     if (not isinstance(data, dict) or set(data) != {'schema', 'generated', 'source', 'retrieved', 'sha256', 'error', 'points'}
-            or data.get('source') != SOURCE or type(data.get('schema')) is not int
+            or data.get('source') not in (SOURCE, API_SOURCE) or type(data.get('schema')) is not int
             or data['schema'] != 1 or data.get('generated') != generated):
         raise ValueError('Invalid real dollar source or generation')
     generation = _stamp(generated)

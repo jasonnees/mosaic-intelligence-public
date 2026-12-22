@@ -8,6 +8,8 @@ export const REAL_DOLLAR_SOURCE=Object.freeze({
   reuse:'Public Domain: Citation Requested',history_from:'2006-01-01',freshness_budget_days:70
 });
 const SOURCE=REAL_DOLLAR_SOURCE,DAY=86400000,HOUR=3600000,MAX_MONTHS=1200;
+const {csv_url,...commonSource}=SOURCE;
+const API_SOURCE=Object.freeze({...commonSource,api_url:'https://api.stlouisfed.org/fred/series/observations'});
 function day(v){
   if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v)||!Number.isFinite(Date.parse(v))||new Date(v).toISOString().slice(0,10)!==v)throw Error('Invalid date');
   return Date.parse(v);
@@ -20,7 +22,10 @@ function publisherDay(v){
   const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(v);
   const p=Object.fromEntries(parts.map(x=>[x.type,x.value]));return `${p.year}-${p.month}-${p.day}`;
 }
-function sourceMatches(source){return !!source&&Object.keys(source).length===Object.keys(SOURCE).length&&Object.entries(SOURCE).every(([k,v])=>source[k]===v);}
+function sourceMatches(source){
+  return !!source&&[SOURCE,API_SOURCE].some(expected=>Object.keys(source).length===Object.keys(expected).length
+    &&Object.entries(expected).every(([k,v])=>source[k]===v));
+}
 function period(i){return new Date(Date.UTC(2006, i, 1)).toISOString().slice(0,10);}
 const unavailable=reason=>({status:'unavailable',reason,latest:null,age:null,missing:null,benchmark:null,yearChange:null,prior:null});
 function snapshotStatus(catalog,now){

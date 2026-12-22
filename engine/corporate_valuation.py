@@ -7,10 +7,12 @@ import hashlib
 from http.client import HTTPException
 import io
 import math
+import os
 import re
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
+from fred_observations import API_URL, FRED_ZONE, FredError, fetch_observations
 from research_context import make_metric, period_end, regular_points, utc_now, validate_context
 
 PUBLISHER = 'Federal Reserve Board (Z.1), via FRED'
@@ -32,6 +34,7 @@ METHOD = ('Federal Reserve Z.1 S11.1.b (formerly B.103), lines 48–50. Domestic
           'a trading signal, or a return forecast. Quarterly amounts are period-end, not seasonally adjusted. '
           'FRED dates each quarterly observation at period start; Mosaic displays the actual quarter end. '
           'Sparse early history and unavailable measurements are left null. The CSV does not establish its original publication date.')
+API_METHOD = METHOD.replace('The CSV', 'The API response')
 
 
 def fetch_csv(url):
@@ -98,36 +101,69 @@ def parse_valuation(raw, today):
     return rows
 
 
-def valuation_context(now, get=fetch_csv, offline=False):
-    rows, digest, retrieved, error = {}, None, None, None
+def _bundle_digest(digests):
+    inventory = ''.join(f'{sid} {digests[sid]}\n' for sid in METRICS)
+    return hashlib.sha256(inventory.encode('ascii')).hexdigest()
+
+
+def _api_valuation(now):
+    vintage = now.astimezone(FRED_ZONE).date()
+    digests, series = {}, {}
+    for sid in METRICS:
+        series[sid] = fetch_observations(sid, start=date(1945, 1, 1), as_of=vintage, digests=digests)
+    # Preserve gaps, but never pair values by position across different quarters.
+    table = io.StringIO()
+    writer = csv.writer(table)
+    writer.writerow(['observation_date', *METRICS])
+    for quarter in zip(*series.values(), strict=True):
+        if len({day for day, _ in quarter}) != 1:
+            raise ValueError('Different quarterly grids')
+        writer.writerow([quarter[0][0], *(value for _, value in quarter)])
+    return parse_valuation(table.getvalue().encode(), vintage), digests
+
+
+def valuation_context(now, get=None, offline=False):
+    use_api = not offline and get is None and bool(os.environ.get('FRED_API_KEY'))
+    rows, digests, digest, retrieved, error = {}, {}, None, None, None
     try:
         if offline:
             raise ValueError('Offline preview')
-        raw = get(CSV_URL)
-        rows = parse_valuation(raw, now.date())
-        digest = hashlib.sha256(raw).hexdigest()
+        if use_api:
+            rows, digests = _api_valuation(now)
+            digest = _bundle_digest(digests)
+        else:
+            raw = (get or fetch_csv)(CSV_URL)
+            rows = parse_valuation(raw, now.date())
+            digest = hashlib.sha256(raw).hexdigest()
         retrieved = utc_now()
-    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, UnicodeError, OSError, HTTPException, csv.Error):
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, UnicodeError, OSError, HTTPException, csv.Error) as exc:
+        if use_api:
+            reason = str(exc) if isinstance(exc, FredError) else 'validation'
+            print(f'FRED corporate valuation unavailable ({reason})', flush=True)
+        rows, digests, digest = {}, {}, None
         error = 'Offline preview; source not requested.' if offline else 'Z.1 valuation download or schema could not be verified.'
     metrics = []
     for sid, spec in METRICS.items():
         metric = make_metric(sid, spec, rows.get(sid, []), PUBLISHER, now, BUDGET,
                              digest, error, BASE + sid, retrieved)
-        metric.update(reuse=REUSE, download_url=CSV_URL)
+        metric.update(reuse=REUSE, download_url=API_URL if use_api else CSV_URL)
+        if digests:
+            metric['response_sha256'] = digests[sid]
         metrics.append(metric)
-    return {'schema': 1, 'generated': now.isoformat(), 'method': METHOD, 'metrics': metrics}
+    return {'schema': 1, 'generated': now.isoformat(), 'method': API_METHOD if use_api else METHOD, 'metrics': metrics}
 
 
 def validate_valuation(payload, now, generated):
     validate_context(payload, METRICS, now, generated)
-    if payload.get('method') != METHOD:
+    api = payload.get('method') == API_METHOD
+    if not api and payload.get('method') != METHOD:
         raise ValueError('Valuation definition mismatch')
-    rows = {}
+    rows, responses = {}, {}
     retrievals, digests, errors = set(), set(), set()
     for m in payload['metrics']:
         if (m.get('publisher'), m.get('source_url'), m.get('download_url'), m.get('cadence'),
             m.get('reuse'), m.get('publication_date')) != (
-                PUBLISHER, BASE + m['id'], CSV_URL, 'Quarterly', REUSE, None):
+                PUBLISHER, BASE + m['id'], API_URL if api else CSV_URL, 'Quarterly', REUSE, None):
             raise ValueError('Valuation source metadata mismatch')
         if m['freshness_budget_days'] != BUDGET:
             raise ValueError('Valuation freshness budget mismatch')
@@ -137,6 +173,13 @@ def validate_valuation(payload, now, generated):
                 raise ValueError('Successful valuation source must have a verified digest')
         elif not isinstance(error, str) or not error.strip() or digest is not None:
             raise ValueError('Valuation retrieval failure must be explicit and unverified')
+        if api and error is None:
+            response_digest = m.get('response_sha256')
+            if not isinstance(response_digest, str) or not re.fullmatch(r'[a-f0-9]{64}', response_digest):
+                raise ValueError('Missing API response digest')
+            responses[m['id']] = response_digest
+        elif 'response_sha256' in m:
+            raise ValueError('Unexpected API evidence')
         dates = [date.fromisoformat(p['date']) for p in m['points']]
         if any(d.year < 1945 or d.month not in (3, 6, 9, 12) for d in dates):
             raise ValueError('Valuation reference period mismatch')
@@ -148,5 +191,7 @@ def validate_valuation(payload, now, generated):
         errors.add(m.get('error'))
     if len(retrievals) != 1 or len(digests) != 1 or len(errors) != 1 or len({len(p) for p in rows.values()}) != 1:
         raise ValueError('Valuation snapshot does not share one retrieval')
+    if responses and digests != {_bundle_digest(responses)}:
+        raise ValueError('API response inventory mismatch')
     _check_identity(rows)
     return True

@@ -195,6 +195,7 @@ test('Global Macro Watch shows ranked currency moves and responsive charts', asy
 
 test('Global Macro Watch renders governed debt, flow and trade panels independently', async ({page}) => {
   const observed = new Date().toISOString().slice(0, 10);
+  const tradeMonth = new Date(Date.UTC(+observed.slice(0,4), +observed.slice(5,7)-2, 1)).toISOString().slice(0,10);
   await page.route('**/data/catalog.json', async route => {
     const response = await route.fetch(), catalog = await response.json();
     syntheticContextMarkers(catalog);
@@ -207,8 +208,8 @@ test('Global Macro Watch renders governed debt, flow and trade panels independen
       {id: 'debt:auctions', name: 'U.S. Treasury marketable securities auction results', domain: 'sovereign_debt', publisher: 'U.S. Treasury Fiscal Data', status: 'current', latest_observation: observed, freshness_budget_days: 7, cadence: 'Several auctions per week', retrieved: new Date().toISOString()},
       {id: 'debt:us', name: 'U.S. public debt outstanding', domain: 'sovereign_debt', publisher: 'U.S. Treasury Fiscal Data', status: 'current', latest_observation: observed, freshness_budget_days: 5, cadence: 'Daily business days', retrieved: new Date().toISOString()},
       {id: 'flows:tic', name: 'Treasury TIC cross-border portfolio flows', domain: 'capital_flows', publisher: 'U.S. Treasury TIC', status: 'current', latest_observation: observed, freshness_budget_days: 120, cadence: 'Monthly release', retrieved: new Date().toISOString()},
-      {id: 'trade:exports', name: 'U.S. exports of goods and services', domain: 'trade', publisher: 'BEA via FRED', status: 'current', latest_observation: observed, freshness_budget_days: 120, cadence: 'Monthly', retrieved: new Date().toISOString()},
-      {id: 'trade:imports', name: 'U.S. imports of goods and services', domain: 'trade', publisher: 'BEA via FRED', status: 'current', latest_observation: observed, freshness_budget_days: 120, cadence: 'Monthly', retrieved: new Date().toISOString()},
+      {id: 'trade:exports', name: 'U.S. exports of goods and services', domain: 'trade', publisher: 'BEA via FRED', status: 'current', latest_observation: tradeMonth, freshness_budget_days: 120, cadence: 'Monthly', retrieved: new Date().toISOString()},
+      {id: 'trade:imports', name: 'U.S. imports of goods and services', domain: 'trade', publisher: 'BEA via FRED', status: 'current', latest_observation: tradeMonth, freshness_budget_days: 120, cadence: 'Monthly', retrieved: new Date().toISOString()},
     ],
     source_registry: {
       'debt:auctions': {domain: 'sovereign_debt', publisher: 'U.S. Treasury Fiscal Data', cadence: 'Several auctions per week', expected_lag_days: 1, freshness_budget_days: 7, revision_policy: 'Treasury may correct published auction records.', reuse_status: 'Public data.'},
@@ -227,8 +228,8 @@ test('Global Macro Watch renders governed debt, flow and trade panels independen
       sovereign_debt: [{id: 'treasury_auction_results', source_id: 'debt:auctions', name: 'U.S. Treasury auction results', observed_at: observed, data_status: 'current', status: 'context', latest_high_yield_pct: 4.3, latest_bid_to_cover_ratio: 2.8, rule: 'Context series only.'}, {id: 'us_federal_debt', source_id: 'debt:us', name: 'U.S. federal debt', observed_at: observed, data_status: 'current', status: 'context', total_public_debt: 38e12, debt_held_by_public: 30e12, change_1y_pct: 4.2, rule: 'Context series only.'}],
       capital_flows: [{id: 'us_tic_flows', source_id: 'flows:tic', name: 'U.S. cross-border portfolio flows', observed_at: observed, data_status: 'current', status: 'context', total_net_inflows_millions: 155318, private_net_inflows_millions: 266964, official_net_inflows_millions: -5958, rule: 'Excludes direct investment.'}],
       trade: [
-        {id: 'us_exports', source_id: 'trade:exports', name: 'U.S. exports of goods and services', observed_at: observed, data_status: 'current', status: 'context', value_millions: 331355, rule: 'U.S. monthly data.'},
-        {id: 'us_imports', source_id: 'trade:imports', name: 'U.S. imports of goods and services', observed_at: observed, data_status: 'current', status: 'context', value_millions: 369573, same_month_trade_balance_millions: -38218, rule: 'U.S. monthly data.'},
+        {id: 'us_exports', source_id: 'trade:exports', name: 'U.S. exports of goods and services', observed_at: tradeMonth, data_status: 'current', status: 'context', value_millions: 331355, rule: 'U.S. monthly data.'},
+        {id: 'us_imports', source_id: 'trade:imports', name: 'U.S. imports of goods and services', observed_at: tradeMonth, data_status: 'current', status: 'context', value_millions: 369573, same_month_trade_balance_millions: -38218, rule: 'U.S. monthly data.'},
       ],
     },
     series: {
@@ -236,13 +237,13 @@ test('Global Macro Watch renders governed debt, flow and trade panels independen
       sovereign_debt: [{date: observed, total_public_debt: 38e12, debt_held_by_public: 30e12}],
       treasury_auctions: [{date: observed, security_type: 'Note', security_term: '10-Year', high_yield_pct: 4.3, bid_to_cover_ratio: 2.8}],
       capital_flows: [{date: observed, total_net_inflows_millions: 155318, private_net_inflows_millions: 266964, official_net_inflows_millions: -5958}],
-      trade: {exports: [{date: observed, value_millions: 331355}], imports: [{date: observed, value_millions: 369573}]},
+      trade: {exports: [{date: tradeMonth, value_millions: 331355}], imports: [{date: tradeMonth, value_millions: 369573}]},
     },
     method_note: 'Context data are not calibrated alerts.',
   }}));
   await openView(page, 'macro', 'Global Macro Watch');
   await page.getByText('U.S. debt, auction, capital-flow, and trade context',{exact:true}).click();
-  for (const title of ['U.S. federal debt is $38.00 trillion', 'Recent auction demand by security type', 'U.S. portfolio inflows reached $155.3 billion', 'U.S. goods and services imports exceed exports']) {
+  for (const title of ['U.S. federal debt is $38.00 trillion', 'Recent auction demand by security type', 'U.S. portfolio inflows reached $155.3 billion', 'U.S. goods and services imports exceed exports · '+tradeMonth.slice(0,7)]) {
     await expect(page.getByRole('heading', {name: title, exact: true})).toBeVisible();
   }
   await expect(page.locator('#content .chart:visible')).toHaveCount(5);

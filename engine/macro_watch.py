@@ -10,6 +10,7 @@ import calendar
 import csv
 import io
 import math
+import os
 import re
 import statistics
 import time
@@ -18,6 +19,7 @@ import pandas as pd
 import requests
 
 from ecb_calendar import assess_publication
+from fred_observations import FRED_ZONE, FredError, fetch_observations
 from macro_sources import (SOURCE_REGISTRY, assess_domain_health, PORTWATCH_LAYER,
                            PORTWATCH_HOLD_REASON, PORTWATCH_RIGHTS_POLICY, PORTWATCH_LABELS,
                            PORTWATCH_WATCH_RULE)
@@ -808,21 +810,30 @@ def parse_tic_history(text):
     return sorted(points.values(), key=lambda point: point["date"])
 
 
-def parse_fred_csv(text, series_id):
-    """Read public FRED graph CSV, retaining only finite dated values."""
-    rows = csv.DictReader(io.StringIO(str(text)))
-    output = []
-    for row in rows:
-        try:
-            day = date.fromisoformat(row.get("observation_date") or row.get("DATE"))
-            raw = row.get(series_id)
-            value = float(raw)
-            if math.isfinite(value):
-                output.append({"date": day.isoformat(), "value_millions": value})
-        except (TypeError, ValueError):
+def _trade_points(rows, start, end):
+    """Apply identical monthly observation checks to the API and public CSV."""
+    dates, points = set(), []
+    for label, raw in rows:
+        day = date.fromisoformat(label)
+        if day.isoformat() != label or day.day != 1 or not start <= day <= end or day in dates:
+            raise ValueError("Invalid BEA trade month")
+        dates.add(day)
+        if raw in ("", "."):
             continue
-    points = {point["date"]: point for point in output}
-    return sorted(points.values(), key=lambda point: point["date"])
+        value = float(raw)
+        if not math.isfinite(value) or value < 0:
+            raise ValueError("Invalid BEA trade value")
+        points.append({"date": label, "value_millions": value})
+    if not points:
+        raise ValueError("No usable BEA trade observations returned")
+    return sorted(points, key=lambda point: point["date"])
+
+
+def parse_fred_csv(text, series_id, start=date.min, end=date.max):
+    rows = csv.reader(io.StringIO(text.lstrip("\ufeff")), strict=True)
+    if next(rows, None) not in (["observation_date", series_id], ["DATE", series_id]):
+        raise ValueError("Unexpected BEA trade CSV columns")
+    return _trade_points(rows, start, end)
 
 
 def _fetch_debt(now):
@@ -982,18 +993,25 @@ def _fetch_tic_holdings(now):
 
 def _fetch_trade_series(kind, series_id, now):
     url = f"https://fred.stlouisfed.org/series/{series_id}"
-    response = _get(FRED_GRAPH_CSV, params={
-        "id": series_id,
-        "cosd": (now.date() - timedelta(days=365 * 20)).isoformat(),
-    })
-    points = parse_fred_csv(response.text, series_id)
-    if not points:
-        raise ValueError("No usable BEA trade observations returned")
+    # Monthly FRED observations are labelled on the first of the requested
+    # month, even when the query starts later that month.
+    configured = bool(os.environ.get("FRED_API_KEY"))
+    end = now.astimezone(FRED_ZONE).date() if configured else now.date()
+    start = end.replace(year=end.year - 20, day=1)
+    if configured:
+        # Select one transport before requesting data. Never try a second route
+        # on access denial, a malformed table, or any other source failure.
+        rows = fetch_observations(series_id, as_of=end, start=start)
+        points = _trade_points(rows, start, end)
+    else:
+        response = _get(FRED_GRAPH_CSV, params={"id": series_id, "cosd": start.isoformat()})
+        points = parse_fred_csv(response.text, series_id, start, now.date())
     return kind, url, points
 
 
 def _fetch_trade(now):
     retrieved = datetime.now(timezone.utc)
+    transport = "FRED API" if os.environ.get("FRED_API_KEY") else "FRED graph CSV"
     results, errors = {}, {}
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = {pool.submit(_fetch_trade_series, kind, series_id, now): kind
@@ -1002,6 +1020,14 @@ def _fetch_trade(now):
             kind = futures[future]
             try:
                 results[kind] = future.result()
+            except FredError as error:
+                if error.status is not None:
+                    errors[kind] = f"FRED API returned HTTP {error.status}"
+                else:
+                    errors[kind] = {
+                        "timeout": "FRED API request timed out",
+                        "transport": "Could not connect to the FRED API",
+                    }.get(error.category, "FRED API response could not be verified")
             except Exception as exception:
                 errors[kind] = _safe_error(exception) if isinstance(exception, requests.RequestException) else "BEA trade response could not be parsed"
     sources, watches, series = [], [], {}
@@ -1014,7 +1040,7 @@ def _fetch_trade(now):
         observed = date.fromisoformat(latest["date"]) if latest else None
         source_id = f"trade:{kind}"
         source = _source(names[kind], url, "Monthly", 120, retrieved, observed, now,
-                         f"BEA balance-of-payments series {series_id}; millions of current dollars; seasonally adjusted.",
+                         f"BEA balance-of-payments series {series_id} via {transport}, millions of current dollars, seasonally adjusted.",
                          errors.get(kind), source_id)
         sources.append(source)
         if errors.get(kind):

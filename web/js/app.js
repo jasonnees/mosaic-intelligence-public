@@ -1,10 +1,12 @@
 import {THESIS,DFA_SOURCE,cohortSummary,phaseComparison,predictiveComparison,period} from './boomer-cycle.js';
+import {historicalReading,tradeHeading} from './reading-archive.js';
 import {simulate, PRESETS, effectiveObservation, clip, toCSV, latestAvailableReading, effectiveEstimate} from './model.js';
 import {publicationHeld,protectHeldCatalog,heldReason,heldPublisherEvidence} from './source-rights.js';
 import {referenceRateRights,referenceRateIds,referenceRateRows,referenceRateTableRows} from './nyfed-reference-rights.js';
 import {assessPublication} from './ecb-calendar.js';
 import {protectPortwatchSnapshot,PORTWATCH_DATASET,PORTWATCH_TERMS,PORTWATCH_REASON} from './portwatch-hold.js';
-import {mortgageReset, contextMetricStatus, publicationCoverageLabel} from './household.js';
+import {figures} from './market-figures.js';
+import {mortgageReset, contextMetricStatus, publicationCoverageLabel, datedHouseholdCoverage} from './household.js';
 import {JST_SHA256, verifiedJstAudit} from './jst-audit.js';
 import {ReleaseMismatch, ViewSuperseded, ReleaseRetryBudget, RELEASE_RETRY_DELAY_MS, assertViewCurrent, settleViewLoads, requireAddressedCatalog, verifySnapshot, fetchSnapshot} from './release-data.js';
 import {readRoute, routeSearch, isPlainLinkClick} from './navigation.js';
@@ -46,7 +48,7 @@ const initialRoute=readRoute(location.search,names,aliases);
 const state={...initialRoute,filter:'All',search:'',details:false,
   pre:false,months:12,macroRecent:true,cpiApproximate:true,cpiSeries:['Headline CPI','Core CPI','Shelter','Energy'],
   weights:{stocks:60,treasuries:30,cash:10},balance:100000,real:false,scenario:4,start:1928,end:2025,highlight:'60/40',log:true};
-const resetInputs={balance:250000,months:300,current:3.5,index:4,margin:2.5,periodicCap:2,lifetimeCap:5,initial:3.5,floor:0};
+const resetInputs={stage:'first',firstCap:2,balance:250000,months:300,current:3.5,index:4,margin:2.5,periodicCap:2,lifetimeCap:5,initial:3.5,floor:0};
 const mobileNavigation=window.matchMedia('(max-width: 800px)');
 let navigationView=null,pendingFocus=initialRoute.series?'detail':null;
 const overview=new Set(['SP500','VIXCLS','UNRATE','IC4WSA','A191RL1Q225SBEA','CPIAUCSL','GASREGW','DGS10','T10Y2Y','STLFSI4','NFCI','MORTGAGE30US','HOUST']);
@@ -664,17 +666,32 @@ async function macroView(){
 function macroAge(v,budget){const age=Math.floor((Date.now()-Date.parse(v))/86400000);return age>budget?notice(`Latest reference period is ${date(v)}; it exceeds the ${budget}-day expected age.`):age<0?notice('Future-dated source observations detected. Do not interpret these readings.'):'';}
 function macroTable(rows,title,filename){const selected=state.macroRecent?rows.slice(-12):rows;return `<section class="panel"><div class="panel-heading"><h2>${esc(title)}</h2>${download('Export history',rows,filename)}</div><label class="check"><input id="macro-recent" type="checkbox" ${state.macroRecent?'checked':''}>Show latest 12 periods</label><div style="margin-top:15px">${table(selected.slice().reverse().map(r=>Object.fromEntries(Object.entries(r).map(([k,v])=>[k==='date'?'Period':k,k==='date'?date(v):v]))),{heat:true,markEstimates:true})}</div><p class="caption">Color represents arithmetic sign, not risk. Missing values remain blank. Scroll sideways for all components.</p></section>`;}
 
-function marketHistoryHoldNotice(){
-  return `<section class="panel source-notes" aria-label="Daily market history publication hold"><h2>Daily market history withheld</h2>${notice(MARKET_HISTORY_SOURCE.reason)}<p>The daily equity benchmark, returns, drawdowns and history download are unavailable. The economic case studies remain separate; no other market series is substituted. <a href="${esc(MARKET_HISTORY_SOURCE.url)}" target="_blank" rel="noopener noreferrer">Kenneth French Data Library · source terms</a>.</p></section>`;
+function marketAccess(){
+  return `<p class="caption market-access">The <a href="${esc(MARKET_HISTORY_SOURCE.url)}" target="_blank" rel="noopener noreferrer">Kenneth French Data Library</a> allows figures and summary statistics. For the daily observations, use the library’s Fama/French 3 Factors daily file. Mosaic does not redistribute that file.</p>`;
+}
+function caseFigure(r,pre){
+  const f=figures[r.id+(pre?'-pre':'-full')];
+  if(!f||f.start!==r.start||f.end!==r.end||f.viewStart!==r.view_start||f.viewEnd!==r.view_end||
+    f.first<r.view_start||f.last>r.view_end||(pre&&f.last>=r.start))return notice('No verified market figure matches these case dates.');
+  const path='/assets/market-figures/'+f.image;
+  const alt='US stock market from '+date(f.first)+' to '+date(f.last)+'. Total return '+fmt(f.gain)+'%. Largest drawdown '+fmt(f.decline)+'% on '+date(f.low)+'.';
+  return `<section class="panel case-figure"><h2>US equity returns and drawdowns</h2>
+    <p>${date(f.first)} – ${date(f.last)} · ${pre?'Only closes before the stress period are included.':'Shading marks the stress period from '+date(r.start)+' to '+date(r.end)+'.'}</p>
+    <div class="metrics">${metric('Total return',fmt(f.gain)+'%','Entire displayed period')}${metric('Largest drawdown',fmt(f.decline)+'%','Low on '+date(f.low))}</div>
+    <a class="market-image" href="${esc(path)}" target="_blank" rel="noopener noreferrer"><img src="${esc(path)}" alt="${esc(alt)}"></a>
+    <p class="caption">Select the chart to enlarge it. Both measures use the full displayed window.</p>
+    <details><summary>Market benchmark and calculation</summary><p>We add the daily risk-free rate to the excess market return in the <a href="${esc(MARKET_HISTORY_SOURCE.definition_url)}">Fama/French three factors</a>. This estimates the value-weighted US stock market total return. Starting at 100 at the first close, we compound each subsequent daily return. Drawdown measures the fall from the highest close so far within this window. The October 2026 research vintage includes revisions. These figures use hindsight.</p></details>
+    ${marketAccess()}</section>`;
 }
 async function historyView(){
-  let html=intro('PERSPECTIVE FROM THE PAST','Different shocks. Different lessons.','Explore twelve historical stress periods and their economic evidence. History offers context, not a template for the next downturn.')+marketHistoryHoldNotice();
+  let html=intro('PERSPECTIVE FROM THE PAST','Different shocks. Different lessons.','Explore twelve historical stress periods and their economic evidence. History offers context, not a template for the next downturn.');
   let data;
   try{data=await load('history');}catch(e){rethrowViewError(e);return html+notice('Historical economic evidence is unavailable because its publication-hold release could not be verified. Check for an update and try again.');}
   const r=data.cases.find(c=>c.id===state.regime)||data.cases[0];state.regime=r.id;
   const v=r.variants[state.pre?'pre':'full'];
   html+=`<section class="panel"><label class="field">Historical period<select id="regime" aria-label="Historical period">${data.cases.map(c=>`<option value="${c.id}" ${c.id===r.id?'selected':''}>${esc(c.button)}</option>`).join('')}</select></label><div style="margin-top:18px"><label class="check"><input type="checkbox" id="pre-only" ${state.pre?'checked':''}>Show pre-stress reference periods only</label></div></section>`;
   html+=`<div class="eyebrow">${esc(r.kind)}</div><h2>${esc(r.title)}</h2>${answerPanel(r.context,r.end)}<p class="intro">${esc(r.context)}</p>${notice('Historical economic teaching snapshot through December 2024. Revised macro history contains hindsight.',true)}`;
+  html+=caseFigure(r,state.pre);
   html+=`<div class="grid-equal"><section class="panel"><h3>What was under pressure</h3><ul class="source-notes">${r.stresses.map(s=>`<li>${esc(s)}</li>`).join('')}</ul></section><section class="panel"><h3>What to look for</h3><p class="source-notes">${esc(r.investigate)}</p><h3>What this view cannot tell you</h3><p class="source-notes">${esc(r.blind_spot)}</p><a href="${esc(r.source_url)}" target="_blank" rel="noopener noreferrer">${esc(r.source_title)}</a></section></div>`;
   const shade=state.pre?[]:[{type:'rect',xref:'x',yref:'paper',x0:r.start,x1:r.end,y0:0,y1:1,fillcolor:'#c96c8319',line:{width:0},layer:'below'}];
   html+=`<div class="grid-equal">${Object.entries(v.indicators).map(([sid,d])=>`<section class="panel"><h3>${esc(d.definition.name)}</h3><p class="caption">${esc(d.definition.role)} · ${esc(d.definition.unit)}</p>${referenceRateNotices([sid],d.points.some(p=>p.value!=null))}${d.points.some(p=>p.value!=null)?plot([line(d.points,'value',d.definition.name)],{height:280,shapes:shade},true,true,null,sid):empty('No usable observations for this series and period.')}</section>`).join('')}</div>`;
@@ -718,13 +735,13 @@ async function compareView(){
   return html+portfolioNotes(data);
 }
 function portfolioNotes(data){return `<section class="panel source-notes"><h2>The assumptions behind the history</h2><p>Calendar-year returns, annual rebalancing, and reinvested income. No withdrawals, taxes, fees, or trading costs. Annual data miss intrayear crashes; positive full-year 2020 returns conceal the pandemic selloff.</p><p>Stocks: ${esc(data.manifest.stocks)} Treasuries: ${esc(data.manifest.treasuries)} Cash: ${esc(data.manifest.cash)}</p><p>Real return = (1 + nominal portfolio return) / (1 + inflation) − 1. Results are historical comparisons, not forecasts or allocation recommendations.</p><p>Snapshot coverage: ${data.manifest.first_year}–${data.manifest.last_year}. <a href="${esc(data.manifest.source_notes)}" target="_blank" rel="noopener noreferrer">Aswath Damodaran, NYU Stern</a> · <a href="${esc(data.manifest.source_url)}" target="_blank" rel="noopener noreferrer">Source workbook</a></p><details><summary>Source integrity</summary><p>Workbook SHA-256: <code style="overflow-wrap:anywhere">${esc(data.manifest.workbook_sha256)}</code></p>${download('Download underlying annual returns',data.returns,'source-annual-returns.csv')}</details></section>`;}
-function methodView(){return intro('KNOW WHAT YOU ARE LOOKING AT','Clear methods. Visible limitations.','Mosaic Income brings economic evidence and historical portfolio outcomes into one place. Every view is designed to keep the source, the calculation, and the uncertainty visible.')+`<section class="panel source-notes"><h2>Current economic conditions</h2><p>77 indicators span six household risk domains. Observations come from FRED and EIA, with BEA GDP contributions delivered directly or through FRED. Each observation carries its reference date, retrieval time, units, and source. Reference dates are not release dates.</p><p>Year-over-year changes require a valid prior-year comparison. Missing, stale, future-dated, and insufficient-history observations cannot trigger or clear watch rules. For the documented October 2025 CPI gap, a separate unofficial estimate uses the geometric mean of adjacent observed indexes. The CPI view offers an observed-only toggle and exports the calculation inputs. Approximations never trigger or clear watch rules. Direction describes movement, not forecast risk. Seven configured explicit watch rules are descriptive thresholds; six remain eligible and the VIX watch is not evaluated while publication is withheld, so it is neither triggered nor cleared. The count is not a calibrated probability or score.</p><h2>Global Macro Watch</h2><p>Global Macro Watch monitors daily ECB euro reference rates and Copernicus Climate Pulse global temperature anomalies. The eight IMF PortWatch shipping feeds are unavailable while automated acquisition and publication permission is unverified; shipping and rerouting screens are not evaluated. Each source has its own expected age, observation date, retrieval time and known limitations. Currency moves and temperature anomalies are exploratory screens, not calibrated crisis forecasts. The climate series is global; it does not estimate local insured losses or replace hazard and exposure data.</p><h2>Freshness and scheduled updates</h2><p>Data is prepared by a scheduled job. Reloading this page retrieves the latest published snapshot; it does not call the source agencies. If the snapshot is more than 36 hours old, current watch and direction assessments are withheld. Per-series publication and age budgets are also checked. Source updates may be delayed or revised.</p><h2>Historical evidence</h2><p>Historical economic cases use a teaching snapshot through December 2024. The daily Kenneth French market benchmark, its derived paths and daily history download are withheld because redistribution permission is not verified. No replacement benchmark is inferred. Portfolio comparisons use a separate, attributed annual-return snapshot from NYU Stern through 2025.</p><h2>Privacy</h2><p>Portfolio weights and balances are calculated in your browser and are not submitted to Mosaic Income. No account is required. This app includes no advertising or analytics scripts. The hosting provider processes ordinary web requests to deliver the site.</p><h2>Source rights</h2><p>Public access does not automatically grant redistribution rights. Third-party indexes and surveys carry source-specific terms. Consult the source links in the catalog before reusing data.</p>${referenceRateNotices(referenceRateIds)}<h2>About Mosaic Income</h2><p>Research and education for understanding the conditions around your financial plan. This tool provides no personalized recommendations and does not forecast market returns.</p></section>`;}
+function methodView(){return intro('KNOW WHAT YOU ARE LOOKING AT','Clear methods. Visible limitations.','Mosaic Income brings economic evidence and historical portfolio outcomes into one place. Every view is designed to keep the source, the calculation, and the uncertainty visible.')+`<section class="panel source-notes"><h2>Current economic conditions</h2><p>77 indicators span six household risk domains. Observations come from FRED and EIA, with BEA GDP contributions delivered directly or through FRED. Each observation carries its reference date, retrieval time, units, and source. Reference dates are not release dates.</p><p>Year-over-year changes require a valid prior-year comparison. Missing, stale, future-dated, and insufficient-history observations cannot trigger or clear watch rules. For the documented October 2025 CPI gap, a separate unofficial estimate uses the geometric mean of adjacent observed indexes. The CPI view offers an observed-only toggle and exports the calculation inputs. Approximations never trigger or clear watch rules. Direction describes movement, not forecast risk. Seven configured explicit watch rules are descriptive thresholds; six remain eligible and the VIX watch is not evaluated while publication is withheld, so it is neither triggered nor cleared. The count is not a calibrated probability or score.</p><h2>Global Macro Watch</h2><p>Global Macro Watch monitors daily ECB euro reference rates and Copernicus Climate Pulse global temperature anomalies. The eight IMF PortWatch shipping feeds are unavailable while automated acquisition and publication permission is unverified; shipping and rerouting screens are not evaluated. Each source has its own expected age, observation date, retrieval time and known limitations. Currency moves and temperature anomalies are exploratory screens, not calibrated crisis forecasts. The climate series is global; it does not estimate local insured losses or replace hazard and exposure data.</p><h2>Freshness and scheduled updates</h2><p>Data is prepared by a scheduled job. Reloading this page retrieves the latest published snapshot; it does not call the source agencies. If the snapshot is more than 36 hours old, current watch and direction assessments are withheld. Per-series publication and age budgets are also checked. Source updates may be delayed or revised.</p><h2>Historical evidence</h2><p>Historical economic cases use a teaching snapshot through December 2024. Each case includes a static US equity chart and summary statistics from the Kenneth R. French Data Library, using the October 2026 vintage. Select the pre-stress view to end the chart before the event. The underlying daily observations and calculated daily series are withheld from downloads and browser data. Portfolio comparisons use a separate, attributed annual-return snapshot from NYU Stern through 2025.</p><h2>Privacy</h2><p>Portfolio weights and balances are calculated in your browser and are not submitted to Mosaic Income. No account is required. This app includes no advertising or analytics scripts. The hosting provider processes ordinary web requests to deliver the site.</p><h2>Source rights</h2><p>Public access does not automatically grant redistribution rights. Third-party indexes and surveys carry source-specific terms. Consult the source links in the catalog before reusing data.</p>${referenceRateNotices(referenceRateIds)}<h2>About Mosaic Income</h2><p>Research and education for understanding the conditions around your financial plan. This tool provides no personalized recommendations and does not forecast market returns.</p></section>`;}
 
 async function healthView(){
   const tracked=catalog.indicators.filter(i=>!publicationHeld(i.series_id)),verified=tracked.filter(i=>i.live_ok===true),fresh=catalog.indicators.filter(i=>obs(i).status==='fresh'),gaps=catalog.indicators.filter(i=>obs(i).known_limitation),attention=catalog.indicators.filter(issue);
   let macroHealth='';
   try{const macro=await load('macro-watch');const sources=(macro.sources||[]).map(s=>{const age=s.latest_observation?Math.floor((Date.now()-Date.parse(s.latest_observation+'T00:00:00Z'))/86400000):null;const observationStatus=s.status==='unavailable'||s.status==='invalid'?s.status:expiry(catalog)||age==null||!Number.isFinite(age)?'late':age<0?'invalid':age>s.freshness_budget_days?'late':'current';const publication=s.id?.startsWith('currency:')?assessPublication(s):{};const status=observationStatus==='current'&&publication.publication_status?publication.publication_status:observationStatus;return {...s,...publication,age,observationStatus,status};});const bad=sources.filter(macroIssue);const rank={unavailable:0,invalid:1,late:2};bad.sort((x,y)=>(rank[x.status]??3)-(rank[y.status]??3));macroHealth='<section class="panel"><h2>Global Macro Watch feeds</h2>'+portwatchNotice()+(bad.length?'<div class="health-card-grid">'+bad.map(s=>'<article class="health-card"><strong>'+esc(statusLabel(s.status))+' · '+esc(s.name)+'</strong><p>'+esc(s.latest_observation||'Observation unavailable')+' · '+(s.age==null?'last seen at unknown age':'last seen '+s.age+' days ago')+' · expected within '+esc(String(s.freshness_budget_days))+' days</p><p class="caption">'+esc(s.note||s.error||'Review source availability and publication timing.')+'</p></article>').join('')+'</div>':'<p>No additional source warnings outside the shipping pause.</p>')+'<details><summary>Domain health and source coverage ('+Object.keys(macro.domain_health||{}).length+')</summary>'+table(Object.entries(macro.domain_health||{}).map(([domain,h])=>({Domain:domain,Status:h.status,'Current sources':h.current_sources,'Sources checked':h.source_count,Quorum:h.quorum_met?'Met':'Not met',Meaning:h.meaning})))+'</details><details><summary>All source retrieval and freshness details ('+sources.length+')</summary>'+table(sources.map(s=>({Source:s.name,Publisher:s.publisher,Status:s.status,Observation:s.latest_observation,Age:s.age==null?'—':s.age+' days',Budget:s.freshness_budget_days+' days',Retrieved:s.retrieved,Notes:s.error||s.note})))+'</details></section>';}catch(e){rethrowViewError(e);macroHealth='<section class="panel"><h2>Global Macro Watch feeds</h2>'+portwatchNotice()+'<p>Source health is unavailable because the snapshot could not be loaded.</p></section>';}
-  let researchHealth=marketHistoryHoldNotice();
+  let researchHealth='<section class="panel"><h2>Historical market figures</h2><p><a href="?view=history">Explore US equity returns and drawdowns</a> for the 12 historical cases.</p>'+marketAccess()+'</section>';
   if([1,2].includes(catalog.research_context_schema)){
     for(const [key,view,title] of [['household-stress','household','Household financial stress'],['global-sovereign','sovereign','Global sovereign debt']]){
       try{
@@ -959,6 +976,15 @@ function directLine(points,key,label,color){
   return {...line(points,key,label,color),mode:'lines+text',text:points.map((p,i)=>i===points.length-1?label:''),textposition:'middle right',textfont:{size:11,color:color}};
 }
 
+function archivedReadings(ids){
+  const rows=ids.map(id=>historicalReading(catalog,id)).filter(Boolean);
+  if(!rows.length)return '';
+  return '<aside class="reading-archive" aria-label="Historical readings"><h3>Earlier readings</h3>'+
+    '<p>The latest update was unavailable. These archived values are excluded from current signals and comparisons.</p>'+
+    rows.map(r=>'<p><strong>'+esc(r.label)+' · '+fmt(r.value,r.id.startsWith('BOPT')?0:2)+'</strong> '+esc(r.unit)+
+      '<br>Observation '+esc(r.observed)+' · retrieved '+esc(r.retrieved.slice(0,10))+' UTC · <a href="https://fred.stlouisfed.org/series/'+r.id+'">'+esc(r.publisher)+' via FRED ('+r.id+')</a></p>').join('')+'</aside>';
+}
+
 async function realDollarPanel(healthOnly=false){
   const heading='<section class="panel" aria-label="Real broad U.S. dollar history"><h2>How strong is the real broad U.S. dollar relative to its history?</h2>';
   const attribution='<p class="caption">Source: <a href="https://fred.stlouisfed.org/series/RTWEXBGS">Board of Governors via FRED (RTWEXBGS)</a> · public domain, citation requested. <a href="https://www.federalreserve.gov/releases/H10/summary/default.htm">Federal Reserve H.10 index definitions</a>. Monthly observations may be revised.</p>';
@@ -966,7 +992,7 @@ async function realDollarPanel(healthOnly=false){
     const data=await load('real-dollar-index'),r=realDollarSummary(data,catalog);
     let html=heading;
     if(r.snapshot==='unverified'||r.snapshot==='expired')html+=notice('Published snapshot is expired or its timing is unverified; readings are not current.');
-    if(r.status==='unavailable')return html+notice(r.reason)+attribution+'</section>';
+    if(r.status==='unavailable')return html+notice(r.reason)+(!data.points?.length&&data.error&&r.snapshot?archivedReadings(['RTWEXBGS']):'')+attribution+'</section>';
     if(r.status==='late')html+=notice('Past update window. The latest nonmissing observation is '+r.age+' days old; historical readings are not current.');
     if(r.latest.value===null)html+=notice('The most recent reference month is missing. No earlier level is substituted.');
     if(r.missing||!r.benchmark&&r.status==='partial')html+=notice('Historical benchmark incomplete: '+r.missing+' missing month(s) in the returned history, or less than 13 months of coverage. Percentile and median withheld.');
@@ -1016,6 +1042,8 @@ async function macroWatchView(){
       watchAlerts.map(s=>'<li><strong>Active watch · '+esc(s.name)+'</strong><p>'+esc(macroReading(s))+' · '+esc(s.observed_at||'observation date unavailable')+'.</p></li>').join('')+
       '</ul></section>';
   }else html+='<section class="panel data-alerts" aria-label="Global data alerts"><h2>Data warnings</h2><p>No additional warnings among listed sources; shipping remains paused.</p></section>';
+  const missingTrade=['exports','imports'].filter(kind=>freshById.get('trade:'+kind)==='unavailable'&&!data.series?.trade?.[kind]?.length);
+  html+=archivedReadings(missingTrade.map(kind=>kind==='exports'?'BOPTEXP':'BOPTIMP'));
   if(catalog.real_dollar_schema===1)html+=await realDollarPanel();
   const currencyWatches=signals.filter(s=>s.change_90d_pct!=null);
   const largestCurrency=[...currencyWatches].sort((a,b)=>Math.abs(b.change_90d_pct)-Math.abs(a.change_90d_pct))[0];
@@ -1085,8 +1113,7 @@ async function macroWatchView(){
   const flowPoints=data.series?.capital_flows||[],flowLatest=[...data.series?.capital_flows||[]].reverse().find(p=>Number.isFinite(p.total_net_inflows_millions));
   if(flowPoints.length)html+=`<section class="panel"><h2>${flowLatest?(flowLatest.total_net_inflows_millions>=0?'U.S. portfolio inflows reached $'+fmt(flowLatest.total_net_inflows_millions/1000,1)+' billion':'U.S. portfolio flows recorded $'+fmt(Math.abs(flowLatest.total_net_inflows_millions)/1000,1)+' billion in net outflows'):'U.S. portfolio flows · reading unavailable'}</h2><p class="caption">Monthly Treasury TIC net inflows in billions of dollars. These portfolio flows exclude direct investment and may be revised.</p>${plot([line(flowPoints.map(p=>({date:p.date,value:p.total_net_inflows_millions/1000})),'value','Total net inflows','#8164a3',{mode:'lines+text',text:flowPoints.map((p,n)=>n===flowPoints.length-1?' Total':''),textposition:'middle right'}),line(flowPoints.map(p=>({date:p.date,value:p.private_net_inflows_millions/1000})),'value','Private','#5995b0',{mode:'lines+text',text:flowPoints.map((p,n)=>n===flowPoints.length-1?' Private':''),textposition:'middle right'}),line(flowPoints.map(p=>({date:p.date,value:p.official_net_inflows_millions/1000})),'value','Official','#d79b45',{mode:'lines+text',text:flowPoints.map((p,n)=>n===flowPoints.length-1?' Official':''),textposition:'middle right'})],{xaxis:{autorange:true,type:'date',automargin:true},yaxis:{title:{text:'Billions of U.S. dollars'},automargin:true}})}</section>`;
   const tradeEntries=Object.entries(data.series?.trade||{}).filter(([,points])=>points.length);
-  const tradeLatest=Object.fromEntries(tradeEntries.map(([kind,points])=>[kind,points.at(-1)?.value_millions]));
-  const tradeTitle=tradeLatest.exports!=null&&tradeLatest.imports!=null?(tradeLatest.exports<tradeLatest.imports?'U.S. goods and services imports exceed exports':'U.S. goods and services exports exceed imports'):'U.S. goods and services trade';
+  const tradeTitle=tradeHeading(data.series?.trade,sources);
   if(tradeEntries.length)html+=`<section class="panel"><h2>${esc(tradeTitle)}</h2><p class="caption">Monthly seasonally adjusted balance-of-payments exports and imports, distributed by FRED from BEA. This is U.S. trade data, not global trade coverage.</p>${plot(tradeEntries.map(([kind,points],n)=>line(points.map(p=>({date:p.date,value:p.value_millions/1000})),'value',kind==='exports'?'Exports':'Imports',palette[n%palette.length],{mode:'lines+text',text:points.map((p,i)=>i===points.length-1?' '+(kind==='exports'?'Exports':'Imports'):''),textposition:'middle right'})) ,{xaxis:{autorange:true,type:'date',automargin:true},yaxis:{title:{text:'Billions of U.S. dollars'},automargin:true}})}</section>`;
   html+='</details>';
   html+=`<section class="panel"><details><summary><strong>Source freshness</strong></summary><p class="caption">Observation age, retrieval, and publication coverage are separate. ECB fixings are expected around 16:00 Frankfurt time on TARGET working days, excluding weekends and TARGET closures; Mosaic allows two additional hours. A snapshot predating the latest deadline cannot establish whether the publisher released that fixing. A previously confirmed missing fixing remains missing until a newer observation clears it; its confirmed date is shown separately from the latest expected date. We do not carry old values forward as current signals.</p>${table(sources.map(s=>({Domain:s.domain||'—',Publisher:s.publisher||'—',Source:s.name,Status:statText(s),'Observation status':s.observation_status,Observation:s.latest_observation,Age:s.age_days==null?'—':`${s.age_days} days`,Budget:`${s.freshness_budget_days} days`,Retrieved:s.retrieved?new Date(s.retrieved).toLocaleString():'—','Retrieval status':s.retrieval_status||(s.error||s.status==='unavailable'?'unavailable':typeof s.retrieved==='string'&&/(Z|[+-]\d{2}:\d{2})$/.test(s.retrieved)&&Number.isFinite(Date.parse(s.retrieved))&&Date.parse(s.retrieved)<=Date.now()+300000?'success':'unknown'),'Publication status':s.publication_status||'Not calendar-assessed','Expected fixing':s.expected_observation_date||'—','Publication deadline':s.publication_deadline||'—','Confirmed missing fixing':s.missed_observation_date||'—','Confirmed missed deadline':s.missed_publication_deadline||'—',Cadence:s.cadence,Notes:s.error||s.note})))}</details></section>`;
@@ -1098,16 +1125,26 @@ async function macroWatchView(){
 
 function contextWarnings(data){
   const bad=data.metrics.filter(m=>contextMetricStatus(m,data.generated)!=='current');
-  const ageWarnings=bad.map(m=>{
-    const e=m.release_evidence;
-    const age=m.name+': '+statusLabel(contextMetricStatus(m,data.generated))+(m.latest_observation?' (last '+date(m.latest_observation)+')':'');
-    if(e?.coverage_status!=='matched')return age;
-    return age+' — publisher-listed period matched at retrieval'+(e.reported_through?'; listed through '+e.reported_through:'')+
-      (e.published?'; listed publication '+e.published+(e.precision==='month'?' (month only)':''):'')+'.';
+  const groups=new Map(),ageWarnings=[];
+  for(const m of bad){
+    const coverage=Date.parse(catalog.expires)>Date.now()?datedHouseholdCoverage(m,data.generated):null;
+    if(coverage){
+      const key=[coverage.publisher,coverage.through,coverage.published].join('|');
+      if(!groups.has(key))groups.set(key,{...coverage,labels:[]});
+      groups.get(key).labels.push(coverage.label);
+    }else{
+      const age=m.name+': '+statusLabel(contextMetricStatus(m,data.generated))+(m.latest_observation?' (last '+date(m.latest_observation)+')':'');
+      ageWarnings.push(age+(m.release_evidence?.coverage_status==='matched'&&m.points?.at(-1)?.value==null?' · Final value missing':''));
+    }
+  }
+  const lag=[...groups.values()].map(g=>{
+    const publication=g.month?new Date(g.published+'-01T00:00:00Z').toLocaleDateString('en-US',{month:'long',year:'numeric',timeZone:'UTC'}):date(g.published);
+    return g.publisher+' · '+g.labels.join(' and ')+' through '+date(g.through)+'. Published '+publication+'.';
   });
   const mismatchWarnings=data.metrics.filter(m=>m.release_evidence?.coverage_status==='mismatch').map(m=>m.name+': publisher-listed period '+m.release_evidence.reported_through+' differs from the downloaded archive; investigate source.');
   const warnings=[...ageWarnings,...mismatchWarnings];
-  return warnings.length?(data.metrics.some(m=>m.release_evidence)?noticeList('',warnings):notice(warnings.join(' · '))):'';
+  const issues=warnings.length?(data.metrics.some(m=>m.release_evidence)?noticeList('',warnings):notice(warnings.join(' · '))):'';
+  return issues+(lag.length?'<div class="notice info dated-coverage"><strong>Historical readings</strong><p>These observations are older than the current-data window. The files matched the periods listed by each publisher when checked.</p><ul>'+lag.map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul></div>':'');
 }
 function contextTile(m,data){
   const current=contextMetricStatus(m,data.generated)==='current'&&m?.release_evidence?.coverage_status!=='mismatch';
@@ -1173,6 +1210,7 @@ async function valuationView(){
     if(data.generated!==catalog.generated||data.schema!==1||data.metrics?.length!==ids.length||ids.some(id=>!data.metrics.some(m=>m.id===id)))throw new Error('Release mismatch');
   }catch(e){rethrowViewError(e);return html+notice('The corporate valuation snapshot could not be loaded or belongs to a different release.')+archives+(catalog.implied_erp_schema===1?await erpPanel():'');}
   html+=contextWarnings(data);
+  html+=archivedReadings(data.metrics.filter(m=>m.status==='unavailable'&&m.error&&!m.points?.length).map(m=>m.id));
   const equityNet=data.metrics.find(m=>m.id==='NCBCEPNW');
   const latest=equityNet.points?.at(-1);
   const current=contextMetricStatus(equityNet,data.generated)==='current'&&Number.isFinite(latest?.value);
@@ -1209,6 +1247,29 @@ async function stockValuationView(){
   html+='<section class="panel"><h2>Source and methodology</h2><p>'+esc(TWSE_METADATA.method)+'</p><p>'+esc(TWSE_METADATA.freshness_note)+'</p><p>'+esc(TWSE_METADATA.attribution)+'</p><p><a href="https://data.gov.tw/en/datasets/11764">Official government open dataset</a> · <a href="https://www.twse.com.tw/en/trading/historical/bwibbu.html">TWSE methodology</a> · <a href="https://data.gov.tw/en/license">Open Government Data License v1.0</a></p>'+table([{Cadence:TWSE_METADATA.cadence,'Trading date':proof.tradingDate??'Unavailable',Retrieved:proof.retrieved??'Unavailable','Market time zone':'Asia/Taipei','Age (days)':proof.age??'Unavailable',Status:twseLabel(state.status),'Source rows':proof.sourceRows??'Unavailable'}])+'</section>';
   return html;
 }
+function resetFields(){
+  const first=resetInputs.stage==='first';
+  const fields=[
+    ['balance','Remaining balance ($)',0.01,100000000],
+    ['months','Remaining months',1,480],['initial','Initial rate (%)'],
+    ...(first?[]:[['current','Current rate (%)']]),
+    ['index','Index at next reset (%)'],['margin','Margin (percentage points)'],
+    first?['firstCap','First adjustment cap (percentage points)']:['periodicCap','Later adjustment cap (percentage points)'],
+    ['lifetimeCap','Lifetime increase cap (percentage points)'],['floor','Rate floor (%)'],
+  ];
+  return fields.map(([key,label,min=0,max=40])=>{
+    const value=Number.isFinite(resetInputs[key])?resetInputs[key]:'';
+    return `<label>${esc(label)} <input type="number" data-reset="${key}" value="${value}" required min="${min}" max="${max}" step="${key==='months'?1:'any'}"></label>`;
+  }).join('');
+}
+function resetResult(){
+  const result=mortgageReset(resetInputs);
+  if(!result)return notice('Complete each field. Use a balance from $0.01 to $100,000,000, 1–480 whole months and rates and caps from 0 to 40. The starting rate must fall between the floor and the initial rate plus the lifetime cap.');
+  const rate=v=>v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:5})+'%';
+  const payment=v=>(Math.abs(v)<0.005?0:v).toLocaleString('en-US',{style:'currency',currency:'USD'});
+  return `<p>Index plus margin gives ${rate(resetInputs.index+resetInputs.margin)}. The allowed range for this adjustment is ${rate(result.lower)} to ${rate(result.upper)}.</p>
+    <div class="metrics">${metric('Next illustrative rate',rate(result.reset))}${metric('Current monthly P&I',payment(result.before))}${metric('New monthly P&I',payment(result.after))}${metric('Monthly change',payment(result.change))}</div>`;
+}
 async function householdView(){
   let data;
   let html=intro('HOUSEHOLD CONDITIONS','Household financial stress','Mortgage exposure, observed delinquency and a transparent adjustable-rate payment scenario.');
@@ -1230,10 +1291,19 @@ async function householdView(){
   }
   html+=contextChart(data,['delinquency_30_89','delinquency_90_plus'],'Monthly delinquency history (CFPB)','% of mortgage sample');
   const baseline=['MORTGAGE30US','MORTGAGE15US','SOFR','TDSP','DRSFRMACBS','DRCLACBS','DRCCLACBS','HOUST','MSACSR','CSUSHPINSA'].map(id=>catalog.indicators.find(i=>i.series_id===id)).filter(Boolean);
-  html+='<section class="panel"><h2>Household borrowing and housing conditions</h2>'+referenceRateNotices(baseline.map(i=>i.series_id))+(baseline.some(i=>['MORTGAGE15US','MORTGAGE30US'].includes(i.series_id)&&publicationHeld(i.series_id))?'<details><summary>Mortgage rates are available at the source only</summary>'+notice(heldReason('MORTGAGE30US'))+'<p><a href="'+esc(heldPublisherEvidence('MORTGAGE30US'))+'" target="_blank" rel="noopener noreferrer">Freddie Mac content use and syndication terms</a></p></details>':'')+table(baseline.map(i=>({Indicator:i.name,Value:obs(i).value,Units:i.unit,Date:obs(i).observed_at,Status:publicationHeld(i.series_id)?'Source only':obs(i).status})))+'</section>';
-  const fields=[['balance','Remaining balance ($)'],['months','Remaining months'],['current','Current rate (%)'],['index','Index at next reset (%)'],['margin','Margin (percentage points)'],['periodicCap','Periodic cap (percentage points)'],['initial','Initial rate (%)'],['lifetimeCap','Lifetime increase cap (percentage points)'],['floor','Rate floor (%)']];
-  const result=mortgageReset(resetInputs);
-  html+='<section class="panel"><h2>Illustrative next payment reset</h2><p>These are user-editable assumptions, not measured national exposure. Fully amortizing principal and interest only. First-reset and subsequent-reset terms may differ: enter the applicable periodic cap. Taxes, insurance, fees, negative amortization and payment caps are excluded.</p><div class="reset-fields">'+fields.map(([key,label])=>'<label>'+esc(label)+' <input type="number" data-reset="'+key+'" value="'+(Number.isFinite(resetInputs[key])?resetInputs[key]:'')+'" step="'+(['balance','months'].includes(key)?'1':'0.01')+'" min="0"></label>').join('')+'</div>'+(result?'<div class="metrics">'+metric('Next illustrative rate',fmt(result.reset,2)+'%')+metric('Current monthly P&I',money(result.before))+metric('New monthly P&I',money(result.after))+metric('Monthly change',money(result.change))+'</div>':notice('Enter valid nonnegative rates, a positive balance and 1–480 remaining months; rate cap and floor must be consistent.'))+'</section>';
+  html+='<section class="panel"><h2>Household borrowing and housing conditions</h2>'+referenceRateNotices(baseline.map(i=>i.series_id))+(baseline.some(i=>['MORTGAGE15US','MORTGAGE30US'].includes(i.series_id)&&publicationHeld(i.series_id))?'<p><a href="https://www.freddiemac.com/pmms" target="_blank" rel="noopener noreferrer">See the latest 15-year and 30-year mortgage rates at Freddie Mac</a></p><details><summary>Mortgage rates are available at the source only</summary>'+notice(heldReason('MORTGAGE30US'))+'<p><a href="'+esc(heldPublisherEvidence('MORTGAGE30US'))+'" target="_blank" rel="noopener noreferrer">Freddie Mac content use and syndication terms</a></p></details>':'')+table(baseline.map(i=>({Indicator:i.name,Value:obs(i).value,Units:i.unit,Date:obs(i).observed_at,Status:publicationHeld(i.series_id)?'Source only':obs(i).status})))+'</section>';
+  html+=`<section class="panel">
+    <h2>Illustrative next payment reset</h2>
+    <p>Model one loan using the balance and term remaining at the reset. Inputs stay in this browser. This example cannot estimate national exposure or predict reset dates.</p>
+    <label>Next adjustment <select id="reset-stage">
+      <option value="first"${resetInputs.stage==='first'?' selected':''}>First adjustment</option>
+      <option value="later"${resetInputs.stage==='later'?' selected':''}>Later adjustment</option>
+    </select></label>
+    <div class="reset-fields" id="reset-fields">${resetFields()}</div>
+    <div id="reset-result" role="status" aria-atomic="true">${resetResult()}</div>
+    <p class="caption">Use your loan’s <a href="https://www.consumerfinance.gov/ask-cfpb/what-are-rate-caps-with-an-adjustable-rate-mortgage-arm-and-how-do-they-work-en-1951/">adjustment caps</a>. The first adjustment starts from the initial rate. Later adjustments start from the current rate. This example applies the same adjustment cap up and down, a rate floor and a lifetime ceiling based on the initial rate.</p>
+    <p class="caption">Fully amortizing principal and interest only. Excludes taxes, insurance, fees, negative amortization and payment caps.</p>
+  </section>`;
   html+='<section class="panel"><details><summary>Source dates, interpretation and coverage</summary><p>FHFA NMDB national estimates: age of ARM origination is not a reset schedule. Coupon is the rate at origination. No future reset calendar or already-adjusted share is available from these aggregates. CFPB delinquency uses its published national row, not a mean of state rates. FHFA quarterly past-due rates use active loans and its stale-account rule; they are not substituted for CFPB observations. Source vintages may be revised. Publisher listing dates and reference periods are separate from observation age and download retrieval; a matching listing does not make older data current.</p>'+table(data.metrics.map(m=>({Measure:m.name,Publisher:m.publisher,Denominator:m.denominator,Observation:m.latest_observation,'Observation age':statusLabel(contextMetricStatus(m,data.generated)),Retrieved:m.retrieved,'Archive retrieval':m.retrieved?'Verified':'Unverified','Listed publication':m.release_evidence?.published,'Listed through':m.release_evidence?.reported_through,'Listing comparison':publicationCoverageLabel(m),'Listing checked':m.release_evidence?.checked_at,Cadence:m.cadence,Source:m.source_url,Reason:m.error})))+'<p><a href="https://www.fhfa.gov/data/nmdb">FHFA national mortgage statistics</a> · <a href="https://www.consumerfinance.gov/data-research/mortgage-performance-trends/download-the-data/">CFPB published data</a></p></details></section>';
   return html;
 }
@@ -1321,8 +1391,20 @@ document.addEventListener('click',e=>{
   const scenario=e.target.closest('[data-scenario]');if(scenario){state.scenario=Number(scenario.dataset.scenario);render();return;}
   if(e.target.id==='reload'||e.target.id==='retry')void refreshSnapshot();
 });
+document.addEventListener('input',e=>{
+  const t=e.target;
+  if(!t.matches('input[data-reset]'))return;
+  resetInputs[t.dataset.reset]=t.valueAsNumber;
+  $('#reset-result').innerHTML=resetResult();
+});
 document.addEventListener('change',e=>{
   const t=e.target;
+  if(t.id==='reset-stage'){
+    resetInputs.stage=t.value;
+    $('#reset-fields').innerHTML=resetFields();
+    $('#reset-result').innerHTML=resetResult();
+    return;
+  }
   if(t.id==='history'){state.yearsCustomized=true;state.years=Number(t.value);history.replaceState({},'',routeSearch({...state,series:new URLSearchParams(location.search).get('series')}));}
   else if(t.id==='search')state.search=t.value;
   else if(t.id==='details')state.details=t.checked;
@@ -1331,7 +1413,6 @@ document.addEventListener('change',e=>{
   else if(t.id==='cpi-approximate')state.cpiApproximate=t.checked;
   else if(t.id==='macro-recent')state.macroRecent=t.checked;
   else if(t.dataset.cpiSeries){state.cpiSeries=t.checked?[...state.cpiSeries,t.dataset.cpiSeries]:state.cpiSeries.filter(s=>s!==t.dataset.cpiSeries);}
-  else if(t.dataset.reset){resetInputs[t.dataset.reset]=t.value.trim()===''?NaN:Number(t.value);}
   else if(t.dataset.weight)state.weights[t.dataset.weight]=Number(t.value);
   else if(['balance','start','end'].includes(t.id))state[t.id]=Number(t.value);
   else if(['real','log'].includes(t.id))state[t.id]=t.checked;

@@ -1,0 +1,44 @@
+{
+  "BOPTEXP": {
+    "generated": "2026-12-18T13:09:02.897172+00:00",
+    "observed": "2026-10-01",
+    "payload_sha256": "2956e6f96e6aaf57128b9ea1fa3bc31437cb9b2a679ec00ab1df6941b3d5d838",
+    "retrieved": "2026-12-18T13:10:23.743452+00:00",
+    "value": 331355.0
+  },
+  "BOPTIMP": {
+    "generated": "2026-12-18T13:09:02.897172+00:00",
+    "observed": "2026-10-01",
+    "payload_sha256": "2956e6f96e6aaf57128b9ea1fa3bc31437cb9b2a679ec00ab1df6941b3d5d838",
+    "retrieved": "2026-12-18T13:10:23.743452+00:00",
+    "value": 451622.0
+  },
+  "NCBCEPNW": {
+    "generated": "2026-12-18T13:09:02.897172+00:00",
+    "observed": "2026-09-30",
+    "payload_sha256": "7788fa39478fdab19fbab342c02345fde6efb7cd19adf0abfd9f076ca5d64ee1",
+    "retrieved": "2026-12-18T13:10:49.587592+00:00",
+    "value": 238.0463333224
+  },
+  "NCBCMDPMVCE": {
+    "generated": "2026-12-18T13:09:02.897172+00:00",
+    "observed": "2026-09-30",
+    "payload_sha256": "7788fa39478fdab19fbab342c02345fde6efb7cd19adf0abfd9f076ca5d64ee1",
+    "retrieved": "2026-12-18T13:10:49.587592+00:00",
+    "value": 16.0630438045
+  },
+  "NCBCMDPNWMV": {
+    "generated": "2026-12-18T13:09:02.897172+00:00",
+    "observed": "2026-09-30",
+    "payload_sha256": "7788fa39478fdab19fbab342c02345fde6efb7cd19adf0abfd9f076ca5d64ee1",
+    "retrieved": "2026-12-18T13:10:49.587592+00:00",
+    "value": 38.2374867965
+  },
+  "RTWEXBGS": {
+    "generated": "2026-12-18T13:09:02.897172+00:00",
+    "observed": "2026-11-01",
+    "payload_sha256": "793f1c61cefd41f610bc8668e824adec34fc7b1501d471d2ca2a091c55a60a42",
+    "retrieved": "2026-12-18T13:10:53.810439+00:00",
+    "value": 117.4099
+  }
+}

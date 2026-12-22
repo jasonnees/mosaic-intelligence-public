@@ -77,3 +77,14 @@ test('explicit unavailable export does not publish metrics or claim source succe
   assert.equal(summarize(f).status,'unavailable');
   assert.match(summarize(f).reason,/evidence/);
 });
+test('only the exact FRED API source can replace CSV provenance',()=>{
+  const f=fixture();
+  delete f.source.csv_url;
+  f.source.api_url='https://api.stlouisfed.org/fred/series/observations';
+  assert.equal(summarize(f).status,'within_window');
+  f.source.csv_url=REAL_DOLLAR_SOURCE.csv_url;
+  assert.equal(summarize(f).status,'unavailable');
+  delete f.source.csv_url;
+  f.source.api_url+='?unexpected=1';
+  assert.equal(summarize(f).status,'unavailable');
+});

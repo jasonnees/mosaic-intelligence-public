@@ -19,3 +19,31 @@ test('late sources and snapshot expiry cannot become current',()=>{
   assert.equal(contextMetricStatus(m,'2026-12-13T00:00:00Z',new Date('2026-12-15T12:00:00Z')),'late');
   assert.equal(contextMetricStatus({...m,status:'unavailable'},'2026-12-15T00:00:00Z'),'unavailable');
 });
+test('First adjustment uses the initial rate and its own cap, later adjustments use current terms',()=>{
+  const inputs={...x,initial:3.125,current:4,firstCap:2,periodicCap:0.5};
+  const first=mortgageReset({...inputs,stage:'first',current:NaN,periodicCap:NaN});
+  assert.equal(first.reset,5.125);
+  assert.equal(first.lower,1.125);
+  assert.equal(first.before,mortgageReset({...x,current:3.125}).before);
+  const later=mortgageReset({...inputs,stage:'later',firstCap:NaN});
+  assert.equal(later.reset,4.5);
+  assert.equal(later.lower,3.5);
+  assert.equal(mortgageReset({...inputs,stage:'later',index:0,margin:0}).reset,3.5);
+  assert.equal(mortgageReset({...inputs,stage:'first',firstCap:NaN}),null);
+  assert.equal(mortgageReset({...inputs,stage:'unknown'}),null);
+});
+test('Exact decimal cap boundaries allow an unchanged payment without allowing an overage',()=>{
+  const inputs={...x,initial:2.03,lifetimeCap:2,current:4.03};
+  const r=mortgageReset(inputs);
+  assert.equal(r.reset,4.03);
+  assert.equal(r.change,0);
+  assert.equal(mortgageReset({...inputs,current:4.030001}),null);
+  assert.equal(mortgageReset({...inputs,floor:4.030001}),null);
+});
+test('Incomplete or out-of-range assumptions never produce payments',()=>{
+  for(const key of Object.keys(x)){
+    for(const invalid of [NaN,Infinity,null,'',-1])assert.equal(mortgageReset({...x,[key]:invalid}),null,key);
+  }
+  for(const invalid of [{balance:0.001},{balance:100000001},{months:481},{months:0},{margin:40.1}])
+    assert.equal(mortgageReset({...x,...invalid}),null);
+});

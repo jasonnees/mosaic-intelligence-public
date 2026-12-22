@@ -2,24 +2,28 @@ import {test,expect} from './fixtures.mjs';
 import {readFile} from 'node:fs/promises';
 
 const source='https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html';
-const marketHold=page=>page.getByRole('heading',{name:'Daily market history withheld',exact:true});
 const historyPath=path=>/^\/data\/(?:releases\/[a-f0-9]{64}\/)?history\.json$/.test(path);
 
 async function assertHold(page,{invalid=false}={}){
-  await expect(marketHold(page)).toBeVisible();
-  await expect(page.getByRole('link',{name:'Kenneth French Data Library · source terms',exact:true})).toHaveAttribute('href',source);
+  const figure=page.locator('.case-figure');
+  if(!invalid){
+    await expect(figure).toBeVisible();
+    await expect(figure.getByRole('link',{name:'Kenneth French Data Library',exact:true})).toHaveAttribute('href',source);
+    await expect.poll(()=>figure.locator('img').evaluate(i=>i.naturalWidth)).toBeGreaterThan(1000);
+  }
   await expect(page.getByRole('button',{name:'Download daily market history'})).toHaveCount(0);
   await expect(page.locator('#content')).not.toContainText('Daily total-return benchmark rebased to 100');
   await expect(page.getByRole('heading',{name:'Through the market cycle',exact:true})).toHaveCount(0);
   if(invalid){
     await expect(page.locator('#content .notice').filter({hasText:'Historical economic evidence is unavailable because its publication-hold release could not be verified'})).toBeVisible();
+    await expect(figure).toHaveCount(0);
     await expect(page.getByLabel('Historical period',{exact:true})).toHaveCount(0);
     await expect(page.locator('#content .chart')).toHaveCount(0);
     await expect(page.getByRole('button',{name:'Download evidence'})).toHaveCount(0);
   }
 }
 
-test('Held daily market history is visibly distinguished from retained economic teaching evidence',async({page})=>{
+test('History switches case figures without publishing daily observations',async({page})=>{
   await page.goto('/?view=history&regime=volcker');
   await assertHold(page);
   await expect(page.getByLabel('Historical period',{exact:true})).toHaveValue('volcker');
@@ -27,13 +31,15 @@ test('Held daily market history is visibly distinguished from retained economic 
   await expect(dff.locator('.chart svg.main-svg').first()).toBeAttached();
   await expect(dff.locator('.reference-rate-notices')).toContainText('Effective Federal Funds Rate (EFFR) is subject to the Terms of Use');
   expect(await page.evaluate(()=>{
-    const heading=[...document.querySelectorAll('#content h2')].find(h=>h.textContent==='Daily market history withheld'),chart=document.querySelector('#content .chart');
+    const heading=[...document.querySelectorAll('#content h2')].find(h=>h.textContent==='US equity returns and drawdowns'),chart=document.querySelector('#content .chart');
     return Boolean(heading&&chart&&(heading.compareDocumentPosition(chart)&Node.DOCUMENT_POSITION_FOLLOWING));
   })).toBeTruthy();
+  await expect(page.locator('.case-figure img')).toHaveAttribute('src',/volcker-full-/);
   const pre=page.getByLabel('Show pre-stress reference periods only',{exact:true});
   await pre.check();await expect(pre).toBeChecked();
   await expect(dff.locator('.chart svg.main-svg').first()).toBeAttached();
   await assertHold(page);
+  await expect(page.locator('.case-figure img')).toHaveAttribute('src',/volcker-pre-/);
   const pending=page.waitForEvent('download');
   await page.getByRole('button',{name:'Download evidence'}).click();
   const csv=await readFile(await (await pending).path(),'utf8');

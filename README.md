@@ -2,7 +2,9 @@
 
 A replacement for the Streamlit Explorer, built as a static website for Jason's own Cloudflare account. The browser runs the interface, charts, and portfolio calculations. Python prepares public-data snapshots in scheduled jobs; there is no always-running Python web server.
 
-The app includes 77 indicators across six risk domains, a first Global Macro Watch for ECB currency reference rates, IMF PortWatch shipping source metadata (acquisition and publication paused), and Copernicus global temperature anomalies, CPI/GDP components, twelve historical macro-evidence cases, seven portfolio stress periods, nine stock/Treasury allocation comparisons, and CSV downloads. It uses the original Mosaic Income wordmark and navy/blue palette. Portfolio inputs remain in the browser. The daily equity benchmark in Market History is publication-held; the macro evidence and preserved as-of evidence remain available. See [source scope and rights](docs/HISTORICAL_MARKET_SOURCE_RIGHTS.md).
+The app includes 77 indicators across six risk domains, a first Global Macro Watch for ECB currency reference rates, IMF PortWatch shipping source metadata (acquisition and publication paused), and Copernicus global temperature anomalies, CPI/GDP components, twelve historical macro-evidence cases, seven portfolio stress periods, nine stock/Treasury allocation comparisons, and CSV downloads. It uses the original Mosaic Income wordmark and navy/blue palette. Portfolio inputs remain in the browser. Market History pairs macro evidence with [24 static US equity figures](docs/MARKET_FIGURES.md). The [daily data and reconstructible paths remain withheld](docs/HISTORICAL_MARKET_SOURCE_RIGHTS.md). Household financial stress includes an illustrative first or later adjustable-rate mortgage payment calculation that runs in the browser.
+
+The scheduled export uses the configured FRED API key for three corporate ratios, the real broad dollar index and both trade series. When a refresh fails, [earlier readings](docs/DATA_AVAILABILITY.md) can provide dated context. They cannot satisfy a freshness check or contribute to current comparisons.
 
 ## Current state
 

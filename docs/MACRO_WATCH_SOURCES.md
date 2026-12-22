@@ -24,7 +24,9 @@ Publisher pages and machine-readable endpoints:
 - FRED / BEA exports: <https://fred.stlouisfed.org/series/BOPTEXP>
 - FRED / BEA imports: <https://fred.stlouisfed.org/series/BOPTIMP>
 
-The Census International Trade API is a possible next source for partner-level U.S. goods trade. Its data queries now require a Census API key, so this release uses FRED's public BEA series for keyless refreshes. These U.S. debt, flows and trade series expand coverage; they do not represent a complete global sovereign or trade panel.
+Configured exports request the two BEA series through the [FRED observations API](https://api.stlouisfed.org/fred/series/observations) using the existing server-side `FRED_API_KEY`. Each request uses the release date in Chicago for the vintage and the end of the observation window. The start is the first day of the same calendar month 20 years earlier. FRED dates trade observations on the first of the month, including the opening month of a query. Keyless runs still request the public FRED graph CSV. The source note identifies the selected route. A failed request or invalid response leaves that series unavailable without switching routes. Offline previews make no trade requests.
+
+Both routes retain monthly observations in millions of current dollars, seasonally adjusted. Missing values stay absent. Duplicate months, malformed rows, invalid values and dates outside the requested range invalidate the series. Trade requires two current sources and the balance requires matching months. This covers aggregate U.S. trade only. The Census International Trade API remains a possible separate source for partner-level U.S. goods trade.
 
 Mosaic Income is noncommercial. Noncommercial status does not waive publisher terms. PortWatch is on an explicit acquisition and publication hold; ECB attribution and reuse conditions remain part of the source review.
 

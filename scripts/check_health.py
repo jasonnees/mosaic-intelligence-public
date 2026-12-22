@@ -30,6 +30,7 @@ from macro_sources import (SOURCE_REGISTRY, assess_domain_health, PORTWATCH_IDS,
 from research_context import validate_context, HOUSEHOLD_METRICS, HOUSEHOLD_V1_METRICS, BIS_METRICS
 from treasury_curve import validate_curve_context, assess_curve_context, SPECS
 from corporate_valuation import validate_valuation
+from reading_archive import validate_archive
 from wdi_equity_size import validate_size_context, assess_size
 from commodity_inventory import validate_inventory, assess_inventory
 from real_dollar_index import validate_real_dollar, assess_real_dollar
@@ -128,6 +129,15 @@ def check_snapshot(report, scope, payload):
 
 def check_catalog(report, scope, catalog):
     check_snapshot(report, scope, catalog)
+    if 'reading_archive' in catalog:
+        try:
+            archive = validate_archive(catalog['reading_archive'], catalog['generated'])
+            valid = catalog.get('mode') == 'scheduled' and all(
+                timestamp(r['retrieved']) <= report.now + timedelta(minutes=5) for r in archive.values())
+        except (ValueError, TypeError, KeyError, OverflowError):
+            valid = False
+        report.add(scope + '.reading_archive', 'PASS' if valid else 'FAIL',
+                   'Historical context contains only qualified readings with dated evidence')
     indicators = catalog.get('indicators')
     if not isinstance(indicators, list) or any(not isinstance(i, dict) for i in indicators):
         report.add(scope + '.catalog', 'FAIL', 'Catalog contains indicator objects')
@@ -563,8 +573,10 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                         attention.append({'id':metric['id'],'status':'late' if metric['status']=='current' else metric['status'],
                                           'latest_observation':observed})
                 mismatch=any(item['coverage_status']=='mismatch' for item in publication)
-                matched_late = sorted({x['id'] for x in attention if x['status'] == 'late'} &
-                                      {x['id'] for x in publication if x['coverage_status'] == 'matched'})
+                matched_periods = {x['id']: x['reported_through'] for x in publication
+                                   if x['coverage_status'] == 'matched'}
+                matched_late = [x for x in attention if x['status'] == 'late' and x['latest_observation']
+                                and x['latest_observation'] == matched_periods.get(x['id'])]
                 report.add(scope + '.context_freshness.' + filename.removesuffix('.json'),
                            'WARN' if attention or mismatch else 'PASS',
                            (f'{len(matched_late)} late readings match publisher coverage through the dates below'
