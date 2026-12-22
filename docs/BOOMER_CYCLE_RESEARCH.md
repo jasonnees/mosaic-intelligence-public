@@ -74,7 +74,7 @@ No composite signal, forecast, causal claim or allocation recommendation.
 - Board of Governors of the Federal Reserve System,
   [DFA overview](https://www.federalreserve.gov/releases/z1/dataviz/dfa/),
   [generation shares CSV](https://www.federalreserve.gov/releases/z1/dataviz/download/dfa-generation-shares.csv).
-  Source publication cadence quarterly; the Board allocates Financial Accounts
+  The Board’s documented full-download ZIP is a fallback for the same exact generation-share CSV. Source publication cadence quarterly; the Board allocates Financial Accounts
   totals using SCF distribution estimates. Interpolated/forecast and revised
   quarterly values are not transactions. Generation is that of household
   reference person. Fed DFA's Millennial group includes those born 1981 or

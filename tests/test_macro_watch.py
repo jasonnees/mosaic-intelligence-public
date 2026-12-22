@@ -467,9 +467,9 @@ def test_offline_export_writes_valid_macro_json_and_manifest_hash(tmp_path):
     release_id = release_id_for(manifest['generated'])
     assert manifest['release_id'] == release_id == json.loads((output / 'catalog.json').read_text())['release_id']
     canonical = {name for name in manifest['files'] if not name.startswith('releases/')}
-    independent = {'catalog.json', 'history.json', 'portfolio.json'}
+    independent = {'catalog.json', 'history.json', 'portfolio.json', 'boomer-source.json'}
     assert independent <= canonical
-    assert len(canonical) == 91
+    assert len(canonical) == 92
     companions = canonical - independent
     assert len(companions) == 88
     twse = json.loads((output / 'twse-valuation.json').read_text())
@@ -491,12 +491,18 @@ def test_offline_export_writes_valid_macro_json_and_manifest_hash(tmp_path):
     assert dollar['generated'] == manifest['generated'] and dollar['error'] and dollar['points'] == []
     assert dollar['retrieved'] is None and dollar['sha256'] is None
     assert manifest['real_dollar_schema'] == json.loads((output / 'catalog.json').read_text())['real_dollar_schema'] == 1
+    boomer_path = output / 'boomer-source.json'
+    boomer = json.loads(boomer_path.read_text())
+    assert boomer['schema'] == 1 and boomer['status'] == 'unavailable' and boomer['points'] == []
+    assert boomer['retrieved'] is None and boomer['sha256'] is None
+    assert manifest['boomer_cycle_schema'] == json.loads((output / 'catalog.json').read_text())['boomer_cycle_schema'] == 1
+    assert manifest['files']['boomer-source.json'] == hashlib.sha256(boomer_path.read_bytes()).hexdigest()
     for name in companions:
         alias = f'releases/{release_id}/{name}'
         assert (output / alias).read_bytes() == (output / name).read_bytes()
         assert manifest['files'][alias] == manifest['files'][name]
     assert set(manifest['files']) == canonical | {f'releases/{release_id}/{name}' for name in companions}
-    assert len(manifest['files']) == 179  # below the existing 200-file health gate
+    assert len(manifest['files']) == 180  # below the existing 200-file health gate
     # The independent real-dollar context must not displace recently corrected rights holds.
     from market_history_rights import MARKER as MARKET_HOLD_MARKER, POLICY as MARKET_HOLD_POLICY
     assert manifest[MARKET_HOLD_MARKER] == json.loads((output / 'catalog.json').read_text())[MARKET_HOLD_MARKER] == MARKET_HOLD_POLICY

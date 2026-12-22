@@ -8,11 +8,13 @@ import hashlib
 import io
 import math
 import re
+import zipfile
 from datetime import timezone
 from urllib.request import Request, urlopen
 
 SOURCE = 'https://www.federalreserve.gov/releases/z1/dataviz/download/dfa-generation-shares.csv'
 OVERVIEW = 'https://www.federalreserve.gov/releases/z1/dataviz/dfa/'
+ARCHIVE = 'https://www.federalreserve.gov/releases/z1/dataviz/download/zips/dfa.zip'
 FIELDS = {'netWorth': 'Net worth', 'equities': 'Corporate equities and mutual fund shares', 'realEstate': 'Real estate'}
 GROUPS = {'silent': 'silent', 'silent and earlier': 'silent', 'baby boomer': 'boomer',
           'baby boomers': 'boomer', 'boomer': 'boomer', 'gen x': 'genx',
@@ -61,6 +63,37 @@ def parse_shares(raw):
         raise ValueError('DFA history too short')
     return points
 
+def read_bounded(url, limit):
+    with urlopen(Request(url, headers={'User-Agent': 'Mosaic Income research (mosaicincome.com)'}), timeout=15) as response:
+        raw = response.read(limit+1)
+    if len(raw) > limit:
+        raise ValueError('DFA response too large')
+    return raw
+
+
+def extract_archive(raw):
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        entries = [item for item in archive.infolist()
+                   if item.filename.rsplit('/', 1)[-1] == 'dfa-generation-shares.csv']
+        if len(entries) != 1 or entries[0].file_size > LIMIT:
+            raise ValueError('DFA archive missing one bounded generation CSV')
+        with archive.open(entries[0]) as stream:
+            data = stream.read(LIMIT+1)
+            if len(data) > LIMIT:
+                raise ValueError('DFA archive CSV exceeds limit')
+            return data
+
+
+def fetch_official():
+    try:
+        raw = read_bounded(SOURCE, LIMIT)
+        parse_shares(raw)
+        return raw
+    except Exception:
+        # The Board's documented full-download ZIP contains the same CSV.
+        return extract_archive(read_bounded(ARCHIVE, 16*1024*1024))
+
+
 def build_boomer_context(now, offline=False, fetch=None):
     retrieved = now.astimezone(timezone.utc).isoformat()
     base = {'schema': 1, 'source': SOURCE, 'overview': OVERVIEW, 'retrieved': None,
@@ -68,11 +101,7 @@ def build_boomer_context(now, offline=False, fetch=None):
     if offline:
         return {**base, 'reason': 'Offline preview: Federal Reserve DFA not fetched.'}
     try:
-        if fetch is None:
-            with urlopen(Request(SOURCE, headers={'User-Agent': 'Mosaic Income research (mosaicincome.com)'}), timeout=15) as response:
-                raw = response.read(LIMIT+1)
-        else:
-            raw = fetch()
+        raw = (fetch or fetch_official)()
         if len(raw) > LIMIT:
             raise ValueError('DFA response too large')
         points = parse_shares(raw)

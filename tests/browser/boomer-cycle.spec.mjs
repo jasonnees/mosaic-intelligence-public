@@ -16,3 +16,26 @@ test('Boomer experiment is discoverable and shows historical evidence with expli
   expect(width.content).toBeLessThanOrEqual(width.viewport+2);
   await page.screenshot({path:testInfo.outputPath('boomer-cycle.png'),fullPage:true,animations:'disabled'});
 });
+
+test('Boomer experiment renders actual-shaped synthetic cohort data and benchmark without overflow',async({page})=>{
+  // Source fixture only; do not mistake it for Federal Reserve evidence.
+  await page.route('**/data/catalog.json',async route=>{
+    const response=await route.fetch(),catalog=await response.json();
+    catalog.boomer_cycle_schema=1;
+    await route.fulfill({response,json:catalog});
+  });
+  const points=[];
+  for(let key=1989*4+2;key<=2026*4+2;key++){
+    points.push({year:Math.floor(key/4),quarter:key%4+1,netWorth:40+8*Math.sin((key-7958)/10),equities:50,realEstate:45});
+  }
+  await page.route('**/data/boomer-source.json',route=>route.fulfill({json:{schema:1,
+    source:'https://www.federalreserve.gov/releases/z1/dataviz/download/dfa-generation-shares.csv',
+    status:'available',retrieved:'2026-12-21T00:00:00Z',sha256:'a'.repeat(64),points}}));
+  await openView(page,'boomer','Boomer cycle (experimental)');
+  await expect(page.getByText('2026 Q3 · Fed DFA',{exact:true})).toBeVisible();
+  await expect(page.getByText('Demographic model RMSE',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Download generation-share history'})).toBeVisible();
+  await expect(page.locator('#content .chart')).toHaveCount(3);
+  await expect(page.getByRole('region',{name:'Boomer research warnings'})).not.toContainText('unavailable or unverified');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(()=>window.innerWidth)+2);
+});

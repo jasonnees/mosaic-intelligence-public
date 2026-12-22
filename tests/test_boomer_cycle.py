@@ -2,8 +2,10 @@ import sys
 from pathlib import Path
 from datetime import datetime, timezone
 import unittest
+import zipfile
+import io
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'engine'))
-from boomer_cycle import parse_shares, build_boomer_context, SOURCE
+from boomer_cycle import parse_shares, build_boomer_context, extract_archive, SOURCE
 
 NOW = datetime(2026,12,21,tzinfo=timezone.utc)
 
@@ -42,6 +44,18 @@ class BoomerSourceTests(unittest.TestCase):
                 self.assertEqual(data['status'],'unavailable')
                 self.assertEqual(data['points'],[])
                 self.assertIsNone(data['sha256'])
+
+    def test_archive_extracts_only_the_exact_generation_file(self):
+        buffer=io.BytesIO()
+        with zipfile.ZipFile(buffer,'w') as archive:
+            archive.writestr('dfa-generation-shares.csv',sample())
+            archive.writestr('dfa-unrelated.csv',b'not the intended file')
+        self.assertEqual(extract_archive(buffer.getvalue()),sample())
+        buffer=io.BytesIO()
+        with zipfile.ZipFile(buffer,'w') as archive:
+            archive.writestr('dfa-generation-levels.csv',sample())
+        with self.assertRaises(ValueError):
+            extract_archive(buffer.getvalue())
 
     def test_offline_and_failure(self):
         def fail():
