@@ -233,3 +233,18 @@ main:has(.overview-title) #snapshot-status .notice{clear:both}
   #income-print th,#income-print td{font-size:9pt;padding:3pt 4pt;position:static;white-space:normal;vertical-align:top}
   #income-print th{border-bottom:1pt solid #315e8e;color:#17324f}
 }
+.visit-brief{border-top:3px solid #397684}
+.visit-brief ul{list-style:none;margin:0 0 12px;padding:0}
+.visit-brief li{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:12px;border-top:1px solid #e0e9ee;padding:12px 0;align-items:center;overflow-wrap:anywhere}
+.visit-brief li strong{font-variant-numeric:tabular-nums;text-align:right}
+.visit-brief li span{color:#526880;font-size:.87rem}
+.visit-brief .toolbar{margin:12px 0 0}
+.visit-brief .toolbar a{margin-right:auto}
+#plan-impact:not(:empty){margin-top:16px}
+.replay-windows{margin:0 0 16px}
+.replay-windows th[scope=row]{position:static}
+.replay-windows button{min-width:74px;font-variant-numeric:tabular-nums;color:#225d7e}
+@media(max-width:700px){
+  .visit-brief li{grid-template-columns:1fr;gap:4px}
+  .visit-brief li strong{text-align:left}
+}

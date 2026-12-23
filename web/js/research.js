@@ -1,3 +1,4 @@
+import {simulate,PRESETS} from './model.js';
 import {aging,correlation,dimensions,fiscalStudy,forward,nearest,quarters,regimes} from './studies.js';
 import {countries,retrieved} from './research-sample.js';
 
@@ -73,6 +74,25 @@ export function research({state,intro,answerPanel,notice,table,keysHtml,plot,lin
     html+=panel('What followed for '+assets[settings.asset].toLowerCase()+'?',table(outcomes)+
       foot('Nominal annualized returns from the next January. A dash means a full window was unavailable by the reference quarter. Closely spaced matches can share return years. No outcome enters the ranking.')+
       '<div class="segmented">'+rank.slice(0,5).map(r=>`<button data-replay="${r.year}">Replay ${r.year}</button>`).join('')+'</div>'+foot('Replay opens the full calendar year containing the match in Portfolio Stress Lab.'));
+    const mix=PRESETS.find(m=>m.label===state.highlight)?.weights??state.weights;
+    const headings=periods.map(n=>'<th scope="col">'+n+' yr</th>').join('');
+    let matched;
+    try{matched=rank.slice(0,5).map(r=>{
+      const cells=periods.map(n=>{
+        if(forward(returnsData,r.year,n,settings.asset,year)===null)return '<td>—</td>';
+        const start=r.year+1,end=r.year+n;
+        const change=simulate(returnsData,mix,start,end,state.balance,state.real).annualized;
+        return `<td><button data-window-start="${start}" data-window-end="${end}" aria-label="Compare my mix from ${start} through ${end}">${pct(change)}</button></td>`;
+      });
+      return '<tr><th scope="row">'+esc(r.stamp)+'</th>'+cells.join('')+'</tr>';
+    });}catch{
+      matched=['<tr><td colspan="5">Check your balance and allocation in Compare before replaying a period.</td></tr>'];
+    }
+    html+=panel('Replay your allocation after each match',
+      foot(esc(state.highlight)+' · '+mix.stocks+'% stocks, '+mix.treasuries+'% Treasuries, '+mix.cash+'% bills · $'+fmt(state.balance,0)+
+        ' starting balance. Select a '+(state.real?'real':'nominal')+' annualized return to compare allocations over those exact years. No withdrawals.')+
+      '<div class="table-wrap replay-windows"><table><thead><tr><th>Match</th>'+headings+'</tr></thead><tbody>'+matched.join('')+'</tbody></table></div>'+
+      '<a href="?view=compare">Edit allocation or inflation basis</a>');
     return html+panel('How sensitive is the ranking?',table(keys.map(k=>{
       const top=nearest(grid,anchor,keys.filter(v=>v!==k))[0];
       return {'Excluded factor':dimensions[k][0],Closest:top.stamp,'Distance without factor':top.distance};

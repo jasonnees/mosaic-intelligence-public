@@ -36,6 +36,12 @@ def effective_headers(path):
     return dict(headers.values())
 
 
+class PreviewServer(ThreadingHTTPServer):
+    # Concurrent desktop and mobile module imports can exceed the default
+    # five pending sockets before the local server has accepted the burst.
+    request_queue_size = 64
+
+
 class PreviewHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(WEB), **kwargs)
@@ -51,7 +57,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=4173)
     args = parser.parse_args()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), PreviewHandler)
+    server = PreviewServer(("127.0.0.1", args.port), PreviewHandler)
     print(f"Mosaic Income preview: http://127.0.0.1:{args.port}", flush=True)
     try:
         server.serve_forever()

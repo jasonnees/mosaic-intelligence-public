@@ -263,6 +263,19 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
       ${entries.map(({name,view},i)=>`<div class="plan-row"><strong>${esc(name)}</strong> <span>${view==='income'?'Retirement':'Portfolio'}</span><button data-plan="load" data-index="${i}">Open</button>${valid&&view==='income'&&state.view==='income'?`<button data-plan="compare" data-index="${i}">Compare</button>`:''}<button data-plan="delete" data-index="${i}">Delete</button></div>`).join('')}
       <span role="status" id="storage-status"></span></section>`;
   }
+  function impact(data){
+    let entries;
+    try{entries=saved(data);}catch{return notice('Saved plans are unavailable in this browser.');}
+    if(!entries.length)return '<p>Save a plan in the <a href="?view=income">Retirement Income Lab</a> or <a href="?view=portfolio">Portfolio Stress Lab</a> to replay it here.</p>';
+    const rows=entries.map(({plan:p,view,name})=>{
+      const weights=PRESETS.find(m=>view==='compare'&&m.label===p.highlight)?.weights??p.weights;
+      const balance=view==='income'?incomeStudy(data.returns,{...p,start:2022,years:1,inflation:null}).selected.ending:
+        simulate(data.returns,weights,2022,2022,p.balance,true).endingValue;
+      return {Plan:name,Type:view==='income'?'Retirement':'Portfolio','Start':money(p.balance),
+        'Real year-end':money(balance),'Change including withdrawals':pct(balance/p.balance-1)};
+    });
+    return '<h3>What if your first year looked like 2022?</h3><p class="caption">Replay the 2022 inflation and rate shock with historical CPI. Retirement plans include the first withdrawal and any immediate benefits. Portfolio plans have no withdrawals. This fixed example is independent of today’s readings.</p>'+table(rows);
+  }
   function manage(button,navigate,render){
     const {plan:action,index}=button.dataset;
     if(action==='jump'){
@@ -296,7 +309,7 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
       localStorage.setItem(key,JSON.stringify(entries));render();
     }catch{status.textContent='Could not change saved scenarios. Check browser storage settings.';}
   }
-  return {analysis,init,dates,incomeView,mountIncome,compareAgainst,edit,shelf,manage,
+  return {analysis,init,dates,impact,incomeView,mountIncome,compareAgainst,edit,shelf,manage,
     copy(){retirement.balance=state.balance;retirement.weights={...state.weights};},
     full(){state.start=source.manifest.first_year;state.end=source.manifest.last_year;state.scenario=-1;}};
 }
