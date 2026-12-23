@@ -28,6 +28,18 @@ class BoomerSourceTests(unittest.TestCase):
         self.assertEqual(data['generations'][0]['boomer']['equities'], data['points'][0]['equities'])
         self.assertEqual(len(data['sha256']),64)
 
+    def test_publisher_generation_keys(self):
+        # Exact 2026 Q3 publisher categories, synthetic percentages.
+        raw = sample().replace(b'Baby Boomer', b'BabyBoom').replace(b'Gen X', b'GenX')
+        data = build_boomer_context(NOW, fetch=lambda: raw)
+        self.assertEqual(data['status'], 'available')
+        self.assertEqual(len(data['generations']), 149)
+        self.assertEqual(data['generations'][-1]['boomer']['netWorth'], 50)
+        self.assertEqual(data['generations'][-1]['genx']['netWorth'], 20)
+        for name in [b'Unknown', b'Baby Boomer']:
+            with self.assertRaises(ValueError):
+                parse_shares(raw.replace(b'GenX', name, 1))
+
     def test_invalid_source_is_withheld(self):
         changes=[
             lambda raw: raw.replace(b'Net worth',b'Wrong column',1),

@@ -23,6 +23,7 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'engine'))
+from boomer_cycle import SOURCE as DFA_SOURCE, FIELDS as DFA_FIELDS, GROUPS as DFA_GROUPS
 from ecb_calendar import assess_publication, FRANKFURT, is_target_day
 from macro_sources import (SOURCE_REGISTRY, assess_domain_health, PORTWATCH_IDS,
                            PORTWATCH_LAYER, PORTWATCH_HOLD_REASON, PORTWATCH_RIGHTS_POLICY,
@@ -110,6 +111,43 @@ class Report:
                 'alert_required': any(g['alert'] and g['status'] != 'PASS' for g in self.gates),
                 'counts': {s: statuses.count(s) for s in ['PASS', 'WARN', 'FAIL']},
                 'gates': self.gates}
+
+
+def check_generations(report, scope, raw):
+    """An optional, manifest-verified source can fail even if its file is intact."""
+    latest = None
+    try:
+        data = json.loads(raw)
+        points = data['points']
+        groups = data['generations']
+        if (data['status'] != 'available' or data['schema'] != 1 or data['source'] != DFA_SOURCE
+                or not re.fullmatch('[a-f0-9]{64}', data['sha256'])
+                or len(points) < 80 or len(groups) != len(points)):
+            raise ValueError
+        retrieved = timestamp(data['retrieved'])
+        if retrieved > report.now + timedelta(minutes=5):
+            raise ValueError
+        for i, (point, row) in enumerate(zip(points, groups)):
+            year, q = divmod(1989 * 4 + 2 + i, 4)
+            if any(item['year'] != year or item['quarter'] != q + 1 for item in (point, row)):
+                raise ValueError
+            for field in DFA_FIELDS:
+                values = [row[group][field] for group in set(DFA_GROUPS.values())]
+                if (any(type(v) not in (int, float) or not -100 <= v <= 200 for v in values)
+                        or abs(sum(values) - 100) > .5 or point[field] != row['boomer'][field]
+                        or not 0 <= point[field] <= 100):
+                    raise ValueError
+        index = year * 4 + q
+        if index > retrieved.year * 4 + (retrieved.month - 1) // 3:
+            raise ValueError
+        latest = f'{year} Q{q+1}'
+        current = report.now.year * 4 + (report.now.month - 1) // 3 - index <= 2
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+        current = False
+    report.add(scope + '.context_freshness.boomer-source', 'PASS' if current else 'WARN',
+               'Federal Reserve generation shares verified' if current else
+               'Federal Reserve generation shares unavailable, incomplete or older than two quarters',
+               {'latest_observation': latest})
 
 
 def check_snapshot(report, scope, payload):
@@ -519,7 +557,7 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
             raw = read(name)
             actual = hashlib.sha256(raw).hexdigest()
             if actual == digest:
-                if name == 'history.json' or name in reference_paths or name in macro_paths:
+                if name in ('history.json', 'boomer-source.json') or name in reference_paths or name in macro_paths:
                     reference_bytes[name] = raw
                 return None
             detail.update(reason='digest_mismatch', actual_sha256=actual, actual_bytes=len(raw))
@@ -544,6 +582,8 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                 'failure_details': [detail for _, detail in results[:MAX_INTEGRITY_DIAGNOSTICS]],
                 'failure_details_omitted': max(0, len(results) - MAX_INTEGRITY_DIAGNOSTICS),
                 **({'manifest_response': manifest_response} if failures and manifest_response else {})})
+    if 'boomer-source.json' in reference_bytes:
+        check_generations(report, scope, reference_bytes['boomer-source.json'])
     # Existing releases predate this optional context file. New exporter always
     # includes it and its digest; reject malformed content when listed.
     for filename, definitions in [('household-stress.json', HOUSEHOLD_METRICS if version == 2 else HOUSEHOLD_V1_METRICS), ('global-sovereign.json', BIS_METRICS), ('corporate-valuation.json', None)]:
