@@ -68,3 +68,21 @@ export function datedHouseholdCoverage(metric,generated,now=new Date()){
      e.published<metric.latest_observation.slice(0,month?7:10))return null;
   return {publisher,label,through:metric.latest_observation,published:e.published,month};
 }
+
+export function householdBudget(values,reset){
+  const {income,housing,other,debt,flexible,savings,loss,increase,linked}=values;
+  if(![income,housing,other,debt,flexible,savings,loss,increase].every(v=>Number.isFinite(v)&&v>=0&&v<=1e9)||
+     loss>100||increase>100||typeof linked!=='boolean'||(linked&&!reset))return null;
+  function period(stressed){
+    const pay=income*(stressed?1-loss/100:1);
+    const loan=linked?(stressed?reset.after:reset.before):0;
+    const housingCost=housing+loan;
+    const essentials=housingCost+debt+other*(stressed?1+increase/100:1);
+    const margin=pay-essentials-flexible;
+    const gap=Math.max(0,essentials-pay);
+    return {pay,housingCost,loan,essentials,margin,gap,flexible,
+      housingShare:pay?housingCost/pay:null,debtShare:pay?(loan+debt)/pay:null,
+      emergencyMonths:essentials?savings/essentials:null,monthsUntilEmpty:gap?savings/gap:null};
+  }
+  return {before:period(false),after:period(true)};
+}

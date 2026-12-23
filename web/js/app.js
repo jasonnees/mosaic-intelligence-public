@@ -9,7 +9,7 @@ import {referenceRateRights,referenceRateIds,referenceRateRows,referenceRateTabl
 import {assessPublication} from './ecb-calendar.js';
 import {protectPortwatchSnapshot,PORTWATCH_DATASET,PORTWATCH_TERMS,PORTWATCH_REASON} from './portwatch-hold.js';
 import {figures} from './market-figures.js';
-import {mortgageReset, contextMetricStatus, publicationCoverageLabel, datedHouseholdCoverage} from './household.js';
+import {householdBudget,mortgageReset, contextMetricStatus, publicationCoverageLabel, datedHouseholdCoverage} from './household.js';
 import {JST_SHA256, verifiedJstAudit} from './jst-audit.js';
 import {ReleaseMismatch, ViewSuperseded, ReleaseRetryBudget, RELEASE_RETRY_DELAY_MS, assertViewCurrent, settleViewLoads, requireAddressedCatalog, verifySnapshot, fetchSnapshot} from './release-data.js';
 import {readRoute, routeSearch, isPlainLinkClick} from './navigation.js';
@@ -1411,6 +1411,39 @@ function resetResult(){
   return `<p>Index plus margin gives ${rate(resetInputs.index+resetInputs.margin)}. The allowed range for this adjustment is ${rate(result.lower)} to ${rate(result.upper)}.</p>
     <div class="metrics">${metric('Next illustrative rate',rate(result.reset))}${metric('Current monthly P&I',payment(result.before))}${metric('New monthly P&I',payment(result.after))}${metric('Monthly change',payment(result.change))}</div>`;
 }
+const budgetInputs={income:6000,housing:1800,other:1900,debt:400,flexible:900,savings:15000,loss:25,increase:10,linked:false};
+function householdPanel(){
+  const names={income:'Take-home pay',housing:'Housing',other:'Other essentials',debt:'Other debt payments',
+    flexible:'Flexible spending',savings:'Emergency savings',loss:'Income drop (%)',increase:'Other essentials increase (%)'};
+  return `<section class="panel lab-controls" id="household-budget"><h2>Could you cover a household shock?</h2>
+    <p>Try the example or enter your monthly amounts in dollars. Emergency savings is a single balance. These figures stay in this tab.</p>
+    <div class="form-grid">${Object.entries(names).map(([key,name])=>`<label class="field">${name}
+      <input data-house="${key}" type="number" min="0" step="any" value="${Number.isFinite(budgetInputs[key])?budgetInputs[key]:''}"></label>`).join('')}</div>
+    <label class="check"><input type="checkbox" data-house="linked" ${budgetInputs.linked?'checked':''}>Add principal and interest from the adjustable-rate example below</label>
+    <p class="caption">If linked, exclude that loan payment from housing and other debt. Keep taxes, insurance and other housing costs in housing. The cost increase applies only to other essentials.</p>
+    <div id="household-result" role="status">${householdResult()}</div></section>`;
+}
+function householdResult(){
+  const budget=householdBudget(budgetInputs,mortgageReset(resetInputs));
+  if(!budget)return notice('Check the amounts and linked loan. Use nonnegative figures and shocks from 0% to 100%.');
+  const {before,after}=budget;
+  const cash=n=>(n<0?'−':'')+money(Math.abs(n));
+  const months=n=>n===null?'—':fmt(n,1)+' months';
+  const rows=[
+    ['Take-home income',r=>money(r.pay)],['Essential expenses',r=>money(r.essentials)],
+    ['Housing share of take-home pay',r=>pct(r.housingShare)],['Debt share including linked loan',r=>pct(r.debtShare)],
+    ['Left after all spending',r=>cash(r.margin)],['Shortfall after cutting flexible spending',r=>money(r.gap)],
+    ['Savings coverage with no income',r=>months(r.emergencyMonths)]
+  ];
+  if(budgetInputs.linked)rows.splice(1,0,['Linked principal and interest',r=>money(r.loan)]);
+  const conclusion=after.gap?`After cutting flexible spending, essentials still exceed income by ${money(after.gap)} a month. Savings cover ${months(after.monthsUntilEmpty)} of that gap.`:
+    after.margin<0?`Cutting flexible spending by ${money(-after.margin)} per month would cover the gap in this example.`:
+    `The stressed budget has ${money(after.margin)} left per month after all spending.`;
+  return '<p class="budget-outcome">'+esc(conclusion)+'</p>'+table(rows.map(([measure,read])=>({Measure:measure,Before:read(before),'After shock':read(after)})))+
+    '<p class="caption">The shock persists each month. Savings earn no interest. Housing and debt shares overlap when a loan is linked. An empty ratio has no positive denominator.</p>'+
+    (after.essentials+after.flexible>0?'<button data-use-household>Use stressed expenses in Retirement Income</button><p class="caption">Replaces the working budget with 12 months of stressed expenses. Keeps other retirement inputs and saved plans unchanged.</p>':'');
+}
+
 async function householdView(){
   let data;
   let html=intro('HOUSEHOLD CONDITIONS','Household financial stress','Mortgage exposure, observed delinquency and a transparent adjustable-rate payment scenario.');
@@ -1423,6 +1456,7 @@ async function householdView(){
     ?fmt(count.value,1)+'% of outstanding loans were adjustable-rate, representing '+fmt(bal.value,1)+'% of unpaid principal balances. Actual reset dates are not observed.'
     :'Current national ARM exposure cannot be verified. Historical readings are shown where available.',arm?.latest_observation);
   html+='<div class="metrics">'+['arm_count_share','arm_balance_share','coupon_under4','arm_origination_share'].map(id=>contextTile(get(id),data)).join('')+'</div>';
+  html+=householdPanel();
   html+='<section class="panel"><h2>How much of the mortgage market faces a reset?</h2>'+table([
     ['New adjustable-rate loans','arm_origination_share','New loans'],
     ['Outstanding adjustable-rate loans','arm_count_share','Outstanding loans'],
@@ -1489,7 +1523,10 @@ async function render(editedField=null){
   try{
     let html=['regimes','fiscal','lookalikes'].includes(state.view)?await studies.view(catalog):state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='cycles'?await cyclesView():state.view==='boomer'?await boomerView():state.view==='health'?await healthView():state.view==='sovereign'?await sovereignView():state.view==='valuation'?await valuationView():state.view==='stocks'?await stockValuationView():state.view==='household'?await householdView():state.view==='macro'?await macroWatchView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():state.view==='income'?lab.incomeView(await load('portfolio')):['cpi','gdp'].includes(state.view)?await macroView():await riskView();
     if(current!==task)return;
-    if(state.view==='income')lab.mountIncome($('#content'),html,editedField);
+    if(state.view==='income'){
+      lab.mountIncome($('#content'),html,editedField);
+      lab.trials.labelTables();
+    }
     else $('#content').innerHTML=html;
     // Keep attribution beside the first chart without preceding the main insight.
     const brief=$('.overview-brief');
@@ -1591,6 +1628,15 @@ document.addEventListener('click',e=>{
   }
   const plan=e.target.closest('[data-plan]');
   if(plan){lab.manage(plan,navigate,render);return;}
+  if(e.target.hasAttribute('data-use-household')){
+    const budget=householdBudget(budgetInputs,mortgageReset(resetInputs));
+    if(budget){lab.useHousehold(budget.after);navigate('?view=income');}
+    return;
+  }
+  if(e.target.hasAttribute('data-jump-trial')){
+    $('#trial-topic').focus({preventScroll:true});$('#experiments').scrollIntoView({block:'start'});return;
+  }
+  if(e.target.dataset.budget){lab.budget(Number(e.target.dataset.budget));pendingFocus='heading';render();return;}
   if(e.target.hasAttribute('data-print-income')){window.print();return;}
   if(e.target.hasAttribute('data-income-result')){
     const summary=$('#income-summary');
@@ -1602,20 +1648,31 @@ document.addEventListener('click',e=>{
   const scenario=e.target.closest('[data-scenario]');if(scenario){state.scenario=Number(scenario.dataset.scenario);state.start=null;state.highlight='Custom';render();return;}
   if(e.target.id==='reload'||e.target.id==='retry')void refreshSnapshot();
 });
+document.addEventListener('submit',e=>{
+  if(e.target.id==='experiment-form'){e.preventDefault();lab.trials.calculate(e.target);}
+});
 document.addEventListener('input',e=>{
   const t=e.target;
+  if(t.closest('#experiment-form')){$('#experiment-output').textContent='Calculate to update this comparison.';return;}
+  if(t.dataset.house){
+    budgetInputs[t.dataset.house]=t.type==='checkbox'?t.checked:t.valueAsNumber;
+    $('#household-result').innerHTML=householdResult();return;
+  }
   if(!t.matches('input[data-reset]'))return;
   resetInputs[t.dataset.reset]=t.valueAsNumber;
   $('#reset-result').innerHTML=resetResult();
+  if(budgetInputs.linked)$('#household-result').innerHTML=householdResult();
 });
 document.addEventListener('change',e=>{
   const t=e.target;
+  if(t.id==='trial-topic'){lab.trials.change(t.value);return;}
   if(t.id==='plan-baseline'){lab.compareAgainst(t.value);render();return;}
   if(t.dataset.study){studies.change(t);render();return;}
   if(t.id==='reset-stage'){
     resetInputs.stage=t.value;
     $('#reset-fields').innerHTML=resetFields();
     $('#reset-result').innerHTML=resetResult();
+  if(budgetInputs.linked)$('#household-result').innerHTML=householdResult();
     return;
   }
   if(t.id==='history'){state.yearsCustomized=true;state.years=Number(t.value);history.replaceState({},'',routeSearch({...state,series:new URLSearchParams(location.search).get('series')}));}

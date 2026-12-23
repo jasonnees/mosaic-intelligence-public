@@ -23,7 +23,7 @@ export function household(plan){
     pension:0,pensionDelay:0,pensionIndexed:false,...plan};
 }
 
-export function incomeStudy(data,plan){
+export function incomeStudy(data,plan,{onlyRule=false}={}){
   const {balance,weights,spend,start,years,reserve,flex,inflation,rule}=plan;
   const {essentials,ss,ssDelay,ssIndexed,pension,pensionDelay,pensionIndexed}=household(plan);
   const first=data[0]?.year,last=data.at(-1)?.year;
@@ -104,7 +104,7 @@ export function incomeStudy(data,plan){
     return {strategy,start:data[index].year,rows,depleted,shortfall,minimum,below,total,
       gapYears,firstGap,worstGap,worstYear,longest,longestCut,ending:rows.at(-1).real,drawdown,trough,recovery};
   }
-  const cohorts=Object.keys(rules).map(strategy=>{
+  const cohorts=(onlyRule?[rule]:Object.keys(rules)).map(strategy=>{
     const runs=data.slice(0,data.length-years+1).map((_,i)=>retire(i,strategy));
     const selected=runs.find(r=>r.start===start);
     runs.sort((a,b)=>a.total+1e-6<b.total?-1:b.total+1e-6<a.total?1:a.ending-b.ending);
