@@ -29,6 +29,7 @@ import {HQM_TNC_SOURCE,hqmTncSpread} from './hqm-tnc-spread.js';
 import {MARKET_HISTORY_SOURCE,marketHoldMarked,verifiedTeachingHistory} from './market-history-rights.js';
 
 const $=s=>document.querySelector(s);
+const fredNotice=$('.fred-notice');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=(v,d=2)=>{if(v==null||!Number.isFinite(Number(v)))return '—';const n=Number(v),rounded=Number(n.toFixed(d));return (rounded===0?0:n).toLocaleString('en-US',{maximumFractionDigits:d,minimumFractionDigits:d});};
 const pct=v=>v==null?'—':`${fmt(v*100,1)}%`;
@@ -45,7 +46,7 @@ const retryBudget=new ReleaseRetryBudget();
 const aliases={'Overview':'overview','CPI & components':'cpi','GDP & components':'gdp','Market history':'history','Portfolio Stress Lab':'portfolio','Portfolio implications':'portfolio','Data catalog':'catalog','Equity risk':'equity','Recession & growth risk':'growth','Inflation risk':'inflation','Interest-rate risk':'rates','Credit stress':'credit','Housing conditions':'housing'};
 const names={overview:'Overview',equity:'Equity risk',valuation:'Corporate valuation',stocks:'Listed-stock valuation',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',household:'Household financial stress',sovereign:'Global sovereign debt',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',boomer:'Boomer cycle (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
 const initialRoute=readRoute(location.search,names,aliases);
-const state={...initialRoute,filter:'All',search:'',details:false,
+const state={...initialRoute,spotlight:null,filter:'All',search:'',details:false,
   pre:false,months:12,macroRecent:true,cpiApproximate:true,cpiSeries:['Headline CPI','Core CPI','Shelter','Energy'],
   weights:{stocks:60,treasuries:30,cash:10},balance:100000,real:false,scenario:4,start:1928,end:2025,highlight:'60/40',log:true};
 const resetInputs={stage:'first',firstCap:2,balance:250000,months:300,current:3.5,index:4,margin:2.5,periodicCap:2,lifetimeCap:5,initial:3.5,floor:0};
@@ -158,12 +159,16 @@ function nav(){
     $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('sovereign','¤')+link('health','◉')+link('catalog','▤')+group('Risk areas',['equity','valuation','stocks','growth','inflation','rates','credit','housing','household'])+group('Explore history',['cpi','gdp','jst','cycles','boomer','history'])+group('Portfolio tools',['portfolio','compare'])+group('Reference',['method']);
     navigationView=state.view;
   }
+  $('#breadcrumb').hidden=state.view==='overview';
   $('#breadcrumb').textContent='Mosaic Income / '+(names[state.view]||'Overview');
   $('#history-control').hidden=['stocks','history','portfolio','compare','method','health','jst','cycles','boomer'].includes(state.view);
   $('#history').value=String(state.years);
   document.title=(names[state.view]||'Overview')+' · Mosaic Income';
 }
-function indicatorAlertPanel(items,showAll=false){
+function watchJump(){
+  return '<button type="button" class="watch-jump" aria-controls="watchlist">Jump to watchlist</button>';
+}
+function indicatorAlerts(items,showAll=false){
   const holds=[],problems=[],watches=[],gaps=[];
   for(const i of items){
     const o=obs(i);
@@ -172,12 +177,11 @@ function indicatorAlertPanel(items,showAll=false){
     else if(o.status==='fresh'&&o.watch==='Watch')watches.push({i,o,detail:i.rule?.[2]||'The published watch condition is active.'});
     else if(o.known_limitation)gaps.push({i,o,detail:o.detail});
   }
-  if(!holds.length&&!problems.length&&!watches.length&&!gaps.length)return '<section class="panel data-alerts" aria-label="Data alerts"><h2>Data warnings</h2><p>No current feed warnings, active watch conditions, or documented comparison gaps in this selection. An untriggered watch is not a guarantee of safety.</p></section>';
   for(const group of [holds,problems,watches,gaps])group.sort((a,b)=>a.i.name.localeCompare(b.i.name));
   function list(rows,kind){
     if(!rows.length)return '';
     return '<ul>'+rows.map(({i,o,detail})=>
-      '<li><strong>'+kind+' · '+esc(i.name)+'</strong> <span class="series-id">'+esc(i.series_id)+' · '+esc(o.observed_at||'Observation unavailable')+'</span><p>'+esc(detail||'Review the source and comparison history.')+'</p><a href="?view='+encodeURIComponent(i.domain)+'&series='+encodeURIComponent(i.series_id)+'">Review '+esc(i.name)+'</a></li>'
+      '<li><strong>'+kind+' · '+esc(i.name)+'</strong> '+(kind==='Active watch'?esc(valueWithUnit(o.value,i.unit))+' ':'')+'<span class="series-id">'+esc(i.series_id)+' · '+esc(o.observed_at||'Observation unavailable')+'</span><p>'+esc(detail||'Review the source and comparison history.')+'</p><a href="?view='+encodeURIComponent(i.domain)+'&series='+encodeURIComponent(i.series_id)+'">Review '+esc(i.name)+'</a></li>'
     ).join('')+'</ul>';
   }
   // A publication hold is a durable coverage warning. Its detail must not
@@ -197,35 +201,95 @@ function indicatorAlertPanel(items,showAll=false){
     const remaining=rows.slice(limit);
     return list(rows.slice(0,limit),kind)+'<details><summary>Show '+count(remaining.length,'more '+label)+'</summary>'+list(remaining,kind)+'</details>';
   }
-  return '<section class="panel data-alerts" aria-label="Data alerts"><h2>'+(problems.length||gaps.length?'Data warnings and active watch conditions':watches.length?'Active watches and source access':'Source access')+'</h2>'+
-    rights+(counts.length?'<p class="caption">'+counts.join(' · ')+'</p>':'')+preview(problems,'Data needs attention','data issue')+
-    list(watches,'Active watch')+preview(gaps,'Known source gap','known gap')+
+  const coverage=[
+    problems.length&&count(problems.length,'reading')+' needing an update',
+    gaps.length&&count(gaps.length,'comparison gap'),
+    holds.length&&count(holds.length,'indicator')+' available at the source only'
+  ].filter(Boolean);
+  const summary='<div class="data-alerts coverage-line'+(problems.length||gaps.length?' needs-update':'')+'">'+
+    '<span>'+esc(coverage.join(' · '))+'</span>'+watchJump()+'</div>';
+  const evaluated=items.some(i=>i.rule&&usable(i)&&['Watch','Not triggered'].includes(obs(i).watch));
+  const watchRows=list(watches,'Active watch')||'<p>'+(evaluated?'No active watches among the readings evaluated.':'No watch conditions could be evaluated in this selection.')+'</p>';
+  const details='<section id="watchlist" class="panel watchlist" aria-label="Data alerts"><h2 tabindex="-1">Watchlist and data notes</h2>'+
+    (counts.length?'<p class="caption">'+counts.join(' · ')+'</p>':'')+watchRows+
+    preview(problems,'Data needs attention','data issue')+preview(gaps,'Known source gap','known gap')+rights+
     (!showAll?'<a href="?view=health">Open Data health</a>':'')+'</section>';
+  return {summary,details};
 }
 
-function riskAnswer(items,isCatalog,lead){
-  if(isCatalog)return 'Explore the indicators behind the site, with each source and limitation available when you need it.';
-  if(items.length&&items.every(i=>publicationHeld(i.series_id)))return 'Daily index and volatility readings are available from the original sources. Current watch status is unknown.';
-  if(lead)return lead.name+' has crossed its watch threshold at '+valueWithUnit(obs(lead).value,lead.unit)+'.';
-  const issues=items.filter(issue);
-  if(issues.length)return issues.length+(issues.length===1?' reading needs':' readings need')+' attention. Check the observation dates below.';
-  if(items.some(i=>publicationHeld(i.series_id))){
-    const evaluated=items.some(i=>!publicationHeld(i.series_id)&&i.rule&&obs(i).status==='fresh');
-    return evaluated?'No watches are active among the available readings. Source-only indicators are excluded.':'No current watch assessment is available for this selection.';
-  }
-  return 'No published watch thresholds are crossed in the latest available readings; this is not a forecast or an all-clear.';
+const highlights=[
+  ['PCEPI','PCE inflation','Year over year','This measures how fast prices are changing for goods and services that households buy.'],
+  ['UNRATE','Unemployment rate','Labor force','This measures the share of the labor force looking for work. Changes in participation can also move the rate.'],
+  ['DGS10','10-year Treasury yield','Annual yield','This yield provides a reference point for longer-term borrowing costs and bond income.'],
+  ['HOUST','Housing starts','Annual rate','This annualized pace includes new single-family homes and multifamily construction.']
+];
+const preferredReading={growth:'UNRATE',inflation:'PCEPI',rates:'DGS10',credit:'NFCI',housing:'HOUST'};
+function usable(i){
+  return i&&!publicationHeld(i.series_id)&&!issue(i)&&!obs(i).known_limitation&&obs(i).status==='fresh'&&Number.isFinite(obs(i).value);
 }
-function latestItemDate(items){return items.map(i=>obs(i).observed_at).filter(Boolean).sort().at(-1)||'';}
-async function overviewMetrics(){
-  const labels={PCEPI:'PCE inflation',UNRATE:'Unemployment rate',DGS10:'10-year Treasury yield',HOUST:'Housing starts'};
-  const values=Object.entries(labels).map(([id,label])=>{
-    const i=catalog.indicators.find(row=>row.series_id===id);
-    if(!i||publicationHeld(id))return '';
-    const o=obs(i);
-    const note=issue(i)?'Reading needs an update':o.known_limitation?'Comparison unavailable':o.watch==='Watch'?'Watch active':'Latest reading';
-    return metric(label,o.value==null?'—':valueWithUnit(o.value,i.unit,id==='HOUST'?0:id==='PCEPI'?2:1),note+' · '+date(o.observed_at));
-  });
-  return '<div class="metrics overview-metrics">'+values.join('')+'</div>';
+function hasComparison(i){
+  const d=i.direction;
+  return usable(i)&&Number.isFinite(d?.change)&&d.current_date===obs(i).observed_at&&Date.parse(d.prior_date)<Date.parse(d.current_date);
+}
+function riskInsight(items){
+  const available=items.filter(usable);
+  const lead=available.find(i=>i.series_id===preferredReading[state.view])||available[0];
+  if(!lead)return answerPanel(items.every(i=>publicationHeld(i.series_id))?
+    'Daily index and volatility readings are available from the original sources. Current watch status is unknown.':
+    'Current readings could not be verified. Historical observations are shown with their dates.');
+  const o=obs(lead);
+  const fact=lead.name+' was '+valueWithUnit(o.value,lead.unit)+'.';
+  const change=hasComparison(lead)?' '+lead.direction.explanation.replace(/\.$/,'')+' ('+readingDate(lead,lead.direction.prior_date)+' to '+readingDate(lead,o.observed_at)+').':'';
+  return answerPanel(fact+change,o.observed_at);
+}
+function highlightValue(i,value){
+  if(!Number.isFinite(value))return '—';
+  if(i.series_id==='HOUST')return fmt(value*1000,0);
+  return fmt(value,i.series_id==='UNRATE'?1:2)+'%';
+}
+function readingDate(i,v){
+  return v&&i.frequency==='monthly'?new Date(v).toLocaleDateString('en-US',{year:'numeric',month:'short',timeZone:'UTC'}):date(v);
+}
+async function overviewBrief(){
+  const choices=highlights.map(([id,label,unit,context])=>({
+    i:catalog.indicators.find(item=>item.series_id===id),label,unit,context
+  })).filter(({i})=>i&&!publicationHeld(i.series_id));
+  if(!choices.length)return notice('Key indicators are unavailable in this snapshot.');
+  const selected=choices.find(({i})=>i.series_id===state.spotlight)||choices.find(({i})=>usable(i))||choices[0];
+  const buttons=choices.map(choice=>{
+    const {i,label,unit}=choice,o=obs(i);
+    const note=usable(i)?unit:o.value==null?'Unavailable':'Historical only';
+    return '<button type="button" data-spotlight="'+esc(i.series_id)+'" aria-pressed="'+(selected===choice)+'" aria-controls="insight">'+
+      '<span>'+esc(label)+'</span><strong>'+esc(highlightValue(i,o.value))+'</strong><small>'+esc(note)+(o.observed_at?' · '+esc(readingDate(i,o.observed_at)):'')+'</small></button>';
+  }).join('');
+  const {i,label,unit,context}=selected,id=i.series_id,o=obs(i),d=i.direction;
+  let heading=label,description=context;
+  if(hasComparison(i)){
+    heading=d.change===0?label+' held steady':d.explanation.replace(/\.$/,'');
+    const magnitude=Math.abs(d.change);
+    const delta=id==='HOUST'?fmt(magnitude*1000,0)+' units':
+      (magnitude<0.005?'less than 0.01':fmt(magnitude,2))+(magnitude===1?' percentage point':' percentage points');
+    description=(d.change===0?'Unchanged':(d.change>0?'Up ':'Down ')+delta)+' from '+readingDate(i,d.prior_date)+' to '+readingDate(i,d.current_date)+'. '+context;
+  }else if(!usable(i)){
+    heading=label+(o.value==null?' is unavailable':' · Historical reading');
+    description=o.detail||'A current comparison is unavailable for this reading.';
+  }
+  let points=[];
+  try{
+    const data=await load('series/'+id);
+    points=clip(data.points||[],state.years);
+  }catch(e){rethrowViewError(e);}
+  const housing=id==='HOUST',suffix=housing?'':'%';
+  const chart=points.some(p=>Number.isFinite(p[id]))?plot([line(points,id,label,'#146b83',{
+    hovertemplate:'%{x|%b %d, %Y}<br>%{y:,.2f}'+(housing?' thousand':suffix)+'<extra></extra>'
+  })],{height:224,margin:{l:48,t:10,r:16,b:32},xaxis:{nticks:5,showgrid:false},
+    yaxis:{nticks:5,ticksuffix:housing?'k':suffix,tickformat:housing?',.0f':'.1f'}},false,true,
+    label+' · '+unit+' · '+heading+'. '+description):empty('No history is available for this period.');
+  return '<section class="overview-brief" aria-label="Key economic indicators">'+
+    '<div class="metrics overview-metrics" role="group" aria-label="Choose an indicator">'+buttons+'</div>'+
+    '<div id="insight"><div class="insight-copy"><div class="eyebrow">What changed</div><h2>'+esc(heading)+'</h2><p>'+esc(description)+'</p>'+
+    '<a href="?view='+i.domain+'&series='+id+'">Explore '+esc(label)+'</a></div>'+
+    '<div class="insight-chart">'+chart+'</div></div></section>';
 }
 async function equityContextCard(){
   let context='';
@@ -241,19 +305,17 @@ async function equityContextCard(){
     '<p class="caption">Daily watches are unavailable. Open the index and volatility data at the source.</p></article>';
 }
 async function overviewCards(){
-  const preferred={equity:'VIXCLS',growth:'UNRATE',inflation:'PCEPI',rates:'DGS10',credit:'NFCI',housing:'HOUST'};
+  const preferred={...preferredReading,growth:'PAYEMS',inflation:'CPILFESL',rates:'T10Y2Y'};
   const cards=await settleViewLoads(Object.entries(catalog.domains).map(async ([id,d])=>{
     const inventory=catalog.indicators.filter(i=>i.domain===id);
     const pool=inventory.filter(i=>!publicationHeld(i.series_id));
     if(id==='equity'&&!pool.length)return equityContextCard();
-    const watched=pool.filter(i=>obs(i).status==='fresh'&&obs(i).watch==='Watch').sort((a,b)=>a.name.localeCompare(b.name));
     const preferredItem=pool.find(i=>i.series_id===preferred[id]);
-    const driver=watched[0]||[preferredItem,...pool].find(i=>i&&obs(i).status==='fresh'&&!issue(i))||preferredItem||pool[0];
+    const driver=[preferredItem,...pool].find(usable)||pool.find(i=>i.series_id===preferredReading[id])||preferredItem||pool[0];
     if(!driver)return '';
-    const o=obs(driver),needs=issue(driver),onWatch=o.status==='fresh'&&o.watch==='Watch';
-    const heldCount=inventory.length-pool.length;
-    const stateLabel=needs?'Needs an update':o.known_limitation?'Comparison unavailable':onWatch?'Watch active':heldCount?'Selected reading':driver.rule?'Within threshold':'No fixed threshold';
-    const stateClass=needs||o.known_limitation?'stale':onWatch?'watch':heldCount?'':'fresh';
+    const o=obs(driver),heldCount=inventory.length-pool.length;
+    const stateLabel=issue(driver)?'Needs an update':o.known_limitation?'Comparison unavailable':'Selected reading';
+    const stateClass=usable(driver)?'':'stale';
     let points=[];
     try{
       const series=await load('series/'+driver.series_id);
@@ -261,10 +323,11 @@ async function overviewCards(){
       if(points.length){const cutoff=new Date(Date.parse(points.at(-1).date));cutoff.setUTCFullYear(cutoff.getUTCFullYear()-3);points=points.filter(p=>Date.parse(p.date)>=cutoff.getTime());}
     }catch(e){rethrowViewError(e);}
     let reading=o.value==null?'—':valueWithUnit(o.value,driver.unit,1);
-    let note=date(o.observed_at)+' · '+driver.name;
+    let note=readingDate(driver,o.observed_at);
     let level=null;
     if(driver.series_id==='SP500'){try{level=latestSP500Level(await load('series/SP500'));}catch(e){rethrowViewError(e);}reading=level?fmt(level.SP500,0)+' index points':'Index level unavailable';note=(o.value==null?'12-month change unavailable':fmt(o.value,1)+'% change over 12 months')+' · '+date(level?.date||o.observed_at);}
-    const chart=points.length?plot([line(points,driver.series_id,driver.series_id==='SP500'?'12-month growth':driver.name,onWatch?'#b36d25':'#4f88a5')],{title:{text:driver.series_id==='SP500'?'S&P 500 growth over 12 months':driver.name+' recent history'},height:112,showlegend:false,margin:{t:2,r:4,b:3,l:4},hovermode:'x',xaxis:{autorange:true,showticklabels:false,showgrid:false,zeroline:false},yaxis:{showticklabels:false,showgrid:false,zeroline:false}},true,true,null,driver.series_id):'<p class="caption">History is unavailable.</p>';
+    const chartName=(driver.series_id==='SP500'?'S&P 500 growth over 12 months':driver.name)+' · recent history through '+note;
+    const chart=points.length?plot([line(points,driver.series_id,driver.series_id==='SP500'?'12-month growth':driver.name,'#4f88a5')],{height:112,showlegend:false,margin:{t:2,r:4,b:3,l:4},hovermode:'x',xaxis:{autorange:true,showticklabels:false,showgrid:false,zeroline:false},yaxis:{showticklabels:false,showgrid:false,zeroline:false}},true,true,chartName,driver.series_id):'<p class="caption">History is unavailable.</p>';
     return '<article class="domain-card"><div class="domain-card-top"><h3><a href="?view='+id+'">'+esc(d[0])+'</a></h3><span class="badge '+stateClass+'">'+stateLabel+'</span></div><p class="domain-driver">'+esc(driver.name)+'</p><strong class="domain-reading">'+esc(reading)+'</strong><p class="domain-note">'+esc(note)+'</p>'+(heldCount?'<p class="caption">'+pool.length+' of '+inventory.length+' series tracked here · '+heldCount+' at source only</p>':'')+referenceRateNotices([driver.series_id],points.length>0)+chart+'</article>';
   }));
   return '<div class="domain-cards">'+cards.join('')+'</div>';
@@ -272,11 +335,11 @@ async function overviewCards(){
 async function domainMetrics(items){
   let sp500Level=null;
   if(!publicationHeld('SP500')&&items.some(i=>i.series_id==='SP500')){try{sp500Level=latestSP500Level(await load('series/SP500'));}catch(e){rethrowViewError(e);}}
-  const ranked=items.filter(i=>!publicationHeld(i.series_id)).sort((a,b)=>(obs(b).watch==='Watch')-(obs(a).watch==='Watch')||(obs(b).status==='fresh')-(obs(a).status==='fresh')).slice(0,4);
+  const ranked=items.filter(i=>!publicationHeld(i.series_id)).sort((a,b)=>Number(usable(b))-Number(usable(a))).slice(0,4);
   if(!ranked.length)return '';
   return '<div class="metrics">'+ranked.map(i=>{const o=obs(i);
     if(i.series_id==='SP500')return metric('S&P 500 index level',sp500Level?fmt(sp500Level.SP500,0):'—',(sp500Level?'Index points':'Index level unavailable')+(o.value==null?' · 12-month change unavailable':' · '+fmt(o.value,1)+'% change over 12 months')+' · '+date(sp500Level?.date||o.observed_at));
-    const note=(o.watch==='Watch'?'Watch threshold crossed':o.status==='fresh'?(i.direction?.explanation||'Latest available reading'):'Needs an update')+' · '+date(o.observed_at);
+    const note=(o.status==='fresh'?(i.direction?.explanation||'Latest available reading'):'Needs an update')+' · '+date(o.observed_at);
     return metric(i.name,o.value==null?'—':valueWithUnit(o.value,i.unit,1),note);
   }).join('')+'</div>';
 }
@@ -491,15 +554,15 @@ async function riskView(){
     if(linkedSeries)history.replaceState({},'',routeSearch(state));
   }
   const selected=items.find(i=>i.series_id===state.series);
-  let html=intro(isCatalog?'THE DATA BEHIND THE PICTURE':domain?'CURRENT CONDITIONS':'THE BIG PICTURE',
-    isCatalog?'Every indicator, with its source.':domain?'What is changing in '+domain[0].toLowerCase()+'?':'What stands out in the latest market data?',
-    isCatalog?'Find the measures, definitions, and source links behind Mosaic Income.':domain?domain[1]:'The readings that matter first, with detailed source and rule notes below.',isCatalog?'77 public-data indicators':'Six connected perspectives');
-  const summaryItems=domain||isCatalog?all:catalog.indicators;
+  const isOverview=!domain&&!isCatalog;
+  let html=isOverview?'<h1 class="overview-title">Market overview</h1>':
+    isCatalog?intro('THE DATA BEHIND THE PICTURE','Every indicator, with its source.','Find the measures, definitions, and source links behind Mosaic Income.','77 public-data indicators'):
+    intro('CURRENT CONDITIONS','What is changing in '+domain[0].toLowerCase()+'?',domain[1]);
   if(unresolvedLink)html+=notice('The linked indicator is not available in this view. Select another indicator below.');
-  const lead=isCatalog?null:summaryItems.filter(i=>obs(i).status==='fresh'&&obs(i).watch==='Watch')
-    .sort((a,b)=>a.name.localeCompare(b.name))[0];
-  html+=answerPanel(riskAnswer(summaryItems,isCatalog,lead),lead?obs(lead).observed_at:latestItemDate(summaryItems));
-  html+=indicatorAlertPanel(domain||isCatalog?all:catalog.indicators);
+  const alerts=indicatorAlerts(isOverview?catalog.indicators:all);
+  html+=alerts.summary;
+  if(isOverview)html+=await overviewBrief()+'<h2>Across the economy</h2>'+await overviewCards();
+  if(domain)html+=riskInsight(all)+referenceRateNotices(all.map(i=>i.series_id))+await domainMetrics(all);
   if(domain)html+=notice(domain[2],true);
   if(state.view==='rates'&&catalog.treasury_curve_schema===1)html+=await treasuryCurvePanel();
   if(state.view==='inflation')html+=await inflationCompensationPanel();
@@ -509,10 +572,7 @@ async function riskView(){
   if(state.view==='equity'&&catalog.wdi_equity_size_schema===1)html+=await equitySizePanel();
   if(state.view==='rates')html+=await treasuryHistoryPanel()+await treasuryRegimesPanel();
   if(state.view==='rates')html+=await longTreasurySpreadPanel();
-  if(!domain&&!isCatalog)html+=await overviewMetrics();
-  else if(domain)html+=referenceRateNotices(all.map(i=>i.series_id))+await domainMetrics(all);
   if(state.view==='equity')html+='<p><a href="?view=valuation">Explore corporate valuation and leverage</a> · <a href="?view=stocks">Explore selected Taiwan-listed stock valuations</a></p>';
-  if(!domain&&!isCatalog)html+=await overviewCards();
   if(isCatalog)html+=referenceRateNotices(all.map(i=>i.series_id));
   html+=`<section class="panel"><div class="panel-heading"><div><h2>${isCatalog?'Indicator catalog':domain?'Domain indicators':'At a glance'}</h2><p class="caption">Select an indicator to explore its history and interpretation.</p></div>${download('Export readings',observationRows(all),'mosaic-observations.csv')}</div><div class="toolbar"><input type="search" id="search" placeholder="Search indicators or series IDs" aria-label="Search indicators" value="${esc(state.search)}"><label><input type="checkbox" id="details" ${state.details?'checked':''}> Detailed columns</label></div><div class="toolbar filters">${['All','Fresh','Needs attention','Known gaps','Watch',...(hasSources?['Source links']:[])].map(v=>`<button data-filter="${v}" class="${state.filter===v?'active':''}" aria-pressed="${state.filter===v}">${v==='Fresh'?'Up to date':v==='All'&&!includeSources&&hasSources?'Tracked':v}</button>`).join('')}</div>`;
   let sp500Level=null;
@@ -526,7 +586,7 @@ async function riskView(){
   html+=`<p class="caption" style="margin:14px 0 0">Values describe economic conditions. An untriggered watch is not an all-clear. Observation dates are reference periods, not publication dates.</p></section>`;
   if(selected)html+=await indicatorDetail(selected);
   if(isCatalog)html+=`<section class="panel source-notes"><h2>Definitions you can inspect</h2><p>Official series come from public agencies or Federal Reserve banks. Third-party series have their own licensing and history limits. Free access does not imply unrestricted redistribution.</p>${download('Export complete definitions',catalog.indicators.map(i=>({Series:i.series_id,Indicator:i.name,Domain:catalog.domains[i.domain][0],Frequency:i.frequency,Unit:i.unit,'Raw unit':i.raw_unit,Transformation:i.transform,Source:i.source_url,Class:i.reliability,Rising:i.guide.rising,Falling:i.guide.falling,Caution:i.guide.caution,Rule:i.rule})),'mosaic-catalog.csv')}</section>`;
-  return html;
+  return html+alerts.details;
 }
 async function indicatorDetail(i){
   if(publicationHeld(i.series_id)){
@@ -536,7 +596,7 @@ async function indicatorDetail(i){
   }
   const data=await load(`series/${i.series_id}`),points=clip(data.points,state.years),o=obs(i),e=estimate(i),fresh=o.status==='fresh',isSP500=i.series_id==='SP500',sp500Level=isSP500?latestSP500Level(data):null;
   const threshold=i.rule?[{type:'line',xref:'paper',x0:0,x1:1,y0:i.rule[1],y1:i.rule[1],line:{color:'#c38b37',dash:'dot',width:1.5}}]:[];
-  const chartFinding=isSP500?'S&P 500 growth over 12 months'+(fresh&&i.direction.label==='Falling'?' slowed':fresh&&i.direction.label==='Rising'?' strengthened':''):o.status!=='fresh'?i.name+' history · '+o.status:o.watch==='Watch'?i.name+' is outside its watch condition':i.rule?i.name+' remains within its watch range':i.name+' · latest reading '+valueWithUnit(o.value??e?.value,i.unit);
+  const chartFinding=isSP500?'S&P 500 growth over 12 months'+(fresh&&i.direction.label==='Falling'?' slowed':fresh&&i.direction.label==='Rising'?' strengthened':''):o.status!=='fresh'?i.name+' history · '+o.status:o.watch==='Watch'?i.name+' · watch active':i.rule&&o.watch==='Not triggered'?i.name+' · watch inactive':i.name+' · latest reading '+valueWithUnit(o.value??e?.value,i.unit);
   return `<section class="panel" id="indicator-detail"><div class="panel-heading"><div><div class="eyebrow">INDICATOR DETAIL</div><h2 tabindex="-1">${esc(i.name)}</h2><p class="caption">${esc(i.series_id)} · ${esc(i.frequency)} · ${esc(i.provenance)}</p></div>${download('Download history',points,`${i.series_id}-history.csv`,i.series_id)}</div>${i.series_id==='DGS30'?notice(DGS30_COVERAGE_WARNING):''}${e?notice('An unofficial estimate is available using the BLS-described geometric mean for the missing October 2025 index. Watch and direction remain unavailable.',true):''}${!fresh?notice(o.detail):o.watch==='Watch'?notice(o.detail):''}${referenceRateNotices([i.series_id],points.some(p=>p[i.series_id]!=null))}<div class="grid-two"><div>${points.some(p=>p[i.series_id]!=null)?plot([line(points,i.series_id,isSP500?'12-month growth':i.name)],{title:{text:chartFinding},yaxis:{title:{text:i.unit}},shapes:threshold},false,true,null,i.series_id):empty('No usable observations in this history window. Missing data is never replaced with a signal.')}<p class="caption">${points.length?`Displayed coverage: ${date(points[0].date)} – ${date(points.at(-1).date)}. `:''}${i.rule?`Dotted line: watch reference at ${esc(i.rule[1])} ${esc(i.unit)}.`:'No fixed warning threshold is assigned.'}</p></div><div><div class="reading">${isSP500?(sp500Level?fmt(sp500Level.SP500,0):'—'):fmt(o.value??e?.value)}</div>${e?'<p class="caption">Unofficial estimate · seasonally adjusted · BLS-described method</p>':''}<div class="reading-unit">${esc(isSP500?'index points':i.unit)} · ${date(isSP500?(sp500Level?.date||o.observed_at):o.observed_at)}</div>${isSP500&&o.value!=null?`<p class="caption">12-month growth: ${fmt(o.value,1)}%.</p>`:''}<span class="badge ${esc(o.status)}">${esc(statusLabel(o.status))}</span><div class="guidance"><strong>${esc(movement(i))}</strong><p>${esc(fresh?i.direction.explanation:'Direction is withheld while current data quality is unverified.')}</p>${fresh&&i.direction.change!=null?`<span class="caption">${fmt(i.direction.change)} ${esc(i.unit.includes('%')?'percentage points':i.unit)} · ${esc(i.direction.prior_date)} to ${esc(i.direction.current_date)}</span>`:''}</div><dl class="detail-meta"><div><dt>Observation age</dt><dd>${o.age_days==null?'Unknown':`${o.age_days} days`}</dd></div><div><dt>Source class</dt><dd>${esc(i.reliability)}</dd></div><div><dt>Retrieved</dt><dd>${date(i.retrieved)}</dd></div><div><dt>Publication / age budget</dt><dd>${i.timing.deadline?esc(i.timing.deadline):`${i.max_age_days} days`}</dd></div></dl><a href="${esc(i.source_url)}" target="_blank" rel="noopener noreferrer">View source & definition</a>${e?`<p class="caption">Estimated October 2025 index: √(${fmt(e.base.previous_value,3)} × ${fmt(e.base.next_value,3)}) = ${fmt(e.base.value,3)}. This history chart and its download retain observed data only. <a href="${esc(e.source)}" target="_blank" rel="noopener noreferrer">BLS approximation method</a></p>`:''}</div></div><details><summary>Rules, sources and interpretation</summary><div class="grid-equal source-notes"><div><strong>If rising</strong><p>${esc(i.guide.rising)}.</p><strong>If falling</strong><p>${esc(i.guide.falling)}.</p></div><div><strong>Use with care</strong><p>${esc(i.guide.caution)}</p>${i.rule?`<p>Watch condition: unrounded value ${i.rule[0]==='gt'?'greater than':'less than'} ${esc(i.rule[1])} ${esc(i.unit)}.</p><a href="${esc(i.rule_source[1])}" target="_blank" rel="noopener noreferrer">${esc(i.rule_source[0])}</a><p>${esc(i.rule_source[2])}</p>`:''}</div></div>${i.error?notice(i.error):''}${i.warnings.map(v=>notice(v)).join('')}</details></section>`;
 }
 
@@ -787,15 +847,17 @@ async function healthView(){
   if(catalog.wdi_equity_size_schema===1)researchHealth+=await equitySizePanel(true);
   if(catalog.commodity_inventory_schema===1)researchHealth+=await inventoryPanel(true);
   if(catalog.real_dollar_schema===1)researchHealth+=await realDollarPanel(true);
+  const alerts=indicatorAlerts(catalog.indicators,true);
   return intro('DATA HEALTH','Know when the picture is complete.','See warnings first, then review source age, feed availability, known gaps, and published snapshot coverage.')+
     (expiry(catalog)?notice('This snapshot has expired. Current watch and direction assessments are withheld until a successful update is published.'): '')+
-    indicatorAlertPanel(catalog.indicators,true)+
+    alerts.summary+
     macroHealth+researchHealth+
     (!expiry(catalog)?notice(`Published ${date(catalog.generated)}. Current-data verification expires ${new Date(catalog.expires).toLocaleString()}.`,true):'')+
     `<div class="metrics">${metric('Feeds verified',`${verified.length} / ${tracked.length}`,`${catalog.indicators.length-tracked.length} source-only series excluded from ${catalog.indicators.length} total`)}${metric('Up-to-date readings',fresh.length,'Within each measure’s update window')}${metric('Needs attention',attention.length,'Feed or observation quality issues')}${metric('Documented gaps',gaps.length,'Missing comparisons remain unavailable')}</div>`+
     referenceRateNotices(referenceRateIds)+
     `<section class="panel"><h2>Items needing attention</h2>${attention.length?table(attention.map(i=>({Indicator:i.name,Series:i.series_id,Status:obs(i).status,Observation:obs(i).observed_at,Deadline:i.timing.deadline||`${i.max_age_days} days`,Reason:i.error||obs(i).detail}))):empty('No feed or observation quality issues in this snapshot.')}<div class="download-row">${download('Download data health',observationRows(catalog.indicators),'mosaic-data-health.csv')}</div></section>`+
     `<section class="panel"><h2>Known source limitations</h2>${gaps.length?table(gaps.map(i=>({Indicator:i.name,Observation:obs(i).observed_at,Explanation:obs(i).detail}))):empty('No documented comparison gaps in this snapshot.')}<p class="caption">Known gaps are tracked separately from unexpected failures. Refreshing cannot reconstruct observations the source never collected. Labeled CPI approximations are available using the BLS-described method; the official source gap remains recorded here.</p></section>`+
+    alerts.details+
     `<details class="panel"><summary><strong>How freshness is assessed</strong></summary><p>Daily, weekly, monthly, and quarterly observations have different age budgets. Selected series use publication schedules and a grace period. A successful retrieval can still contain a stale observation or an unavailable comparison.</p><p>The entire snapshot expires after 36 hours. A passing data check does not forecast market outcomes, establish cybersecurity, or prove that alert delivery is active.</p></details>`;
 }
 
@@ -959,19 +1021,6 @@ function macroSignalCard(s){
   const cls=s.id==='us_tic_country_holdings'&&s.data_status!=='current'?'stale':s.status==='watch'?'watch':['no signal','context'].includes(s.status)?'fresh':'stale';
   return '<article class="macro-signal-card" data-signal-id="'+esc(s.id)+'"><div class="macro-signal-top"><h3>'+esc(s.name)+'</h3><span class="badge '+cls+'">'+status+'</span></div><strong>'+esc(macroReading(s))+'</strong><p class="caption">Observed '+esc(s.observed_at||'date unavailable')+' · '+esc(s.id?.startsWith('chokepoint')?'source permission unverified':s.data_status==='current'?'source current':'source needs an update')+'</p><details><summary>Watch rule and limits</summary><p>'+esc(s.rule||'Context only; no alert threshold is assigned.')+'</p>'+(s.rule_type?'<p class="caption">'+esc(s.rule_type)+'</p>':'')+'</details></article>';
 }
-function macroFinding(signals,sourceAlerts){
-  const active=signals.filter(s=>s.status==='watch');
-  const currency=active.filter(s=>s.change_90d_pct!=null).sort((a,b)=>Math.abs(b.change_90d_pct)-Math.abs(a.change_90d_pct))[0];
-  const route=active.filter(s=>s.id&&s.id.startsWith('chokepoint')).sort((a,b)=>(b.below_baseline_pct||0)-(a.below_baseline_pct||0))[0];
-  const climate=active.find(s=>s.id==='global_surface_air_temperature');
-  const pieces=[];
-  if(currency)pieces.push(currency.name+' moved '+fmt(currency.change_90d_pct,1)+'% in 90 days');
-  if(route)pieces.push(route.name+' averaged '+fmt(route.seven_day_average,0)+' transits a day, '+fmt(route.below_baseline_pct,1)+'% below its same-week reference');
-  if(climate)pieces.push('the global temperature anomaly reached '+fmt(climate.seven_day_mean_anomaly_c,2)+' °C');
-  if(pieces.length)return pieces.join('; ')+'.';
-  if(sourceAlerts.length)return 'Some source readings need an update, so the full macro picture is incomplete.';
-  return 'No published macro watch thresholds are crossed in the latest readings; that is not a forecast or an all-clear.';
-}
 function directLine(points,key,label,color){
   return {...line(points,key,label,color),mode:'lines+text',text:points.map((p,i)=>i===points.length-1?label:''),textposition:'middle right',textfont:{size:11,color:color}};
 }
@@ -1024,46 +1073,41 @@ async function macroWatchView(){
   });
   const freshById=new Map(sources.map(s=>[s.id,s.status]));
   const signals=[...(data.watches?.currencies||[]),...(data.watches?.shipping||[]),...(data.watches?.climate||[]),...(data.watches?.sovereign_debt||[]),...(data.watches?.capital_flows||[]),...(data.watches?.trade||[])].map(s=>{const sourceStatus=freshById.get(s.source_id)||'unavailable';const fresh=sourceStatus==='current';return {...s,data_status:sourceStatus,status:s.status==='context'?'context':fresh&&['watch','no signal'].includes(s.status)?s.status:'not evaluated'};});
-  const current=sources.filter(s=>s.status==='current').length, attention=signals.filter(s=>s.status==='watch').length;
+  const current=sources.filter(s=>s.status==='current').length;
   const statText=s=>s.status==='current'?'Current':s.status==='late'?'Late':s.status==='invalid'?'Invalid metadata':s.status==='expected_release_missing'?'Expected ECB fixing missing':s.status==='snapshot_behind'?'Snapshot behind ECB deadline':'Unavailable';
   const publicationLabel=status=>status==='expected_release_missing'?'Expected fixing missing':status==='snapshot_behind'?'Snapshot predates deadline':status;
-  const statusBadge=s=>`<span class="badge ${s.status==='watch'?'watch':['no signal','context','current'].includes(s.status)?'fresh':'stale'}">${esc(s.status)}</span>`;
-  let html=intro('GLOBAL CONDITIONS','What global pressures stand out today?','Currency moves, shipping activity, global temperature, and U.S. financial context. Current signals appear first; source details are available below.');
-  const latestMacroDate=signals.map(s=>s.observed_at).filter(Boolean).sort().at(-1)||sources.map(s=>s.latest_observation).filter(Boolean).sort().at(-1);
+  let html=intro('GLOBAL CONDITIONS','What global pressures stand out today?','Currency moves, shipping activity, global temperature, and U.S. financial context. See the latest readings and trends. The watchlist and source details follow the charts.');
   html+=portwatchNotice();
-  html+=answerPanel(macroFinding(signals,sources.filter(macroIssue)),latestMacroDate);
   if(catalog.mode==='offline')html+=notice('This preview has no live global readings. Watch signals appear after a scheduled update.',false);
   if(snapshotExpired)html+=notice('The published data snapshot is out of date. Current watch signals are withheld until the next successful update.',false);
   const sourceAlerts=sources.filter(macroIssue).sort((a,b)=>({unavailable:0,invalid:1,late:2,expected_release_missing:3,snapshot_behind:4}[a.status]??5)-({unavailable:0,invalid:1,late:2,expected_release_missing:3,snapshot_behind:4}[b.status]??5));
-  const watchAlerts=signals.filter(s=>s.status==='watch');
-  if(sourceAlerts.length||watchAlerts.length){
-    html+='<section class="panel data-alerts" aria-label="Global data alerts"><h2>Data warnings first</h2><ul>'+
-      sourceAlerts.map(s=>'<li><strong>'+esc(statText(s))+' · '+esc(s.name)+'</strong><p>Latest observation: '+esc(s.latest_observation||'Unavailable')+' · last seen '+(s.age_days==null?'at unknown age':s.age_days+' days ago')+' · review after '+esc(String(s.freshness_budget_days))+' days without an update. '+esc(s.note||'Check the source and publication status.')+'</p></li>').join('')+
-      watchAlerts.map(s=>'<li><strong>Active watch · '+esc(s.name)+'</strong><p>'+esc(macroReading(s))+' · '+esc(s.observed_at||'observation date unavailable')+'.</p></li>').join('')+
-      '</ul></section>';
-  }else html+='<section class="panel data-alerts" aria-label="Global data alerts"><h2>Data warnings</h2><p>No additional warnings among listed sources; shipping remains paused.</p></section>';
-  const missingTrade=['exports','imports'].filter(kind=>freshById.get('trade:'+kind)==='unavailable'&&!data.series?.trade?.[kind]?.length);
-  html+=archivedReadings(missingTrade.map(kind=>kind==='exports'?'BOPTEXP':'BOPTIMP'));
-  if(catalog.real_dollar_schema===1)html+=await realDollarPanel();
-  const currencyWatches=signals.filter(s=>s.change_90d_pct!=null);
-  const largestCurrency=[...currencyWatches].sort((a,b)=>Math.abs(b.change_90d_pct)-Math.abs(a.change_90d_pct))[0];
-  const routeWatches=signals.filter(s=>s.id&&s.id.startsWith('chokepoint')&&s.below_baseline_pct!=null);
+  const warnings=new Map();
+  for(const source of sourceAlerts){
+    const key=statText(source);
+    warnings.set(key,(warnings.get(key)||0)+1);
+  }
+  const coverage=[...warnings].map(([label,n])=>label+' ('+n+')').join(' · ');
+  html+='<div role="region" aria-label="Global data alerts" class="coverage-line'+(coverage?' needs-update':'')+'"><span>'+esc(coverage)+'</span>'+watchJump()+'</div>';
+  const rankedCurrencies=signals.filter(s=>s.data_status==='current'&&Number.isFinite(s.change_90d_pct));
+  const largestCurrency=[...rankedCurrencies].sort((a,b)=>Math.abs(b.change_90d_pct)-Math.abs(a.change_90d_pct))[0];
+  const routeWatches=signals.filter(s=>s.data_status==='current'&&s.id&&s.id.startsWith('chokepoint')&&s.below_baseline_pct!=null);
   const largestRoute=[...routeWatches].sort((a,b)=>b.below_baseline_pct-a.below_baseline_pct)[0];
-  const climateSignal=signals.find(s=>s.id==='global_surface_air_temperature');
-  html+='<div class="metrics">'+
+  const climateSignal=signals.find(s=>s.id==='global_surface_air_temperature'&&s.data_status==='current'&&Number.isFinite(s.seven_day_mean_anomaly_c));
+  const finding=largestCurrency?largestCurrency.name+' moved '+fmt(largestCurrency.change_90d_pct,1)+'% over 90 days.':
+    climateSignal?'The seven-day global temperature anomaly was '+fmt(climateSignal.seven_day_mean_anomaly_c,2)+' °C relative to the 1991–2020 average.':
+    'Current currency and temperature comparisons are unavailable. Check the observation dates on the historical charts.';
+  html+=answerPanel(finding,largestCurrency?.observed_at||climateSignal?.observed_at);
+  html+='<div class="metrics macro-highlights">'+
     metric('Largest 90-day currency move',largestCurrency?fmt(largestCurrency.change_90d_pct,1)+'%':'—',largestCurrency?largestCurrency.name+' · '+date(largestCurrency.observed_at):'No current move')+
     (largestRoute?metric('Largest shipping gap',fmt(largestRoute.below_baseline_pct,1)+'% below',largestRoute.name+' · same-week reference'):
       metric('Current sources',current+' / '+sources.length,'Includes paused routes in the total'))+
     metric('Global temperature anomaly',climateSignal?fmt(climateSignal.seven_day_mean_anomaly_c,2)+' °C':'—',climateSignal?date(climateSignal.observed_at)+' · global 7-day mean':'No current reading')+
-    metric('Active watch signals',attention,'Exploratory thresholds; not crisis probabilities')+'</div>'+
+    '</div>'+
     '<p class="status-line">Source calendars and area-by-area data checks are in <a href="?view=health">Data health</a>.</p>';
-  const visibleSignals=signals.filter(s=>s.status==='watch'||s.status==='context');
-  html+='<section class="panel"><div class="panel-heading"><div><h2>Current signals</h2><p class="caption">Magnitudes and observation dates come first. Each rule and limitation is available when needed.</p></div>'+download('Export watch signals',signals.map(s=>({Area:s.id,Name:s.name,Status:s.status,'Data status':s.data_status,Observation:s.observed_at,Rule:s.rule,Notes:s.id?.startsWith('chokepoint')?PORTWATCH_REASON:null})), 'mosaic-macro-watch.csv')+'</div>';
-  html+=visibleSignals.length?'<div class="macro-signal-grid">'+visibleSignals.map(macroSignalCard).join('')+'</div>':empty('No active watch signals or context readings are available.');
-  html+='<details class="all-signals"><summary>See all watch areas and rules ('+signals.length+')</summary><div class="macro-signal-grid">'+signals.map(macroSignalCard).join('')+'</div></details><p class="caption">'+esc(data.method_note||'')+'</p></section>';
-  const rankedCurrencies=currencyWatches.filter(s=>s.data_status==='current');
-  const currencyLeader=rankedCurrencies.slice().sort((a,b)=>Math.abs(b.change_90d_pct)-Math.abs(a.change_90d_pct))[0];
-  const currencyHeadline=currencyLeader?currencyLeader.name+' moved '+fmt(currencyLeader.change_90d_pct,1)+'% over 90 days.':'No current currency move crosses its watch threshold.';
+  const missingTrade=['exports','imports'].filter(kind=>freshById.get('trade:'+kind)==='unavailable'&&!data.series?.trade?.[kind]?.length);
+  html+=archivedReadings(missingTrade.map(kind=>kind==='exports'?'BOPTEXP':'BOPTIMP'));
+  if(catalog.real_dollar_schema===1)html+=await realDollarPanel();
+  const currencyHeadline='Currency moves against the U.S. dollar';
   if(rankedCurrencies.length)html+='<section class="panel"><h2>'+esc(currencyHeadline)+'</h2><p class="caption">Ranked 30- and 90-day ECB reference-rate changes against the U.S. dollar. Dashed lines show each horizon’s watch limit: 4% over 30 days and 8% over 90 days. These are reference rates, not live FX prices.</p><div class="grid-equal">'+[30,90].map(horizon=>{
     const key='change_'+horizon+'d_pct',limit=horizon===30?4:8,ranked=rankedCurrencies.filter(s=>s[key]!=null).sort((a,b)=>Math.abs(b[key])-Math.abs(a[key])).slice(0,10).reverse();
     const labels=ranked.map(s=>s.name),vals=ranked.map(s=>s[key]);
@@ -1083,10 +1127,8 @@ async function macroWatchView(){
     const graph=plot([line(points,'value',signal.name||id,'#315e8e')],{title:{text:finding},height:230,margin:{t:12,r:14,b:45,l:62},hovermode:'x unified',xaxis:{autorange:true,type:'date',title:{text:'Date'},automargin:true},yaxis:{title:{text:'Transits per day'},automargin:true},shapes},true);
     return '<article class="shipping-card"><h3>'+esc(finding)+'</h3><p class="caption">Dashed line: watch limit · dotted line: same-week average.</p>'+graph+'</article>';
   }).join('')+'</div></section>';
-  const patterns=data.watches?.shipping_patterns||[];
-  if(patterns.length)html+='<section class="panel"><h2>Shipping rerouting assessment paused</h2><p class="caption">No rerouting inference is evaluated while acquisition and publication are paused.</p><div class="macro-signal-grid">'+patterns.map(p=>'<article class="macro-signal-card"><div class="macro-signal-top"><h3>'+esc(p.name)+'</h3><span class="badge">'+esc(p.status)+'</span></div><p>'+esc(p.rule)+'</p></article>').join('')+'</div></section>';
   const climatePoints=Array.isArray(data.series?.climate)?data.series.climate:[];
-  if(climatePoints.length)html+=`<section class="panel"><h2>${climateSignal?.status==='watch'?'Global temperature anomaly is unusually high':'Global temperature anomaly stays within its seasonal range'}</h2><p class="caption">Daily global anomaly versus the 1991–2020 reference period. A dashed threshold appears when the source publishes a numeric seasonal cutoff; otherwise use the watch rule above. This global indicator does not measure local insured exposure.</p>${plot([line(climatePoints,'value','Daily anomaly','#bd6379')],{xaxis:{autorange:true,type:'date',automargin:true},yaxis:{title:{text:'Degrees Celsius vs 1991–2020'},automargin:true},shapes:Number.isFinite(climateSignal?.seasonal_95th_percentile_c)?[{type:'line',xref:'paper',x0:0,x1:1,y0:climateSignal.seasonal_95th_percentile_c,y1:climateSignal.seasonal_95th_percentile_c,line:{color:'#b36d25',dash:'dash',width:2}}]:[]})}</section>`;
+  if(climatePoints.length)html+=`<section class="panel"><h2>${climateSignal?.status==='watch'?'Global temperature anomaly is unusually high':climateSignal?.status==='no signal'?'Global temperature anomaly stays within its seasonal range':'Global temperature anomaly history'}</h2><p class="caption">Daily global anomaly versus the 1991–2020 reference period. A dashed threshold appears when the source publishes a numeric seasonal cutoff; otherwise see the watchlist below. This global indicator does not measure local insured exposure.</p>${plot([line(climatePoints,'value','Daily anomaly','#bd6379')],{xaxis:{autorange:true,type:'date',automargin:true},yaxis:{title:{text:'Degrees Celsius vs 1991–2020'},automargin:true},shapes:Number.isFinite(climateSignal?.seasonal_95th_percentile_c)?[{type:'line',xref:'paper',x0:0,x1:1,y0:climateSignal.seasonal_95th_percentile_c,y1:climateSignal.seasonal_95th_percentile_c,line:{color:'#b36d25',dash:'dash',width:2}}]:[]})}</section>`;
   const holdings=signals.find(s=>s.id==='us_tic_country_holdings');
   const holdingsPoints=Array.isArray(data.series?.treasury_holdings)?data.series.treasury_holdings:[];
   const holdingsLatest=holdingsPoints.at(-1);
@@ -1116,6 +1158,15 @@ async function macroWatchView(){
   const tradeTitle=tradeHeading(data.series?.trade,sources);
   if(tradeEntries.length)html+=`<section class="panel"><h2>${esc(tradeTitle)}</h2><p class="caption">Monthly seasonally adjusted balance-of-payments exports and imports, distributed by FRED from BEA. This is U.S. trade data, not global trade coverage.</p>${plot(tradeEntries.map(([kind,points],n)=>line(points.map(p=>({date:p.date,value:p.value_millions/1000})),'value',kind==='exports'?'Exports':'Imports',palette[n%palette.length],{mode:'lines+text',text:points.map((p,i)=>i===points.length-1?' '+(kind==='exports'?'Exports':'Imports'):''),textposition:'middle right'})) ,{xaxis:{autorange:true,type:'date',automargin:true},yaxis:{title:{text:'Billions of U.S. dollars'},automargin:true}})}</section>`;
   html+='</details>';
+  const visibleSignals=signals.filter(s=>s.status==='watch'||s.status==='context')
+    .sort((a,b)=>Number(b.status==='watch')-Number(a.status==='watch'));
+  html+='<section id="watchlist" class="panel watchlist"><div class="panel-heading"><div><div class="eyebrow">Watchlist</div><h2 tabindex="-1">Current signals</h2><p class="caption">These are exploratory indicators. Expand the list for thresholds and source limitations.</p></div>'+download('Export watch signals',signals.map(s=>({Area:s.id,Name:s.name,Status:s.status,'Data status':s.data_status,Observation:s.observed_at,Rule:s.rule,Notes:s.id?.startsWith('chokepoint')?PORTWATCH_REASON:null})), 'mosaic-macro-watch.csv')+'</div>';
+  html+=visibleSignals.length?'<div class="macro-signal-grid">'+visibleSignals.map(macroSignalCard).join('')+'</div>':empty('No active watch signals or context readings are available.');
+  html+='<details class="all-signals"><summary>See all watch areas and rules ('+signals.length+')</summary><div class="macro-signal-grid">'+signals.map(macroSignalCard).join('')+'</div></details><p class="caption">'+esc(data.method_note||'')+'</p></section>';
+  if(sourceAlerts.length)html+='<details class="panel"><summary>Sources needing an update ('+sourceAlerts.length+')</summary><ul>'+
+    sourceAlerts.map(s=>'<li><strong>'+esc(statText(s))+' · '+esc(s.name)+'</strong><p>Last observation '+esc(s.latest_observation||'unavailable')+' · '+esc(s.note||'Check the source and publication status.')+'</p></li>').join('')+'</ul></details>';
+  const patterns=data.watches?.shipping_patterns||[];
+  if(patterns.length)html+='<section class="panel"><h2>Shipping rerouting assessment paused</h2><p class="caption">No rerouting inference is evaluated while acquisition and publication are paused.</p><div class="macro-signal-grid">'+patterns.map(p=>'<article class="macro-signal-card"><div class="macro-signal-top"><h3>'+esc(p.name)+'</h3><span class="badge">'+esc(p.status)+'</span></div><p>'+esc(p.rule)+'</p></article>').join('')+'</div></section>';
   html+=`<section class="panel"><details><summary><strong>Source freshness</strong></summary><p class="caption">Observation age, retrieval, and publication coverage are separate. ECB fixings are expected around 16:00 Frankfurt time on TARGET working days, excluding weekends and TARGET closures; Mosaic allows two additional hours. A snapshot predating the latest deadline cannot establish whether the publisher released that fixing. A previously confirmed missing fixing remains missing until a newer observation clears it; its confirmed date is shown separately from the latest expected date. We do not carry old values forward as current signals.</p>${table(sources.map(s=>({Domain:s.domain||'—',Publisher:s.publisher||'—',Source:s.name,Status:statText(s),'Observation status':s.observation_status,Observation:s.latest_observation,Age:s.age_days==null?'—':`${s.age_days} days`,Budget:`${s.freshness_budget_days} days`,Retrieved:s.retrieved?new Date(s.retrieved).toLocaleString():'—','Retrieval status':s.retrieval_status||(s.error||s.status==='unavailable'?'unavailable':typeof s.retrieved==='string'&&/(Z|[+-]\d{2}:\d{2})$/.test(s.retrieved)&&Number.isFinite(Date.parse(s.retrieved))&&Date.parse(s.retrieved)<=Date.now()+300000?'success':'unknown'),'Publication status':s.publication_status||'Not calendar-assessed','Expected fixing':s.expected_observation_date||'—','Publication deadline':s.publication_deadline||'—','Confirmed missing fixing':s.missed_observation_date||'—','Confirmed missed deadline':s.missed_publication_deadline||'—',Cadence:s.cadence,Notes:s.error||s.note})))}</details></section>`;
   const registry=data.source_registry||{};
   html+=`<section class="panel"><details><summary><strong>Source governance</strong></summary><p class="caption">The registry records publisher, source URL, cadence, expected lag, expected age, revision behavior and reuse notes. Current status comes from the latest published payload.</p>${table(Object.entries(registry).map(([id,r])=>({Source:id,Domain:r.domain,Publisher:r.publisher,URL:r.source_url,Cadence:r.cadence,'Expected lag':`${r.expected_lag_days} days`,'Freshness budget':`${r.freshness_budget_days} days`,Revisions:r.revision_policy,Reuse:r.reuse_status})))}</details></section>`;
@@ -1332,9 +1383,16 @@ async function render(){
     let html=state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='cycles'?await cyclesView():state.view==='boomer'?await boomerView():state.view==='health'?await healthView():state.view==='sovereign'?await sovereignView():state.view==='valuation'?await valuationView():state.view==='stocks'?await stockValuationView():state.view==='household'?await householdView():state.view==='macro'?await macroWatchView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():['cpi','gdp'].includes(state.view)?await macroView():await riskView();
     if(current!==task)return;
     $('#content').innerHTML=html;
-    $('#snapshot-status').innerHTML=['history','portfolio','compare','method','health','jst','cycles','boomer'].includes(state.view)?'':expiry(catalog)?notice('The current-data snapshot is overdue. Previously retrieved readings remain visible; watch conditions and direction are withheld. Historical tools still work.'):catalog.mode==='offline'?notice('Current feeds are not connected yet. Historical cases and portfolio tools use verified bundled data.'): `<div class="snapshot">Data snapshot retrieved ${esc(date(catalog.generated))} <button id="reload" style="margin-left:10px;font-size:.75rem;min-height:30px;padding:3px 9px">Check for update</button></div>`;
+    // Keep attribution beside the first chart without preceding the main insight.
+    const brief=$('.overview-brief');
+    if(brief)brief.after(fredNotice);
+    else $('#snapshot-status').before(fredNotice);
+    $('#snapshot-status').innerHTML=['history','portfolio','compare','method','health','jst','cycles','boomer'].includes(state.view)?'':expiry(catalog)?notice('The current-data snapshot is overdue. Previously retrieved readings remain visible; watch conditions and direction are withheld. Historical tools still work.'):catalog.mode==='offline'?notice('Current feeds are not connected yet. Historical cases and portfolio tools use verified bundled data.'): `<div class="snapshot">${state.view==='overview'?'Updated':'Data snapshot retrieved'} ${esc(date(catalog.generated))} <button id="reload" style="margin-left:10px;font-size:.75rem;min-height:30px;padding:3px 9px">Check for update</button></div>`;
     let focusTarget=null;
-    if(pendingFocus){
+    if(pendingFocus==='spotlight'){
+      pendingFocus=null;
+      $('.overview-metrics [aria-pressed="true"]')?.focus({preventScroll:true});
+    }else if(pendingFocus){
       const target=pendingFocus==='detail'?$('#indicator-detail h2')||$('#content h1'):$('#content h1');
       pendingFocus=null;
       if(target&&!$('#main').inert){
@@ -1380,6 +1438,17 @@ function navigate(query){
 }
 document.addEventListener('toggle',e=>{if(e.target?.tagName!=='DETAILS'||!e.target.open)return;for(const p of plots){const el=document.getElementById(p.id);if(el&&e.target.contains(el))mountPlot(p);}},true);
 document.addEventListener('click',e=>{
+  if(e.target.closest('.watch-jump')){
+    const target=$('#watchlist h2');
+    target.focus({preventScroll:true});target.scrollIntoView({block:'start'});return;
+  }
+  const choice=e.target.closest('[data-spotlight]');
+  if(choice){
+    if(choice.getAttribute('aria-pressed')!=='true'){
+      state.spotlight=choice.dataset.spotlight;pendingFocus='spotlight';render();
+    }
+    return;
+  }
   const a=e.target.closest('a[href^="?view="]');if(a&&isPlainLinkClick(e)&&!a.target&&!a.hasAttribute('download')){e.preventDefault();navigate(new URL(a.href).search);return;}
   const downloadButton=e.target.closest('[data-download]');if(downloadButton){const d=downloads.get(downloadButton.dataset.download);if(d){const url=URL.createObjectURL(new Blob([toCSV(d.rows)],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=d.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}return;}
   const row=e.target.closest('[data-series]');

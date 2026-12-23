@@ -15,7 +15,7 @@ test('data warning review opens the requested indicator and preserves a chosen h
   await openView(page,'overview','Overview');
   await page.getByLabel('History',{exact:true}).selectOption('2');
   await expect(page).toHaveURL(/years=2/);
-  const link=page.locator('.data-alerts').getByRole('link',{name:'Review '+name,exact:true});
+  const link=page.locator('#watchlist').getByRole('link',{name:'Review '+name,exact:true});
   await expect(link).toBeVisible();
   await link.click();
   await expect(page).toHaveURL(/series=DGS10/);

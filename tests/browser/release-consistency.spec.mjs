@@ -100,10 +100,11 @@ test('invalid refresh blocks later dependent requests from a delayed old render'
     const response=await route.fetch(),data=await response.json();
     syntheticContextMarkers(data);data.release_id=invalid?'0'.repeat(64):createHash('sha256').update(data.generated).digest('hex');
     data.mode='scheduled';data.expires=new Date(Date.now()+3600000).toISOString();
-    // This synthetic fixture must select a known unheld domain history; the
-    // entire equity domain is on publication hold. Prevent unrelated active
-    // inflation watches from replacing the PCEPI driver in this fixture only.
-    for(const item of data.indicators.filter(i=>i.domain==='inflation'))if(item.observation?.watch==='Watch')item.observation.watch='Not triggered';
+    // Keep the first insight available so its request can be delayed deterministically.
+    const pce=data.indicators.find(i=>i.series_id==='PCEPI');
+    pce.live_ok=true;
+    pce.timing={};
+    pce.observation={observed_at:new Date().toISOString().slice(0,10),status:'fresh',value:3,watch:'Not triggered'};
     await route.fulfill({response,json:data});
   });
   await page.route(url=>/^\/data\/releases\/[a-f0-9]{64}\/.*\.json$/.test(url.pathname),async route=>{
@@ -128,7 +129,7 @@ test('invalid refresh blocks later dependent requests from a delayed old render'
     expect(paths.filter(path=>!path.includes('/releases/')&&path!=='/data/catalog.json')).toEqual([]);
     await expect(page.getByText('Data files are from different snapshot releases.',{exact:false})).toBeVisible();
     invalid=false;
-    await expect(page.getByRole('heading',{name:'What stands out in the latest market data?'})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Market overview'})).toBeVisible();
     expect(paths.filter(path=>!path.includes('/releases/')&&path!=='/data/catalog.json')).toEqual([]);
   }finally{releaseDelay();}
 });
