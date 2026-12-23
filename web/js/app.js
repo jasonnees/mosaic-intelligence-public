@@ -1411,11 +1411,18 @@ async function sovereignView(){
   let html=intro('SOVEREIGN CONDITIONS','Global sovereign debt','Compare general-government core debt relative to GDP using a consistent BIS definition.');
   try{data=await load('global-sovereign');if(data.generated!==catalog.generated)throw new Error('Release mismatch');}catch(e){rethrowViewError(e);return html+notice(e instanceof ReleaseMismatch?e.message:'The sovereign debt snapshot could not be loaded.');}
   html+=contextWarnings(data);
+  if(data.transport==='BIS compact bulk')html+=notice('The primary BIS service was unavailable. These readings use the same definitions from the BIS bulk download.',true);
   const current=data.metrics.filter(m=>contextMetricStatus(m,data.generated)==='current');
   // Do not compare asynchronous quarter observations as if they were contemporaneous.
   const dates=new Set(current.map(m=>m.latest_observation));
   html+=answerPanel(current.length&&dates.size===1?current.length+' of '+data.metrics.length+' economies have current, same-quarter BIS debt readings. Debt ratios do not measure immediate refinancing needs.':'Coverage is incomplete or dates differ. Compare each economy on its own observation date.',dates.size===1?[...dates][0]:'');
   html+='<div class="metrics">'+data.metrics.map(m=>contextTile(m,data)).join('')+'</div>';
+  if(data.metrics.length===8&&data.metrics.every(m=>!m.points.length)){
+    const archive={US:115.4,JP:191.7,GB:102.7,DE:63.3,FR:118.9,CA:101.9,CN:101.7,AU:51.7};
+    html+='<section class="panel"><h2>Historical reference · June 2026</h2><p>Current figures unavailable. This fixed quarter is excluded from current readings and comparisons.</p>'+
+      table(data.metrics.filter(m=>Object.hasOwn(archive,m.id)).map(m=>({Economy:m.name,'June 2026 debt / GDP':fmt(archive[m.id],1)+'%'})))+
+      '<p class="caption">Bank for International Settlements, WS_TC 2.0 · <a href="https://data.bis.org/bulkdownload">BIS bulk download</a> retrieved December 23, 2026. Figures may be revised.</p></section>';
+  }
   html+=contextChart(data,['US','JP','GB','DE','FR','CA','CN','AU'],'How have national government debt ratios changed?','% of GDP');
   html+='<section class="panel"><h2>Latest reported observations</h2>'+table(data.metrics.map(m=>({Economy:m.name,'Debt / GDP (%)':m.points.filter(p=>Number.isFinite(p.value)).at(-1)?.value,Observation:m.latest_observation,Status:contextMetricStatus(m,data.generated)})))+'<details><summary>Source, definitions and limitations</summary><p>'+esc(data.method)+'</p><p>Source: Bank for International Settlements (BIS), Credit to the non-financial sector, series WS_TC 2.0. Nominal debt values; excludes liabilities outside core debt instruments. No inference of reset dates, maturity schedules, or default risk. U.S. federal Treasury stock/auctions on Global Macro Watch use a different scope.</p><p><a href="https://data.bis.org/topics/TOTAL_CREDIT">BIS data and methodology</a> · <a href="https://data.bis.org/help/legal">BIS statistical reuse terms</a></p>'+table(data.metrics.map(m=>({Economy:m.name,Publisher:m.publisher,Source:m.source_url,Retrieved:m.retrieved,Reason:m.error})))+'</details></section>';
   return html;

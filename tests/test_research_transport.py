@@ -356,3 +356,54 @@ def test_fhfa_rejected_archives_never_retry_or_publish_exception_details(monkeyp
     assert errors['arm_count_share'] == 'FHFA ZIP archive could not be read or verified.'
     assert errors['arm_origination_share'] == 'FHFA archive contents did not pass validation.'
     assert errors['fhfa_past_due_90_plus'] == 'FHFA archive download could not be verified.'
+
+def bis_zip(change=lambda x:x):
+    import io
+    from zipfile import ZipFile
+    out = io.BytesIO()
+    rows = ''.join(
+        f'<Series FREQ="Q" BORROWERS_CTY="{code}" TC_BORROWERS="G" TC_LENDERS="A" VALUATION="N" UNIT_TYPE="770" TC_ADJUST="A" UNIT_MULT="0" UNIT_MEASURE="367">'
+        '<Obs TIME_PERIOD="2026-Q1" OBS_VALUE="70" OBS_STATUS="A" OBS_CONF="F"/>'
+        '<Obs TIME_PERIOD="2026-Q2" OBS_VALUE="80" OBS_STATUS="A" OBS_CONF="C"/></Series>'
+        for code in rc.BIS_COUNTRIES)
+    xml = ('<m:DataSet xmlns:m="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/message" '
+           'xmlns:ss="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/data/structurespecific" '
+           'ss:structureRef="BIS_WS_TC_2_0">'+rows+'</m:DataSet>')
+    with ZipFile(out,'w') as archive:
+        archive.writestr('WS_TC_sdmx-compact-2.1.xml',change(xml))
+    return out.getvalue()
+
+
+def test_bis_gateway_bulk_preserves_source_evidence_and_suppression(monkeypatch):
+    raw = bis_zip()
+    calls = []
+    def get(url,**kwargs):
+        calls.append(url)
+        return Response(url,[raw],status=503 if url==rc.BIS_URL else 200)
+    monkeypatch.setattr(requests,'get',get)
+    monkeypatch.setattr(rc,'utc_now',lambda:NOW)
+    result=rc.sovereign_context(NOW)
+    assert calls==[rc.BIS_URL,rc.BIS_BULK]
+    assert rc.validate_context(result,rc.BIS_METRICS,NOW,NOW.isoformat())
+    assert len(result['metrics'])==8
+    for item in result['metrics']:
+        assert item['source_sha256']==hashlib.sha256(raw).hexdigest()
+        assert item['points'][-1]['value'] is None and item['status']=='late'
+
+
+@pytest.mark.parametrize('before,after',[
+    ('WS_TC_2_0','WS_TC_1_0'),('367','368'),('770','771'),('US','RU'),
+    ('2026-Q1','2026-Q2'),('UNIT_MULT="0"','UNIT_MULT="1"'),('2026-Q2','2030-Q1')])
+def test_bis_bulk_does_not_switch_definitions_or_dates(before,after):
+    with pytest.raises(ValueError):
+        rc.parse_bis_bulk(bis_zip(lambda s:s.replace(before,after)),NOW.date())
+
+
+@pytest.mark.parametrize('status',[403,429,503])
+def test_bis_never_switches_on_access_limit_or_deferred_request(monkeypatch,status):
+    response=Response(rc.BIS_URL,status=status)
+    if status==503:
+        response.headers['Retry-After']='120'
+    calls=mock_get(monkeypatch,response)
+    assert all(m['status']=='unavailable' for m in rc.sovereign_context(NOW)['metrics'])
+    assert_request(calls,rc.BIS_URL)
