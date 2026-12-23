@@ -65,3 +65,17 @@ one-month change is 7 rising, 0 unchanged, 1 falling. This verifies the
 historical fixture, not current production. A production HTTP request in this
 workspace returned 403, so new production coverage remains unverified.
 No existing freshness thresholds or checks are changed.
+
+## December 22 FHFA release check
+
+On December 23 UTC, the national [FHFA release](https://www.fhfa.gov/data/nmdb) and [CFPB downloads](https://www.consumerfinance.gov/data-research/mortgage-performance-trends/download-the-data/) agreed with these final reference periods. FHFA percentages use all mortgages in the indicated loan or unpaid balance denominator. The national series can be revised. The late quarterly origination and monthly CFPB observations remain dated history. Neither source supplies an actual schedule of first resets.
+
+| National measure | Through | Percent | Retrieved UTC | Archive SHA-256 |
+|---|---|---:|---|---|
+| [Outstanding ARM share](https://www.fhfa.gov/document/d/nmdb/nmdb-outstanding-mortgage-statistics-national-census-areas-quarterly.zip) | 2026-09-30 | 4.2 | 2026-12-23T01:24:07.477124+00:00 | caa6ea145b664a1f16791686691845f8c2086013b2363a513556cbe2b61e8871 |
+| [Outstanding ARM balance share](https://www.fhfa.gov/document/d/nmdb/nmdb-outstanding-mortgage-statistics-national-census-areas-quarterly.zip) | 2026-09-30 | 8.0 | 2026-12-23T01:24:07.477124+00:00 | caa6ea145b664a1f16791686691845f8c2086013b2363a513556cbe2b61e8871 |
+| [ARM share of new originations](https://www.fhfa.gov/document/d/nmdb/nmdb-new-mortgage-statistics-national-census-areas-quarterly.zip) | 2026-03-31 | 3.8 | 2026-12-23T01:24:11.131440+00:00 | 675060e753c2921fa1bf826ae362f1fa1ab0b94467516edfb7cb6819bc196652 |
+| [FHFA mortgages 30–89 days past due](https://www.fhfa.gov/document/d/nmdb/nmdb-mortgage-performance-statistics-national-census-areas-quarterly.zip) | 2026-09-30 | 2.0 | 2026-12-23T01:24:11.576728+00:00 | ebd49dbb2587c45f88f30dd13ad97091cb75eb03660d632f6d2e1cbb53bed358 |
+| [FHFA mortgages 90+ days past due](https://www.fhfa.gov/document/d/nmdb/nmdb-mortgage-performance-statistics-national-census-areas-quarterly.zip) | 2026-09-30 | 1.0 | 2026-12-23T01:24:11.576728+00:00 | ebd49dbb2587c45f88f30dd13ad97091cb75eb03660d632f6d2e1cbb53bed358 |
+| [Mortgages 30–89 days delinquent](https://files.consumerfinance.gov/data/mortgage-performance/downloads/StateMortgagesPercent-30-89DaysLate-thru-2026-03.csv) | 2026-03-31 | 1.8 | 2026-12-23T01:24:12.682988+00:00 | 3b5b966953250f80d174d84d6a7776b1a1012d562d1930caf17df5f3a75f84c7 |
+| [Mortgages 90+ days delinquent](https://files.consumerfinance.gov/data/mortgage-performance/downloads/StateMortgagesPercent-90-plusDaysLate-thru-2026-03.csv) | 2026-03-31 | 1.1 | 2026-12-23T01:24:13.343948+00:00 | 6a7316c45c225540b1546d83dea1c9d1d52b0e036c38653a5c93a983acea5dbb |

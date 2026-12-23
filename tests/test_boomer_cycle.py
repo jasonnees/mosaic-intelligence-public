@@ -24,6 +24,8 @@ class BoomerSourceTests(unittest.TestCase):
         self.assertEqual(data['status'],'available')
         self.assertEqual(data['points'][0],{'year':1989,'quarter':3,'netWorth':50,'equities':50,'realEstate':50})
         self.assertEqual(data['points'][-1]['quarter'],3)
+        self.assertEqual(data['generations'][-1]['genx']['netWorth'], 20)
+        self.assertEqual(data['generations'][0]['boomer']['equities'], data['points'][0]['equities'])
         self.assertEqual(len(data['sha256']),64)
 
     def test_invalid_source_is_withheld(self):

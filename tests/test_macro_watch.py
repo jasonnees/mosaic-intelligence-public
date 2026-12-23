@@ -932,3 +932,24 @@ def test_portwatch_empty_later_page_discards_partial_route_and_keeps_other_route
     assert src['latest_observation'] is None and src['status'] == 'unavailable'
     assert all(row['data_status'] == 'current' for row in signals if row['id'] != 'chokepoint7')
     assert 'chokepoint=chokepoint7 offset=1 attempt=1/2 category=invalid_page' in capsys.readouterr().out
+
+
+def test_ecb_grouped_request_preserves_identity_and_missing_dollar(monkeypatch):
+    now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+    lines = _ecb_response().content.decode().splitlines()
+    jpy = _ecb_response('JPY').content.decode().splitlines()[1:]
+    key = '+'.join(macro_watch.CCYS)
+    for rows, paired in [(lines + jpy, True), ([lines[0]] + jpy, False)]:
+        request = Mock(return_value=_ecb_response(key, body='\n'.join(rows)))
+        monkeypatch.setattr(macro_watch.requests, 'get', request)
+        _, sources, histories = macro_watch._fetch_ecb_panel(now)
+        assert request.call_count == 1
+        assert bool(histories['JPY']) is paired
+        assert not histories['CHF']
+        assert len(sources) == len(macro_watch.CCYS)
+        if paired:
+            assert histories['JPY'][-1]['value'] == pytest.approx(1)
+    for bad in [jpy[0], jpy[0].replace('EXR.D.JPY', 'EXR.D.USD'), jpy[0].replace('JPY', 'XYZ')]:
+        with pytest.raises(macro_watch.ECBSourceError):
+            macro_watch._parse_ecb_panel('\n'.join(lines+jpy+[bad]).encode(), macro_watch.CCYS,
+                                         datetime(2026, 1, 1).date(), now.date())
