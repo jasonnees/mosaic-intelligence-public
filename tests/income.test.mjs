@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {incomeStudy} from '../web/js/income.js';
+import {incomeStudy,pairedStarts,spendingCuts} from '../web/js/income.js';
 
 const plan={balance:100,spend:50,essentials:40,weights:{stocks:100,treasuries:0,cash:0},
   start:2000,years:5,rule:'real',flex:20,reserve:0,inflation:null};
@@ -85,4 +85,48 @@ test('historical cohort counts separate income adequacy from ending wealth',()=>
   assert.equal(s.selected.firstGap,1992);
   assert.equal(s.selected.worstGap/12,300);
   assert.equal(s.selected.gapYears,4);
+});
+
+test('each dollar below the household budget is explained once, even with excess benefits',()=>{
+  const studyA=study({balance:75,rule:'nominal',inflation:25,years:3}).selected;
+  const [,second,third]=studyA.rows;
+  close(second.cut,30);
+  close(second.ruleCut,10);
+  close(second.unfundedCut,20);
+  close(second.gap,20);
+  close(third.cut,50);
+  close(third.ruleCut,18);
+  close(third.unfundedCut,32);
+  const restored=study({balance:75,rule:'nominal',inflation:25,ss:45,ssDelay:1}).selected;
+  close(restored.rows[1].ruleCut,5);
+  close(restored.rows[1].unfundedCut,0);
+  close(restored.rows[1].gap,0);
+  const raised=study({balance:75,rule:'nominal',inflation:-20,years:2}).selected;
+  close(raised.rows[1].cut,18.75);
+  close(raised.rows[1].ruleCut,0);
+  close(raised.rows[1].unfundedCut,18.75);
+});
+
+test('spending cuts split at recoveries and distinguish flexible cuts from missed essentials',()=>{
+  const rows=study({balance:50,ss:50,ssDelay:2,ssIndexed:false},flat.map((r,i)=>({...r,inflation:i===2?.25:0}))).selected.rows;
+  const spells=spendingCuts(rows);
+  assert.deepEqual(spells.map(s=>[s.start,s.end,s.peak.year]),[[2001,2001,2001],[2003,2004,2003]]);
+  close(spells[0].total,50);
+  close(spells[0].gap,40);
+  close(spells[1].total,20);
+  close(spells[1].gap,0);
+  assert.deepEqual(spendingCuts(study({ss:50}).selected.rows),[]);
+});
+
+test('saved plans use the same calendar windows regardless of ranking or selected start',()=>{
+  const a=study({years:3,balance:150}),b=study({years:3,balance:100,start:2002});
+  b.runs.reverse();
+  const pairs=pairedStarts(a,b);
+  assert.deepEqual(pairs.map(p=>p.start),[2000,2001,2002,2003]);
+  assert.ok(pairs.every(p=>p.coverage==='Current only'&&p.savedGapYears===1&&p.currentGapYears===0));
+  assert.ok(pairedStarts(b,a).every(p=>p.coverage==='Saved only'));
+  assert.ok(pairedStarts(a,a).every(p=>p.coverage==='Both'));
+  assert.ok(pairedStarts(b,b).every(p=>p.coverage==='Neither'));
+  assert.deepEqual(pairedStarts(a,study({years:4})),[]);
+  assert.equal(pairedStarts(a,study({years:3},flat.slice(0,5))).length,3);
 });

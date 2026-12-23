@@ -190,3 +190,46 @@ main:has(.overview-title) #snapshot-status .notice{clear:both}
 #income-summary,#income-sources,#income-compare{scroll-margin-top:100px}
 #household [data-income-result]{margin-left:auto;background:#244e78;color:white}
 #household [data-income-result]:hover{background:#17324f}
+.plan-actions{margin:-8px 0 22px;align-items:center}
+.plan-actions label{min-width:0;max-width:100%;flex-wrap:wrap}
+#plan-baseline{min-width:0;max-width:min(100%,320px);text-overflow:ellipsis}
+.plan-comparison{scroll-margin-top:104px;overflow-wrap:anywhere}
+.plan-comparison:focus{outline:2px solid #6298c0;outline-offset:2px}
+.plan-comparison h3{margin-top:20px}
+.plan-comparison .table-wrap{margin-bottom:16px}
+.plan-comparison table{table-layout:fixed;width:100%;min-width:0}
+.plan-comparison th,.plan-comparison td{white-space:normal;vertical-align:top;line-height:1.4;overflow-wrap:anywhere}
+.plan-comparison td:nth-child(2){background:#eff6fb;font-weight:600}
+.plan-comparison button{margin:6px 8px 0 0}
+.paired-counts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-radius:8px;background:#f0f5fa;margin:14px 0}
+.paired-counts div{padding:14px;color:#3a5670;font-size:.88rem}
+.paired-counts strong{display:block;font-size:1.55rem;font-weight:650;color:#183852}
+.spending-cuts{border-left:3px solid #c27e47;background:#fcf8f2;padding:16px 20px;margin-bottom:18px}
+.spending-cuts p:last-child{margin-bottom:0}
+@media(max-width:600px){
+  .plan-comparison td,.plan-comparison th{font-size:.79rem;padding:9px 5px}
+  .paired-counts{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .spending-cuts{padding:14px}
+}
+.income-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:-8px 0 22px}
+.income-actions .plan-actions{margin:0;min-width:0;max-width:100%}
+#income-print{display:none}
+@media print{
+  body:has(#income-print){background:white;color:#172f4b}
+  body:has(#income-print)>:not(.shell),
+  .shell:has(#income-print)>:not(main),
+  main:has(#income-print)>:not(#content),
+  #content:has(#income-print)>:not(#income-report),
+  #income-report:has(#income-print)>:not(#income-print){display:none!important}
+  .shell:has(#income-print),main:has(#income-print){display:block;padding:0;margin:0;max-width:none}
+  #income-print{display:block;font-size:9pt;line-height:1.28;overflow-wrap:anywhere}
+  #income-print .print-brand{letter-spacing:.12em;font-weight:650;color:#315e8e}
+  #income-print .print-title{font-size:19pt;margin:0 0 6pt}
+  #income-print h3{font-size:12pt;margin:9pt 0 4pt;break-after:avoid}
+  #income-print p{margin:5pt 0}
+  #income-print .table-wrap{overflow:visible;max-height:none;border:none;margin:0}
+  #income-print table{table-layout:fixed}
+  #income-print tr{break-inside:avoid}
+  #income-print th,#income-print td{font-size:9pt;padding:3pt 4pt;position:static;white-space:normal;vertical-align:top}
+  #income-print th{border-bottom:1pt solid #315e8e;color:#17324f}
+}

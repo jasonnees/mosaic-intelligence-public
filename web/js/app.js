@@ -1521,6 +1521,7 @@ document.addEventListener('click',e=>{
   }
   const plan=e.target.closest('[data-plan]');
   if(plan){lab.manage(plan,navigate,render);return;}
+  if(e.target.hasAttribute('data-print-income')){window.print();return;}
   if(e.target.hasAttribute('data-income-result')){
     const summary=$('#income-summary');
     summary.focus({preventScroll:true});summary.scrollIntoView({block:'start'});return;
@@ -1539,6 +1540,7 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
   const t=e.target;
+  if(t.id==='plan-baseline'){lab.compareAgainst(t.value);render();return;}
   if(t.dataset.study){studies.change(t);render();return;}
   if(t.id==='reset-stage'){
     resetInputs.stage=t.value;

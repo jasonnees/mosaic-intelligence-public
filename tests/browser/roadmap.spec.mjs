@@ -123,7 +123,7 @@ test('household benefits, shortfalls and comparison years follow the saved plan'
   const sources=page.locator('#income-sources');
   await expect(sources).toContainText('First portfolio withdrawal $3,500');
   await sources.locator('summary').click();
-  await expect(sources.locator('tbody tr').nth(2).locator('td')).toHaveText(['1968','$3,000','$1,000','$4,000','$0',/\$/]);
+  await expect(sources.locator('tbody tr').nth(2).locator('td')).toHaveText(['1968','$3,000','$1,000','$4,000','$0','$0','$0',/\$/]);
   await sources.locator('summary').click();
   await sources.screenshot({path:testInfo.outputPath('funding.png')});
   await page.locator('#income-compareStart').selectOption({label:'1973'});

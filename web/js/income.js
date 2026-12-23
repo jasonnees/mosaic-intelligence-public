@@ -70,6 +70,11 @@ export function incomeStudy(data,plan){
       const realPaid=paid/prices;
       const incomeUsed=Math.min(income,Math.max(planned,spend*prices))/prices;
       const spending=realPaid+incomeUsed;
+      // Break each missing budget dollar into exactly one cause. Benefits
+      // can restore part of a cut, and an unfunded raise is not a budget loss.
+      const cut=spending+1e-7<spend?spend-spending:0;
+      const ruleCut=Math.min(cut,Math.max(0,spend-(requested/prices+incomeUsed)));
+      const unfundedCut=cut-ruleCut;
       const gap=spending+1e-7<essentials?essentials-spending:0;
       if(gap){
         gapYears++;
@@ -78,7 +83,7 @@ export function incomeStudy(data,plan){
         if(gap>worstGap+1e-7){worstGap=gap;worstYear=year;}
       }else streak=0;
       if(paid+1e-7<requested)shortfall??=year;
-      if(spending+1e-7<spend){
+      if(cut){
         below++;
         longestCut=Math.max(longestCut,++cutStreak);
       }else cutStreak=0;
@@ -93,7 +98,7 @@ export function incomeStudy(data,plan){
       high=Math.max(high,real);
       const decline=real/high-1;
       if(decline<drawdown-1e-12){drawdown=decline;trough=year;target=high;}
-      rows.push({year,opening,requested,paid,realPaid,socialSecurity,pensionPayment,incomeUsed,spending,essentials,gap,closing,real,cash,decline,cpi,nominal});
+      rows.push({year,opening,requested,paid,realPaid,socialSecurity,pensionPayment,incomeUsed,spending,essentials,gap,cut,ruleCut,unfundedCut,closing,real,cash,decline,cpi,nominal});
     }
     const recovery=trough===null?null:rows.find(r=>r.year>trough&&r.real>=target-1e-8)?.year??null;
     return {strategy,start:data[index].year,rows,depleted,shortfall,minimum,below,total,
@@ -108,4 +113,43 @@ export function incomeStudy(data,plan){
       funded:runs.filter(r=>r.below===0).length};
   });
   return {cohorts,...cohorts.find(c=>c.strategy===rule)};
+}
+
+// Consecutive calendar years below the full budget. A recovery splits spells
+// even when purchasing power falls again the next year.
+export function spendingCuts(rows){
+  const spells=[];
+  for(const row of rows){
+    if(!row.cut)continue;
+    let spell=spells.at(-1);
+    if(!spell||spell.end!==row.year-1){
+      spell={start:row.year,end:row.year,total:0,rule:0,unfunded:0,gap:0,peak:row};
+      spells.push(spell);
+    }
+    spell.end=row.year;
+    spell.total+=row.cut;
+    spell.rule+=row.ruleCut;
+    spell.unfunded+=row.unfundedCut;
+    spell.gap+=row.gap;
+    if(row.cut>spell.peak.cut+1e-7)spell.peak=row;
+  }
+  return spells;
+}
+
+// The runs are ranked independently by lifetime spending. Pair on the years
+// actually observed, so neither rankings nor a shorter horizon bias the count.
+export function pairedStarts(current,saved){
+  const byYear=new Map(saved.runs.map(run=>[run.start,run]));
+  const pairs=[];
+  for(const a of current.runs){
+    const b=byYear.get(a.start);
+    if(!b||a.rows.length!==b.rows.length)continue;
+    const coveredA=a.gapYears===0,coveredB=b.gapYears===0;
+    const coverage=coveredA?(coveredB?'Both':'Current only'):(coveredB?'Saved only':'Neither');
+    pairs.push({start:a.start,end:a.rows.at(-1).year,coverage,
+      currentGapYears:a.gapYears,savedGapYears:b.gapYears,
+      currentWorstMonthlyGap:a.worstGap/12,savedWorstMonthlyGap:b.worstGap/12,
+      currentSpending:a.total,savedSpending:b.total,currentEnding:a.ending,savedEnding:b.ending});
+  }
+  return pairs.sort((a,b)=>a.start-b.start);
 }
