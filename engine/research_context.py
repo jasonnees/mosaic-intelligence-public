@@ -69,13 +69,17 @@ def cfpb_archive_period(url, suffix):
 def approved_source_url(url):
     if not isinstance(url, str):
         return False
-    if url in (FHFA, CFPB, BIS_URL) or url in FHFA_ZIP_URLS:
+    if url in (FHFA, CFPB, BIS_URL, BIS_BULK) or url in FHFA_ZIP_URLS:
         return True
     return any(cfpb_archive_period(url, spec[3]) is not None for spec in CFPB_METRICS.values())
 
 
 class _FHFAResponseError(ValueError):
     """Only local categories and HTTP status codes may reach published diagnostics."""
+
+
+class _BISUnavailable(ValueError):
+    """Transient gateway failure on the primary series request."""
 
 
 def fetch_bytes(url, limit=MAX_DOWNLOAD):
@@ -96,6 +100,9 @@ def fetch_bytes(url, limit=MAX_DOWNLOAD):
                 raise ValueError('Unverified research source response')
             status = response.status_code
             if status != 200:
+                if (url == BIS_URL and status in (502, 503, 504)
+                        and 'Retry-After' not in response.headers and 'Location' not in response.headers):
+                    raise _BISUnavailable('BIS gateway unavailable')
                 if not archive:
                     raise ValueError('Unverified research source response')
                 # Close the response before waiting. Defer any server-directed
@@ -377,6 +384,7 @@ BIS_COUNTRIES = {'US':'United States','JP':'Japan','GB':'United Kingdom','DE':'G
                  'FR':'France','CA':'Canada','CN':'China','AU':'Australia'}
 BIS_URL = ('https://stats.bis.org/api/v2/data/dataflow/BIS/WS_TC/2.0/Q.'
            + '+'.join(BIS_COUNTRIES) + '.G.A.N.770.A?format=csv')
+BIS_BULK = 'https://data.bis.org/static/bulk/WS_TC_sdmx-compact-2.1.zip'
 BIS_SOURCE = 'https://data.bis.org/topics/TOTAL_CREDIT'
 BIS_METRICS = {code:(name,'% of GDP','General government gross core debt / GDP') for code,name in BIS_COUNTRIES.items()}
 
@@ -399,19 +407,73 @@ def parse_bis(raw,today):
         raise ValueError('No BIS observations')
     return {code:regular_points(values,3) for code,values in rows.items()}
 
+def parse_bis_bulk(raw, today):
+    """Select the exact WS_TC 2.0 series from the BIS compact bulk file."""
+    import xml.etree.ElementTree as ET
+    with ZipFile(io.BytesIO(raw)) as archive:
+        member = 'WS_TC_sdmx-compact-2.1.xml'
+        if archive.namelist() != [member] or archive.getinfo(member).file_size > 32 * 1024 * 1024:
+            raise ValueError('Unexpected BIS archive')
+        xml = archive.read(member)
+    if b'<!' in xml or b'\x00' in xml:
+        raise ValueError('Unexpected XML declaration')
+    columns = 'FREQ BORROWERS_CTY TC_BORROWERS TC_LENDERS VALUATION UNIT_TYPE TC_ADJUST UNIT_MULT'.split()
+    fields = 'TIME_PERIOD OBS_VALUE OBS_STATUS OBS_CONF'.split()
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(columns + fields)
+    seen = set()
+    message = '{http://www.sdmx.org/resources/sdmxml/schemas/v2_1/message}'
+    specific = '{http://www.sdmx.org/resources/sdmxml/schemas/v2_1/data/structurespecific}'
+    dataset = False
+    try:
+        for _, node in ET.iterparse(io.BytesIO(xml)):
+            if node.tag == message+'DataSet':
+                if dataset or node.get(specific+'structureRef') != 'BIS_WS_TC_2_0':
+                    raise ValueError('BIS dataflow mismatch')
+                dataset = True
+            if node.tag != 'Series':
+                continue
+            code = node.get('BORROWERS_CTY')
+            identity = [node.get(k) for k in columns]
+            if code in BIS_COUNTRIES and identity[:7] == ['Q',code,'G','A','N','770','A']:
+                if code in seen or node.get('UNIT_MEASURE') != '367' or not len(node):
+                    raise ValueError('BIS unit or coverage mismatch')
+                seen.add(code)
+                for obs in node:
+                    if obs.tag != 'Obs':
+                        raise ValueError('Unexpected BIS observation')
+                    writer.writerow(identity + [obs.get(k) for k in fields])
+            node.clear()
+    except ET.ParseError as error:
+        raise ValueError('Invalid BIS XML') from error
+    if not dataset or seen != set(BIS_COUNTRIES):
+        raise ValueError('Incomplete BIS file')
+    return parse_bis(output.getvalue().encode(), today)
+
+
+
 def sovereign_context(now,get=fetch_bytes,offline=False):
+    bulk=False
     data,digest,error,retrieved={},None,None,None
     try:
         if offline:
             raise ValueError('Offline')
-        raw=get(BIS_URL)
-        data=parse_bis(raw,now.date())
+        try:
+            raw=get(BIS_URL)
+        except _BISUnavailable:
+            raw=get(BIS_BULK)
+            data=parse_bis_bulk(raw,now.date())
+            bulk=True
+        else:
+            data=parse_bis(raw,now.date())
         digest=hashlib.sha256(raw).hexdigest()
         retrieved=utc_now()
-    except (ValueError,TypeError,KeyError,UnicodeError,OSError,csv.Error):
+    except (ValueError,TypeError,KeyError,UnicodeError,OSError,csv.Error,BadZipFile,zlib.error,RuntimeError,EOFError):
         error='Offline preview; source not requested.' if offline else 'BIS download or definition could not be verified.'
     return {'schema':1,'generated':now.isoformat(),'metrics':[
         make_metric(code,spec,data.get(code,[]),'Bank for International Settlements (BIS)',now,210,digest,error,
                     f'https://data.bis.org/topics/TOTAL_CREDIT/BIS%2CWS_TC%2C2.0/Q.{code}.G.A.N.770.A',retrieved)
         for code,spec in BIS_METRICS.items()],
+        'transport':('BIS compact bulk' if bulk else 'BIS API v2') if digest else None,
         'method':'BIS WS_TC 2.0: nominal-value, break-adjusted consolidated gross core debt of general government, percentage of GDP. Not an auction calendar, debt service forecast, or default probability. Country definitions and coverage can differ.'}

@@ -61,7 +61,7 @@ def test_recovered_release_retains_each_failed_attempt(tmp_path, capsys):
     assert [json.loads(p.read_text()) for p in calls] == [first, second, third]
     assert json.loads((tmp_path / 'post-deploy-health.json').read_text()) == third
     assert summary['outcome'] == 'recovered' and summary['failed_attempts'] == 2 and summary['repeated_failures']
-    assert sleeps == [15, 15]
+    assert sleeps == [15, 30]
     assert summary['attempts'][1]['failed_gates'][0]['details']['actual_sha256'] == 'c'*64
     log = capsys.readouterr().out
     assert 'Repeated post-deployment failures recovered' in log
@@ -82,7 +82,7 @@ def test_all_five_fail_exit_nonzero_and_preserve_final_report(tmp_path):
     failure = health_report('FAIL')
     code, summary, calls, sleeps = execute(tmp_path, [(7, failure)] * 5)
     assert code == 7 and summary['outcome'] == 'failed'
-    assert summary['failed_attempts'] == 5 and len(calls) == 5 and sleeps == [15]*4
+    assert summary['failed_attempts'] == 5 and len(calls) == 5 and sleeps == [15, 30, 45, 60]
     assert json.loads((tmp_path / 'post-deploy-health.json').read_text()) == failure
 
 

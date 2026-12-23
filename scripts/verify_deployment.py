@@ -13,8 +13,10 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-MAX_ATTEMPTS = 5
-RETRY_DELAY_SECONDS = 15
+# Published assets can temporarily reflect different releases. Preserve the
+# first probe and all failures, then spread later checks across propagation.
+RETRY_DELAYS = (15, 30, 45, 60)
+MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
 STATUSES = ('PASS', 'WARN', 'FAIL')
 
 
@@ -63,7 +65,7 @@ def failed_gates(report):
 
 
 def verify(site_url, expected_manifest, report_dir, *, run=subprocess.run, sleep=time.sleep, summary_path=None):
-    """Keep the same checker, 5 attempts, 15-second spacing and exit-code policy."""
+    """Verify the complete release on each of up to five attempts."""
     report_dir = Path(report_dir)
     report_dir.mkdir(parents=True, exist_ok=True)
     final_report = report_dir / 'post-deploy-health.json'
@@ -120,8 +122,9 @@ def verify(site_url, expected_manifest, report_dir, *, run=subprocess.run, sleep
                 shutil.copyfile(path, final_report)
             exit_code = 0 if accepted else checker_code if isinstance(checker_code, int) and checker_code > 0 else 1
             break
-        print(f'Post-deploy check attempt {number} was not verified; retrying in {RETRY_DELAY_SECONDS} seconds.', flush=True)
-        sleep(RETRY_DELAY_SECONDS)
+        delay = RETRY_DELAYS[number-1]
+        print(f'Post-deploy check attempt {number} was not verified; retrying in {delay} seconds.', flush=True)
+        sleep(delay)
 
     failed_count = sum(not a['accepted'] for a in attempts)
     if exit_code == 0 and failed_count:
