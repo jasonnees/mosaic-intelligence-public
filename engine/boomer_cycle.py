@@ -18,6 +18,7 @@ ARCHIVE = 'https://www.federalreserve.gov/releases/z1/dataviz/download/zips/dfa.
 FIELDS = {'netWorth': 'Net worth', 'equities': 'Corporate equities and mutual fund shares', 'realEstate': 'Real estate'}
 GROUPS = {'silent': 'silent', 'silent and earlier': 'silent', 'baby boomer': 'boomer',
           'baby boomers': 'boomer', 'boomer': 'boomer', 'gen x': 'genx',
+          'babyboom': 'boomer', 'genx': 'genx',
           'generation x': 'genx', 'millennial': 'millennial', 'millennials': 'millennial'}
 LIMIT = 2_000_000
 

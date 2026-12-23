@@ -920,3 +920,23 @@ def test_only_exact_publication_holds_are_exempt_from_retrieval_gap_counts():
     assert feeds['status'] == 'FAIL'
     assert set(feeds['details']['retrieval_gaps']) == {first['series_id'], held['series_id']}
     assert held['series_id'] in gate(report, '.availability')['details']['observation_gaps']
+
+
+def test_generation_availability_alerts_even_with_intact_json():
+    from boomer_cycle import build_boomer_context
+    header = 'Date,Category,Net worth,Corporate equities and mutual fund shares,Real estate'
+    rows = [f'{i//4}:Q{i%4+1},{label},25,25,25' for i in range(1989*4+2, 2026*4+3)
+            for label in ('Silent', 'BabyBoom', 'GenX', 'Millennial')]
+    data = build_boomer_context(NOW, fetch=lambda: '\n'.join([header, *rows]).encode())
+
+    def gate(payload, now=NOW):
+        report = health.Report(now)
+        health.check_generations(report, 'remote', json.dumps(payload).encode())
+        return report.gates[-1]
+
+    assert gate(data)['status'] == 'PASS'
+    assert gate(data)['details']['latest_observation'] == '2026 Q3'
+    assert gate(data, NOW + timedelta(days=275))['alert']
+    assert gate(build_boomer_context(NOW, offline=True))['alert']
+    data['generations'][0]['genx']['netWorth'] = 23
+    assert gate(data)['alert']
