@@ -1,3 +1,4 @@
+import {visitHistory,changesSince,historicalPosition} from './visit.js';
 import {research} from './research.js';
 import {labs} from './labs.js';
 import {THESIS,DFA_SOURCE,cohortSummary,phaseComparison,predictiveComparison,period} from './boomer-cycle.js';
@@ -252,6 +253,55 @@ function highlightValue(i,value){
 function readingDate(i,v){
   return v&&i.frequency==='monthly'?new Date(v).toLocaleDateString('en-US',{year:'numeric',month:'short',timeZone:'UTC'}):date(v);
 }
+const visits=visitHistory();
+let showImpact=false;
+async function visitBrief(){
+  if(expiry(catalog)||catalog.mode==='offline'||!Number.isFinite(Date.parse(catalog.expires)))return '';
+  const items=catalog.indicators.filter(i=>usable(i)&&!referenceRateRights(i.series_id));
+  const current={generated:catalog.generated,visited:new Date().toISOString(),rows:items.map(i=>({
+    id:i.series_id,date:obs(i).observed_at?.slice(0,10),value:obs(i).value,unit:i.unit,transform:i.transform,
+    direction:hasComparison(i)?Math.sign(i.direction.change):0
+  })).filter(r=>Number.isFinite(Date.parse(r.date)))};
+  if(!current.rows.length)return '';
+  const before=visits.read(current);
+  const report=items.map(i=>({Indicator:i.name,Series:i.series_id,Observation:obs(i).observed_at,
+    Reading:obs(i).value,Units:i.unit,Direction:hasComparison(i)?i.direction.explanation:'Unavailable',
+    Source:i.source_url??i.source,Retrieved:catalog.generated}));
+  let pinned;
+  try{pinned=pins();}catch{pinned=new Set();}
+  const changes=changesSince(before,current,pinned);
+  const rows=(changes||[]).map(row=>{
+    const i=items.find(i=>i.series_id===row.id);
+    return {Indicator:i.name,Update:row.type,'Prior date':row.previousDate,'Prior value':row.then,
+      Observation:row.date,Reading:row.value,Units:row.unit};
+  });
+  const lead=changes?.[0];
+  const domain=items.find(i=>i.series_id===lead?.id)?.domain;
+  const actions={
+    inflation:['Explore inflation resilience','income'],housing:['Check household costs','household'],
+    rates:['Test interest-rate shocks','portfolio'],credit:['Review credit stress','credit']
+  };
+  const [label,view]=actions[domain]||['Find similar periods','lookalikes'];
+  const headline=changes===null?'Your next visit will compare verified readings saved in this browser.':
+    changes.length?'Since '+date(before.visited)+', '+changes.length+(changes.length===1?' reading has':' readings have')+' a new observation or revision.':
+    'No changes among comparable readings since '+date(before.visited)+'.';
+  const list=(changes||[]).slice(0,3).map(r=>{
+    const i=items.find(i=>i.series_id===r.id);
+    const digits=r.then!==r.value&&fmt(r.then)===fmt(r.value)?4:2;
+    return `<li><a href="?view=${esc(i.domain)}&series=${esc(r.id)}">${esc(i.name)}</a>
+      <span>${esc(r.type)} · ${esc(date(r.date))}</span>
+      <strong>${fmt(r.then,digits)} → ${esc(valueWithUnit(r.value,r.unit,digits))}</strong></li>`;
+  }).join('');
+  return `<section class="panel visit-brief"><h2>Since your last visit</h2><p>${esc(headline)}</p>
+    ${list?`<ul>${list}</ul><p class="caption">Pinned indicators and reversals appear first. Only fresh, comparable observations are included.</p>`:''}
+    ${rows.length>3?`<details><summary>See all ${rows.length} updates</summary>${table(rows)}</details>`:''}
+    <div class="toolbar"><a href="?view=${view}">${label}</a>
+      ${rows.length?download('Download update report',rows,'economic-updates.csv'):''}
+      ${download('Download economic brief',report,'mosaic-economic-brief.csv')}
+      <button type="button" data-plan-impact aria-expanded="${showImpact}">${showImpact?'Hide saved results':'Test saved plans'}</button></div>
+    <div id="plan-impact">${showImpact?lab.impact(await load('portfolio')):''}</div></section>`;
+}
+
 async function overviewBrief(){
   const choices=highlights.map(([id,label,unit,context])=>({
     i:catalog.indicators.find(item=>item.series_id===id),label,unit,context
@@ -280,6 +330,9 @@ async function overviewBrief(){
   try{
     const data=await load('series/'+id);
     points=clip(data.points||[],state.years);
+    const rank=usable(i)&&historicalPosition(points,id,o.observed_at?.slice(0,10),o.value);
+    if(rank?.extreme)description+=' This reading was '+(rank.below>rank.above?'higher':'lower')+' than '+
+      Math.max(rank.below,rank.above)+' of '+rank.n+' earlier observations in the chart.';
   }catch(e){rethrowViewError(e);}
   const housing=id==='HOUST',suffix=housing?'':'%';
   const chart=points.some(p=>Number.isFinite(p[id]))?plot([line(points,id,label,'#146b83',{
@@ -563,7 +616,7 @@ async function riskView(){
   if(unresolvedLink)html+=notice('The linked indicator is not available in this view. Select another indicator below.');
   const alerts=indicatorAlerts(isOverview?catalog.indicators:all);
   html+=alerts.summary;
-  if(isOverview)html+=await overviewBrief()+'<h2>Across the economy</h2>'+await overviewCards();
+  if(isOverview)html+=await overviewBrief()+await visitBrief()+'<h2>Across the economy</h2>'+await overviewCards();
   if(domain)html+=riskInsight(all)+referenceRateNotices(all.map(i=>i.series_id))+await domainMetrics(all);
   if(domain)html+=notice(domain[2],true);
   if(state.view==='housing')html+='<p><a href="?view=household">Explore outstanding adjustable-rate mortgages, new originations and payment resets</a></p>';
@@ -1459,7 +1512,11 @@ async function render(editedField=null){
     // Plotly may increase the height of charts above the detail after initial
     // focus. Keep the browsed heading visible unless the person moved focus.
     if(current===task&&focusTarget&&document.activeElement===focusTarget)focusTarget.scrollIntoView({block:'start'});
-    if(current===task)retryBudget.reset();
+    if(current===task){
+      if(state.view!=='overview')showImpact=false;
+      if(state.view==='overview'&&$('.visit-brief'))visits.commit();
+      retryBudget.reset();
+    }
   }catch(e){
     if(current===task&&!(e instanceof ViewSuperseded)){
       if(retryBudget.claim(e))void refreshSnapshot({automatic:true,cause:e});
@@ -1482,6 +1539,7 @@ function setMenu(open,restoreFocus=false){
   else if(restoreFocus&&mobileNavigation.matches)$('#menu-toggle').focus();
 }
 function navigate(query){
+  showImpact=false;
   const route=readRoute(query,names,aliases,{inheritedYears:state.yearsCustomized?state.years:null,inheritedRegime:state.regime});
   Object.assign(state,route,{filter:'All',search:''});
   history.pushState({},'',routeSearch(state));
@@ -1512,6 +1570,11 @@ document.addEventListener('click',e=>{
   }
   const filter=e.target.closest('[data-filter]');if(filter){state.filter=filter.dataset.filter;if(state.filter==='All'&&publicationHeld(state.series))state.series=null;render();return;}
   const months=e.target.closest('[data-months]');if(months){state.months=Number(months.dataset.months);render();return;}
+  if(e.target.hasAttribute('data-plan-impact')){showImpact=!showImpact;render();return;}
+  if(e.target.dataset.windowStart){
+    state.start=Number(e.target.dataset.windowStart);state.end=Number(e.target.dataset.windowEnd);
+    state.scenario=-1;navigate('?view=compare');return;
+  }
   if(e.target.dataset.replay){
     state.start=state.end=Number(e.target.dataset.replay);
     state.scenario=-1;state.highlight='Custom';navigate('?view=portfolio');return;
