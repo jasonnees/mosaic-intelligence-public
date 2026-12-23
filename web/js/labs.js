@@ -1,4 +1,5 @@
 import {household, incomeStudy, rolling, rules} from './income.js';
+import {retirementReport} from './retirement-report.js';
 import {simulate, PRESETS, ASSETS} from './model.js';
 
 const recovery=(r,last)=>r.trough===null?'No decline':r.recovery??'Unrecovered by '+last;
@@ -57,6 +58,19 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
   }
   const duration=n=>n+(n===1?' year':' years');
   const monthly=gap=>gap>0&&gap<6?'<$1':money(gap/12);
+  const report=retirementReport({table,esc,money,download,monthly});
+  let compareName=null,focusAfterRender=null;
+  function planActions(){
+    const plans=JSON.parse(displayed??'[]').filter(row=>row.view==='income');
+    if(!plans.some(row=>row.name===compareName))compareName=null;
+    return `<div class="toolbar plan-actions">
+      <button data-plan="jump">Save this plan</button>
+      ${plans.length?`<label>Compare with <select id="plan-baseline">
+        <option value="">Choose a saved plan</option>
+        ${plans.map(row=>`<option value="${esc(row.name)}" ${row.name===compareName?'selected':''}>${esc(row.name)}</option>`).join('')}
+      </select></label>`:'<span class="caption">Save a plan here to compare it with your next edit.</span>'}
+    </div>`;
+  }
   function householdControls(data,p){
     const field=(k,title,value=p[k])=>input('income-'+k,title,value);
     const check=(id,title,active)=>`<label class="check"><input type="checkbox" id="${id}" ${active?'checked':''}>${title}</label>`;
@@ -97,9 +111,10 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
       ${keysHtml(labels,colors)}
       ${plot([...bars,floor],{barmode:'stack',xaxis:axis,yaxis:{tickprefix:'$',rangemode:'tozero'}},false,false,'Annual income, portfolio withdrawals and gaps below essential expenses')}
       <p class="caption">Starting-year dollars. The dark marker shows essential expenses. Orange shows the amount missing in years when spending fell short.</p>
+      ${report.cuts(r)}
       <details><summary>Year-by-year spending and shortfalls</summary>
       ${table(r.rows.map(row=>({Year:row.year,'Benefits used':money(row.incomeUsed),'Portfolio draw':money(row.realPaid),
-        Spending:money(row.spending),'Essential gap':money(row.gap),'Ending balance':money(row.real)})))}</details></section>`;
+        Spending:money(row.spending),'Rule cut':money(row.ruleCut),'Unfunded budget':money(row.unfundedCut),'Essential gap':money(row.gap),'Ending balance':money(row.real)})))}</details></section>`;
   }
   function compareStarts(p,r,runs){
     if(runs.length===1)return '';
@@ -134,12 +149,19 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
       `Spending covered ${money(p.essentials)} in annual essentials for ${duration(p.years)}.`;
     const outcome=r.depleted?'exhausted the portfolio in '+r.depleted:'left '+money(r.ending)+' in starting-year dollars';
     const axis={dtick:Math.max(1,Math.ceil(p.years/8)),tickformat:'d'};
+    const scenarios=shelf(data,true);
+    const actions=`<div class="income-actions">${displayed?planActions():''}
+      <button type="button" data-print-income>Print summary</button></div>`;
+    const against=compareName&&displayed?JSON.parse(displayed).find(row=>row.name===compareName&&row.view==='income'):null;
+    const baseline=against?incomeStudy(data.returns,against.plan):null;
+    const comparison=against?report.compare(p,study,against,baseline):'';
+    const print=report.printable(p,study,against,baseline,data.manifest);
     const summary=`<div class="income-result ${r.gapYears?'has-gap':''}">
       ${answerPanel(result+' '+rules[p.rule]+' ('+p.start+'–'+end+') '+outcome+'.',end)}
       <div class="metrics">${metric('Essentials covered',(p.years-r.gapYears)+' of '+p.years+(p.years===1?' year':' years'),r.longest?duration(r.longest)+' in a row below essentials':'No essential shortfall')}
       ${metric('Worst monthly gap',monthly(r.worstGap),r.worstYear?'Annual gap ÷ 12 in '+r.worstYear:'Against essential expenses')}
       ${metric('Below full budget',duration(r.below),r.longestCut?duration(r.longestCut)+' in the longest stretch':'Full budget met every year')}
-      ${metric('Lifetime spending',money(r.total),'In starting-year dollars')}</div></div>`;
+      ${metric('Lifetime spending',money(r.total),'In starting-year dollars')}</div></div>`+actions+comparison;
     let html=coverageChart(r,p,axis)+compareStarts(p,r,runs);
 
     const paths=cohorts.map(c=>({name:rules[c.strategy],points:[{year:p.start-1,real:p.balance},...c.selected.rows]}));
@@ -170,7 +192,7 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
       <p>Inflation-linked keeps the initial budget’s buying power. Fixed dollars repeats its nominal amount. Percent of balance budgets ${pct(p.spend/p.balance)} of the opening total each year, using the unrounded initial rate.</p>
       <p>Guardrails start at the inflation-linked amount. From year two, if the planned rate exceeds 120% of the initial rate, trim the real budget 10%. Below 80%, raise it 10%. Carry the result forward within ±${fmt(p.flex,1)}% of initial purchasing power. All withdrawals stop at available funds.</p>
       <p>Depletion includes spending the last dollar in the final year. Recovery means regaining the previous real high after the largest year-end decline within retirement. Essentials take priority over flexible spending. Monthly gaps are annual shortfalls divided by 12. No taxes, fees or benefit eligibility calculations. Annual data miss intrayear moves. <a href="${esc(data.manifest.source_notes)}">Annual returns and CPI from Aswath Damodaran, NYU Stern</a>.</p></details></section>`;
-    return {heading,summary,controls,body:html+shelf(data,true)};
+    return {heading,summary,controls,body:html+scenarios+print};
   }
   function mountIncome(root,{heading,summary,controls,body},editing){
     // A number input fires change before Tab reaches the next field. Keep
@@ -187,18 +209,32 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
     root.innerHTML=heading+'<div id="income-summary" tabindex="-1" aria-live="polite">'+summary+'</div>'+controls+
       '<div id="income-report">'+body+'</div>';
     if(comparing)root.querySelector('#income-compareStart')?.focus({preventScroll:true});
+    if(focusAfterRender){
+      const target=root.querySelector(focusAfterRender);
+      focusAfterRender=null;
+      target?.focus({preventScroll:true});
+      target?.scrollIntoView({block:'start'});
+    }
   }
   const key='mosaic.scenarios.v1';
-  let displayed;
+  let displayed,validatedRaw,validatedData;
+  function compareAgainst(name){
+    compareName=name||null;
+    focusAfterRender=name?'#plan-comparison':'#plan-baseline';
+  }
   function snapshot(){
     if(state.view==='income')return structuredClone(retirement);
     const {weights,balance,real,start,end,highlight,log,scenario}=state;
     return {weights:{...weights},balance,real,start,end,highlight,log,scenario};
   }
   function saved(data){
-    const entries=JSON.parse(localStorage.getItem(key)??'[]');
+    const raw=localStorage.getItem(key)??'[]';
+    // Avoid rerunning four historical studies per saved plan on every edit.
+    // Parse a fresh copy so editing an opened plan cannot change its baseline.
+    if(displayed&&raw===validatedRaw&&validatedData===data)return JSON.parse(displayed);
+    const entries=JSON.parse(raw);
     if(!Array.isArray(entries)||entries.length>30)throw Error('Invalid list');
-    return entries.map(({name,view,plan})=>{
+    const checked=entries.map(({name,view,plan})=>{
       if(typeof name!=='string'||name.length>48||!['income','portfolio','compare'].includes(view))throw Error('Invalid scenario');
       const {weights,balance,start,end,real,highlight,log,scenario}=plan;
       if(view==='income'){
@@ -211,27 +247,42 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
       simulate(data.returns,weights,start,end,balance,real);
       return {name,view,plan:{weights,balance,start,end,real,highlight,log,scenario}};
     });
+    validatedData=data;
+    validatedRaw=raw;
+    displayed=JSON.stringify(checked);
+    return checked;
   }
   let source;
   function shelf(data,valid=true){
     source=data;
     let entries;
-    try{entries=saved(data);displayed=JSON.stringify(entries);}catch{return notice('Saved scenarios are inaccessible or invalid in this browser. Calculations still work.');}
+    try{entries=saved(data);}catch{displayed=null;return notice('Saved scenarios are inaccessible or invalid in this browser. Calculations still work.');}
     return `<section class="panel" id="scenarios"><h2>Saved scenarios</h2>
       <p class="caption">Only on this browser. Anyone using this profile can see saved amounts. Delete a plan here or clear site storage.</p>
       ${valid?'<div class="toolbar"><label>Scenario name <input id="plan-name" maxlength="48" autocomplete="off"></label><button data-plan="save">Save scenario</button></div>':''}
-      ${entries.map(({name,view},i)=>`<div class="plan-row"><strong>${esc(name)}</strong> <span>${view==='income'?'Retirement':'Portfolio'}</span><button data-plan="load" data-index="${i}">Open</button><button data-plan="delete" data-index="${i}">Delete</button></div>`).join('')}
+      ${entries.map(({name,view},i)=>`<div class="plan-row"><strong>${esc(name)}</strong> <span>${view==='income'?'Retirement':'Portfolio'}</span><button data-plan="load" data-index="${i}">Open</button>${valid&&view==='income'&&state.view==='income'?`<button data-plan="compare" data-index="${i}">Compare</button>`:''}<button data-plan="delete" data-index="${i}">Delete</button></div>`).join('')}
       <span role="status" id="storage-status"></span></section>`;
   }
   function manage(button,navigate,render){
     const {plan:action,index}=button.dataset;
+    if(action==='jump'){
+      const target=document.querySelector('#plan-name');
+      target?.focus({preventScroll:true});
+      target?.scrollIntoView({block:'center'});return;
+    }
+    if(action==='stop'){compareAgainst(null);render();return;}
     const status=document.querySelector('#storage-status');
     try{
+      const previous=displayed;
       const entries=saved(source);
-      if(JSON.stringify(entries)!==displayed){render();return;}
+      if(displayed!==previous){render();return;}
+      if(action==='compare'){compareAgainst(entries[index].name);render();return;}
       if(action==='load'){
         const {view,plan}=entries[index];
-        if(view==='income')retirement=prepare(plan);
+        if(view==='income'){
+          if(compareName===entries[index].name)compareName=null;
+          retirement=prepare(plan);
+        }
         else Object.assign(state,plan);
         navigate('?view='+view);return;
       }
@@ -240,11 +291,12 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
         if(!name||entries.some(p=>p.name===name)){status.textContent='Give this scenario a unique name.';return;}
         if(entries.length>=30){status.textContent='Delete one of the 30 scenarios to save another.';return;}
         entries.push({name,view:state.view,plan:snapshot()});
-      }else entries.splice(Number(index),1);
+      }else if(action==='delete')entries.splice(Number(index),1);
+      else return;
       localStorage.setItem(key,JSON.stringify(entries));render();
     }catch{status.textContent='Could not change saved scenarios. Check browser storage settings.';}
   }
-  return {analysis,init,dates,incomeView,mountIncome,edit,shelf,manage,
+  return {analysis,init,dates,incomeView,mountIncome,compareAgainst,edit,shelf,manage,
     copy(){retirement.balance=state.balance;retirement.weights={...state.weights};},
     full(){state.start=source.manifest.first_year;state.end=source.manifest.last_year;state.scenario=-1;}};
 }

@@ -27,6 +27,14 @@ The opening reserve equals the first net portfolio request times reserve years. 
 
 Yearly paths export nominal opening balance, requested and paid withdrawals, Social Security, pension payments, closing balance and cash. Real fields use starting-year dollars. `realPaid` is the portfolio withdrawal, `incomeUsed` is benefit income spent and `spending` is their sum. `gap` is the positive difference between essential costs and spending, or zero. The largest monthly shortfall is the largest annual essential gap divided by twelve. Runs of consecutive years below essentials and below the full budget are counted separately. Overlapping windows are historical observations and cannot estimate future probabilities.
 
+### Explaining spending cuts
+
+The yearly export splits the gap below the full inflation-adjusted budget (`cut`) into two parts. First, `ruleCut` measures how far planned spending with available benefits would fall below the budget if all requested withdrawals were paid. Second, `unfundedCut` measures the remaining gap due to insufficient assets. A missed increase above the original budget is excluded. Separately, `gap` counts only unpaid essentials. Adding it to the two components would count those dollars twice. The lab groups consecutive annual cuts into stretches and highlights the largest cumulative loss. Recovering the full budget ends a stretch.
+
+### Comparing plans
+
+Save a retirement scenario in this browser, then change any input or open a second one and choose the saved plan to compare. The saved values remain fixed while the current plan changes. The two selected replays may have different dates. For equal durations, the export also pairs every complete period by calendar start and end, regardless of how the two runs rank. Each plan is tested against its own essential budget. For different durations the lab omits matched counts. The print view includes only the current results and optional selected comparison. Printed copies and downloads contain household figures.
+
 ## Source operations
 
 The scheduled exporter requests all 12 [ECB reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html) in one SDMX series key. A single transport failure can affect the complete panel. At most three attempts are allowed for transient failures. Redirects, invalid row identity, date or unit, authorization failures and rate limits have no fallback. A missing peer leaves its own pair empty. Missing USD removes all dependent crosses. The observation calendar, receipt checks, same-day intersection and freshness rules are unchanged. The existing deployment and [health workflow](../.github/workflows/health.yml) monitor the result.
