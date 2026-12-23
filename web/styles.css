@@ -160,3 +160,33 @@ main:has(.overview-title) #snapshot-status .notice{clear:both}
 .plan-row strong{overflow-wrap:anywhere;margin-right:auto}
 #scenarios label{flex-wrap:wrap}
 @media(max-width:480px){.lab-controls .form-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}.lab-controls .field{justify-content:space-between}.pill-nav{column-gap:12px}}
+.income-result .answer-panel{max-width:none}
+.income-result.has-gap .answer-panel{border-color:#bf5d3e;background:#fffaf6}
+.income-result.has-gap .metric:nth-child(2) .metric-value{color:#a5452a}
+.income-result .metric-value{font-size:clamp(1rem,13cqi,1.85rem)}
+#household .field{justify-content:space-between}
+#household .caption{margin:10px 0 18px}
+#household .payments{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+#household .payment{display:grid;grid-template-columns:1.25fr 1fr;gap:12px;background:#f3f7fa;padding:16px;border-radius:8px}
+#household .payment .check{grid-column:1/-1}
+#household .toolbar{margin-bottom:0;align-items:end}
+#income-compare .toolbar{justify-content:space-between}
+#income-compare button{margin-top:12px}
+#income-compare th,#income-compare td{white-space:normal}
+#income-compare td:not(:first-child){font-variant-numeric:tabular-nums}
+#income-compare td:nth-child(2){background:#eff6fb;font-weight:600}
+@media(max-width:1050px){
+  #household .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #household .payments{grid-template-columns:1fr}
+}
+@media(max-width:520px){
+  #household .payment{padding:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+  #household select{padding-left:6px;padding-right:22px;background-position:right 5px center}
+  #income-compare td,#income-compare th{font-size:.79rem;padding:9px 5px}
+}
+@media(max-width:360px){
+  #household .form-grid,#household .payment{grid-template-columns:1fr}
+}
+#income-summary,#income-sources,#income-compare{scroll-margin-top:100px}
+#household [data-income-result]{margin-left:auto;background:#244e78;color:white}
+#household [data-income-result]:hover{background:#17324f}
