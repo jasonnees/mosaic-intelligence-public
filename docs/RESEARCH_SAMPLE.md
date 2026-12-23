@@ -40,3 +40,21 @@ Save a retirement scenario in this browser, then change any input or open a seco
 The scheduled exporter requests all 12 [ECB reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html) in one SDMX series key. A single transport failure can affect the complete panel. At most three attempts are allowed for transient failures. Redirects, invalid row identity, date or unit, authorization failures and rate limits have no fallback. A missing peer leaves its own pair empty. Missing USD removes all dependent crosses. The observation calendar, receipt checks, same-day intersection and freshness rules are unchanged. The existing deployment and [health workflow](../.github/workflows/health.yml) monitor the result.
 
 For outstanding access questions see [the publisher-specific rights plan](DATA_AVAILABILITY.md). No permission flag was changed.
+
+## Comparing visits and replaying matches
+
+The Overview compares fresh, published observations with the previous visit in this browser. Same-date changes are labelled as revisions. A reversal requires opposite nonzero directions and a newer observation date. Missing baselines, older dates, changed units or transformations and publication holds cannot produce a change. SOFR and DFF stay in their existing attributed views. The history comparison uses at least 12 strictly earlier observations from the selected chart. An extreme is higher or lower than at least 90% of that sample. These are descriptive comparisons. Saved household balances remain hidden until the 2022 example is requested.
+
+The Historical Lookalikes allocation table replays complete windows beginning in January after each match. It uses the highlighted mix, balance and real or nominal basis. The reference quarter and available yearly data bound each window. The original single-year replay remains available separately.
+
+## Retirement experiments
+
+The [experiments](../web/js/experiments.js) reuse the retirement engine. The spending grid tries the current budget, essentials alone where positive and twenty annual increments above essentials. The default increment is 0.25% of the opening portfolio rounded to whole dollars, with a one-dollar minimum. The highest qualifying tested amount is specific to this grid, budget, reserve, withdrawal rule and range of overlapping starts. There is no claim of a global optimum or future safety.
+
+* Work for one, three or five more years when at least one retirement year remains. The final year stays fixed. Apply the investment mix before adding each year-end contribution in real dollars. No pre-retirement withdrawal or benefit saving is assumed. Benefit dates stay fixed. Deflate fixed benefits to the new start and initialize the separate reserve at retirement.
+* Compare a different Social Security delay and amount supplied by the user. No statutory claiming factors are inferred.
+* Reverse the first five annual asset return vectors, or the whole period if shorter. Keep inflation dates fixed. The opening ranking uses real cumulative investment returns before withdrawals and reserves.
+* Raise inflation on essentials by the supplied number of percentage points. Each year multiply real essential costs by one plus the extra rate divided by one plus baseline inflation. Hold payments fixed and allocate them to essentials first.
+* Test complete 20-, 30-, 40- and 50-year durations. If the selected retirement is too recent, only complete historical counts appear for that duration.
+
+The household budget uses take-home pay. Housing includes loan principal and interest only once when linked. The expense shock changes other essentials. The monthly gap assumes all flexible spending is cut first. Coverage divides savings by the gap, without investment returns. The optional transfer multiplies stressed monthly expenses by twelve and preserves the other retirement inputs.

@@ -1,3 +1,4 @@
+import {experiments} from './experiment-view.js';
 import {household, incomeStudy, rolling, rules} from './income.js';
 import {retirementReport} from './retirement-report.js';
 import {simulate, PRESETS, ASSETS} from './model.js';
@@ -58,6 +59,7 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
   }
   const duration=n=>n+(n===1?' year':' years');
   const monthly=gap=>gap>0&&gap<6?'<$1':money(gap/12);
+  const trials=experiments({input,money,monthly,table,notice,download,esc,pct});
   const report=retirementReport({table,esc,money,download,monthly});
   let compareName=null,focusAfterRender=null;
   function planActions(){
@@ -151,6 +153,7 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
     const axis={dtick:Math.max(1,Math.ceil(p.years/8)),tickformat:'d'};
     const scenarios=shelf(data,true);
     const actions=`<div class="income-actions">${displayed?planActions():''}
+      <button type="button" data-jump-trial>Explore scenarios ↓</button>
       <button type="button" data-print-income>Print summary</button></div>`;
     const against=compareName&&displayed?JSON.parse(displayed).find(row=>row.name===compareName&&row.view==='income'):null;
     const baseline=against?incomeStudy(data.returns,against.plan):null;
@@ -162,7 +165,7 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
       ${metric('Worst monthly gap',monthly(r.worstGap),r.worstYear?'Annual gap ÷ 12 in '+r.worstYear:'Against essential expenses')}
       ${metric('Below full budget',duration(r.below),r.longestCut?duration(r.longestCut)+' in the longest stretch':'Full budget met every year')}
       ${metric('Lifetime spending',money(r.total),'In starting-year dollars')}</div></div>`+actions+comparison;
-    let html=coverageChart(r,p,axis)+compareStarts(p,r,runs);
+    let html=coverageChart(r,p,axis)+trials.view(data.returns,p,study)+compareStarts(p,r,runs);
 
     const paths=cohorts.map(c=>({name:rules[c.strategy],points:[{year:p.start-1,real:p.balance},...c.selected.rows]}));
     html+=`<section class="panel"><h2>How did the spending rules compare?</h2>
@@ -309,7 +312,13 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
       localStorage.setItem(key,JSON.stringify(entries));render();
     }catch{status.textContent='Could not change saved scenarios. Check browser storage settings.';}
   }
-  return {analysis,init,dates,impact,incomeView,mountIncome,compareAgainst,edit,shelf,manage,
+  return {analysis,init,dates,impact,trials,
+    useHousehold(costs){
+      if(!retirement)retirement=prepare({...initial,weights:{...state.weights},balance:state.balance});
+      edit('essentials',Math.round(costs.essentials*1200)/100);
+      edit('flexible',Math.round(costs.flexible*1200)/100);
+    },
+    budget(total){edit('flexible',total-retirement.essentials);},incomeView,mountIncome,compareAgainst,edit,shelf,manage,
     copy(){retirement.balance=state.balance;retirement.weights={...state.weights};},
     full(){state.start=source.manifest.first_year;state.end=source.manifest.last_year;state.scenario=-1;}};
 }

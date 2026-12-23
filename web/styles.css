@@ -248,3 +248,33 @@ main:has(.overview-title) #snapshot-status .notice{clear:both}
   .visit-brief li{grid-template-columns:1fr;gap:4px}
   .visit-brief li strong{text-align:left}
 }
+.experiment,#household-budget{scroll-margin-top:100px;border-top:3px solid #397684}
+.experiment>.field{max-width:26rem;font-weight:600}
+#experiment-form{margin:16px 0;align-items:end}
+#experiment-form .field{min-width:0;flex:1 1 140px;max-width:320px}
+#experiment-form button,[data-use-household]{background:#244e78;color:white}
+#experiment-output{margin-top:18px}
+#experiment-output h3{margin-top:18px}
+#experiment-output .table-wrap{max-height:345px;margin-bottom:12px}
+#experiment-output th{white-space:normal;min-width:110px}
+#experiment-output th:first-child{min-width:96px}
+#household-budget .field{justify-content:space-between}
+#household-budget .check{margin:18px 0 8px}
+#household-result th,#household-result td{white-space:normal}
+#household-result td:not(:first-child){font-weight:600;text-align:right;white-space:nowrap}
+#household-result th:not(:first-child){text-align:right}
+#household-result .table-wrap{margin-bottom:12px}
+.budget-outcome{border-left:4px solid #397684;padding:14px 18px;background:#eff6fa;color:#183b5a;font-weight:600}
+@media(max-width:520px){
+  #experiment-form .field{flex-basis:112px}
+  #experiment-output th{min-width:94px}
+  #household-result table{font-size:.8rem}
+}
+@media(max-width:610px){
+  #experiment-output .scenario-grid thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+  #experiment-output .scenario-grid,#experiment-output .scenario-grid tbody{display:block;width:100%;min-width:0}
+  #experiment-output .scenario-grid tr{display:block;border-bottom:1px solid #cad9e4}
+  #experiment-output .scenario-grid td{display:flex;justify-content:space-between;gap:10px;text-align:right;padding:6px 12px;white-space:normal;overflow-wrap:anywhere;font-weight:600;border:0}
+  #experiment-output .scenario-grid td:first-child{background:#edf4f9;color:#193f5e}
+  #experiment-output .scenario-grid td::before{content:attr(data-column);text-align:left;font-weight:400;color:#4a6178}
+}
