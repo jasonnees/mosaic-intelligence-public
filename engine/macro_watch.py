@@ -122,43 +122,49 @@ class ECBSourceError(ValueError):
 
 
 def _parse_ecb_csv(raw, currency, start, end):
+    return _parse_ecb_panel(raw, (currency,), start, end)[currency]
+
+
+def _parse_ecb_panel(raw, currencies, start, end):
     # The SDMX CSV provides the full EXR key and explicit units for each row.
     # An HTTP 200 response alone is not evidence of the requested series.
     if len(raw) > 2_000_000:
         raise ECBSourceError("source_schema")
-    identity = {"KEY": f"EXR.D.{currency}.EUR.SP00.A", "FREQ": "D", "CURRENCY": currency,
-                "CURRENCY_DENOM": "EUR", "EXR_TYPE": "SP00", "EXR_SUFFIX": "A",
-                "UNIT": currency, "UNIT_MULT": "0"}
-    dates, points = set(), []
+    identity = {"FREQ": "D", "CURRENCY_DENOM": "EUR", "EXR_TYPE": "SP00",
+                "EXR_SUFFIX": "A", "UNIT_MULT": "0"}
+    dates, points = set(), {ccy: [] for ccy in currencies}
     try:
         reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")), strict=True)
         fields = reader.fieldnames or []
         names = [name.strip() for name in fields]
-        if len(names) != len(set(names)) or not {*identity, "TIME_PERIOD", "OBS_VALUE"} <= set(names):
+        if len(names) != len(set(names)) or not {*identity, "KEY", "UNIT", "CURRENCY", "TIME_PERIOD", "OBS_VALUE"} <= set(names):
             raise ECBSourceError("source_schema")
         reader.fieldnames = names
         for row in reader:
             if None in row or any(value is None for value in row.values()):
                 raise ECBSourceError("source_schema")
             row = {key: value.strip() for key, value in row.items()}
-            if any(row[key] != value for key, value in identity.items()):
+            currency = row["CURRENCY"]
+            if (currency not in points or row["UNIT"] != currency
+                    or row["KEY"] != f"EXR.D.{currency}.EUR.SP00.A"
+                    or any(row[key] != value for key, value in identity.items())):
                 raise ECBSourceError("source_identity")
             day = date.fromisoformat(row["TIME_PERIOD"])
-            if day.isoformat() != row["TIME_PERIOD"] or not start <= day <= end or day in dates:
+            if day.isoformat() != row["TIME_PERIOD"] or not start <= day <= end or (currency, day) in dates:
                 raise ECBSourceError("source_schema")
-            dates.add(day)
+            dates.add((currency, day))
             # Explicitly missing observations remain gaps; never supply a zero or old rate.
             if row["OBS_VALUE"] == "":
                 continue
             value = float(row["OBS_VALUE"])
             if not math.isfinite(value) or value <= 0:
                 raise ECBSourceError("source_schema")
-            points.append({"date": day.isoformat(), "value": value})
+            points[currency].append({"date": day.isoformat(), "value": value})
     except ECBSourceError:
         raise
     except (UnicodeError, csv.Error, ValueError, TypeError, OverflowError):
         raise ECBSourceError("source_schema") from None
-    return sorted(points, key=lambda item: item["date"])
+    return {k: sorted(v, key=lambda item: item["date"]) for k, v in points.items()}
 
 
 def _ecb_http_date(value):
@@ -199,7 +205,8 @@ def _ecb_response_evidence(headers, attempt):
 
 
 def _currency_series(currency, now):
-    if currency not in CCYS:
+    batch = currency == "+".join(CCYS)
+    if not batch and currency not in CCYS:
         raise ECBSourceError("source_identity")
     key = f"D.{currency}.EUR.SP00.A"
     url = f"{ECB_BASE}/{key}"
@@ -209,7 +216,7 @@ def _currency_series(currency, now):
     # ECB only: at most three requests, with backoff and a slightly longer
     # read timeout after a failed request. Never retry identity or schema errors,
     # authorization, rate limits, TLS/proxy failures, or empty successful data.
-    for attempt, read_timeout in enumerate((25, 55, 55), 1):
+    for attempt, read_timeout in enumerate((60, 75, 75) if batch else (25, 55, 55), 1):
         try:
             response = requests.get(url, params=params, timeout=(5, read_timeout), allow_redirects=False,
                                     headers={"User-Agent": USER_AGENT, "Accept": "text/csv"})
@@ -220,7 +227,10 @@ def _currency_series(currency, now):
                 raise ECBSourceError("http_status", code, code in (502, 503, 504))
             if response.headers.get("Content-Type", "").split(";")[0].strip().lower() != "text/csv":
                 raise ECBSourceError("source_mime")
-            points = _parse_ecb_csv(response.content, currency, start, now.date())
+            if batch:
+                points = _parse_ecb_panel(response.content, CCYS, start, now.date())
+            else:
+                points = _parse_ecb_csv(response.content, currency, start, now.date())
             return points, _ecb_response_evidence(response.headers, attempt)
         except ECBSourceError as error:
             category, code, retry = error.category, error.code, error.retry
@@ -299,6 +309,25 @@ def _currency_watch(currency, name, result, retrieved, now):
     }, source, points
 
 
+def _fetch_ecb_panel(now):
+    """Use one SDMX key to avoid repeated requests for the same fixing."""
+    error = None
+    try:
+        panel, evidence = _currency_series("+".join(CCYS), now)
+    except Exception as exc:
+        panel, evidence = {}, None
+        error = exc.public_message if isinstance(exc, ECBSourceError) else _safe_error(exc)
+    retrieved = datetime.now(timezone.utc)
+    results = {}
+    for code in CCYS:
+        points = panel.get(code, [])
+        results[code] = {"points": points, "url": f"{ECB_BASE}/D.{code}.EUR.SP00.A",
+                         "accepted_response": evidence, "retrieved": retrieved}
+        if not points:
+            results[code]["error"] = error or "No usable observations returned"
+    return _assess_currencies(results, now)
+
+
 def _fetch_currencies(now):
     results = {}
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -315,6 +344,10 @@ def _fetch_currencies(now):
                 results[code] = {"points": [], "url": f"{ECB_BASE}/D.{code}.EUR.SP00.A",
                                  "accepted_response": None, "error": error.public_message if isinstance(error, ECBSourceError) else _safe_error(error)}
             results[code]["retrieved"] = datetime.now(timezone.utc)
+    return _assess_currencies(results, now)
+
+
+def _assess_currencies(results, now):
     # The shared release generation identifies bytes, not a post-fetch clock.
     # Assess all currency observations once acquisition is complete. Otherwise
     # crossing a publication deadline can make an old fixing look current,
@@ -1065,11 +1098,11 @@ def _fetch_trade(now):
     return watches, sources, series
 
 
-def build_macro_watch(now=None):
+def build_macro_watch(now=None, *, batch_ecb=False):
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
-    currencies, currency_sources, currency_series = _fetch_currencies(now)
+    currencies, currency_sources, currency_series = _fetch_ecb_panel(now) if batch_ecb else _fetch_currencies(now)
     shipping, shipping_sources, shipping_series = _shipping_watch(now)
     climate, climate_source, climate_series = _fetch_climate(now)
     with ThreadPoolExecutor(max_workers=5) as pool:

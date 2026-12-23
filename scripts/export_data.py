@@ -135,7 +135,7 @@ def export(output, offline=False):
                        'series': {'currencies': {}, 'shipping': {}, 'climate': {}},
                        'method_note': 'Offline preview: live global macro sources were not fetched.'}
     else:
-        macro_watch = build_macro_watch(now)
+        macro_watch = build_macro_watch(now, batch_ecb=True)
     write(output / 'macro-watch.json', macro_watch)
     household = household_context(now, offline=offline)
     validate_context(household, HOUSEHOLD_METRICS, datetime.now(timezone.utc), generated)

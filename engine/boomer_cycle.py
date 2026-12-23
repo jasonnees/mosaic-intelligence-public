@@ -21,7 +21,7 @@ GROUPS = {'silent': 'silent', 'silent and earlier': 'silent', 'baby boomer': 'bo
           'generation x': 'genx', 'millennial': 'millennial', 'millennials': 'millennial'}
 LIMIT = 2_000_000
 
-def parse_shares(raw):
+def parse_shares(raw, *, include_groups=False):
     reader = csv.DictReader(io.StringIO(raw.decode('utf-8-sig')))
     if not {'Date', 'Category', *FIELDS.values()} <= set(reader.fieldnames or []):
         raise ValueError('DFA generation-share columns changed')
@@ -58,7 +58,10 @@ def parse_shares(raw):
         if any(not 0 <= v <= 100 for v in values.values()):
             raise ValueError('Invalid Boomer share')
         year, quarter = key // 4, key % 4 + 1
-        points.append({'year': year, 'quarter': quarter, **values})
+        point = {'year': year, 'quarter': quarter, **values}
+        if include_groups:
+            point['groups'] = bucket
+        points.append(point)
     if len(points) < 80:
         raise ValueError('DFA history too short')
     return points
@@ -104,11 +107,12 @@ def build_boomer_context(now, offline=False, fetch=None):
         raw = (fetch or fetch_official)()
         if len(raw) > LIMIT:
             raise ValueError('DFA response too large')
-        points = parse_shares(raw)
+        points = parse_shares(raw, include_groups=True)
         last = points[-1]
         if (last['year'], last['quarter']) > (now.year, (now.month - 1)//3+1):
             raise ValueError('Future DFA quarter')
-        return {**base, 'status': 'available', 'retrieved': retrieved, 'points': points,
+        groups = [dict(year=p['year'], quarter=p['quarter'], **p.pop('groups')) for p in points]
+        return {**base, 'generations': groups, 'status': 'available', 'retrieved': retrieved, 'points': points,
                 'sha256': hashlib.sha256(raw).hexdigest(), 'reason': None}
     except Exception:
         return {**base, 'reason': 'Federal Reserve DFA retrieval or schema validation failed; direct cohort tests withheld.'}
