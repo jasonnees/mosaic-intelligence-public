@@ -1,4 +1,4 @@
-import {incomeStudy, rolling, rules} from './income.js';
+import {household, incomeStudy, rolling, rules} from './income.js';
 import {simulate, PRESETS, ASSETS} from './model.js';
 
 const recovery=(r,last)=>r.trough===null?'No decline':r.recovery??'Unrecovered by '+last;
@@ -41,55 +41,124 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
         '<p>Choose at least five calendar years for rolling returns.</p>'}
       <button type="button" data-all-years>Use full history</button></section>`;
   }
+  let flexible;
+  function prepare(plan){
+    const p=household(plan);
+    flexible=Number((p.spend-p.essentials).toPrecision(14));
+    return p;
+  }
   function edit(id,value){
     if(!retirement)return;
+    if(id==='start'&&value===retirement.compareStart)retirement.compareStart=retirement.start;
     if(ASSETS.includes(id))retirement.weights[id]=value;
+    else if(id==='flexible')flexible=value;
     else retirement[id]=value;
+    if(id==='essentials'||id==='flexible')retirement.spend=retirement.essentials+flexible;
+  }
+  const duration=n=>n+(n===1?' year':' years');
+  const monthly=gap=>gap>0&&gap<6?'<$1':money(gap/12);
+  function householdControls(data,p){
+    const field=(k,title,value=p[k])=>input('income-'+k,title,value);
+    const check=(id,title,active)=>`<label class="check"><input type="checkbox" id="${id}" ${active?'checked':''}>${title}</label>`;
+    const benefit=(key,name)=>`<div class="payment" role="group" aria-label="${name}">
+      ${field(key,name+' ($/year)')}${field(key+'Delay','Years until start')}
+      ${check('income-'+key+'Indexed','Adjust for inflation',p[key+'Indexed'])}</div>`;
+    const options=Object.entries(rules).map(([k,v])=>`<option value="${k}" ${k===p.rule?'selected':''}>${v}</option>`).join('');
+    return `<section class="panel lab-controls" id="household">
+      <h2>Household budget</h2>
+      <div class="form-grid">${field('essentials','Essentials ($/year)')}${field('flexible','Flexible spending ($/year)',flexible)}
+      ${field('balance','Starting balance ($)')}
+      <label class="field">Spending rule<select id="income-rule">${options}</select></label></div>
+      <p class="caption">The example assigns 90% of the budget to essentials. Enter your own amounts in starting-year dollars.</p>
+      <div class="payments">${benefit('ss','Social Security')}${benefit('pension','Pension')}</div>
+      <p class="caption">Enter annual payments. A delay of 0 starts at retirement. With inflation adjustment off, the dollar payment stays fixed, even if it starts later.</p>
+      <h3>Historical replay</h3>
+      <div class="form-grid">${field('start','Retirement year')}${field('years','Years in retirement')}
+      ${check('historical-cpi','Use historical inflation',p.inflation===null)}
+      ${input('income-inflation','Constant inflation (%)',p.inflation,p.inflation===null?'disabled':'')}</div>
+      <p class="caption">Choose complete years within ${data.manifest.first_year}–${data.manifest.last_year}. Payments starting after this window contribute nothing.</p>
+      <div class="form-grid">${ASSETS.map(k=>field(k,label[k],p.weights[k])).join('')}
+      ${field('reserve','Cash reserve (years)')}</div>
+      <p class="caption">The reserve covers this many years of the initial net portfolio withdrawal. The allocation applies to the remaining balance.</p>
+      <div class="toolbar">${field('flex','Guardrail flexibility (±%)')}
+      <button type="button" data-import-mix>Copy Stress Lab balance and mix</button>
+      <button type="button" data-income-result>View results ↑</button></div></section>`;
+  }
+  function coverageChart(r,p,axis){
+    const colors=['#338475','#4977a5','#cb6247','#183752'];
+    const labels=['Benefits used','Portfolio withdrawal','Unmet essentials','Essentials'];
+    const bars=['incomeUsed','realPaid','gap'].map((key,i)=>({
+      type:'bar',x:r.rows.map(row=>row.year),y:r.rows.map(row=>row[key]),
+      name:labels[i],marker:{color:colors[i]},hovertemplate:labels[i]+' · $%{y:,.2f}<extra></extra>'
+    }));
+    const floor=line(r.rows,'essentials',labels[3],colors[3],{mode:p.years===1?'markers':'lines',line:{color:colors[3],width:2,dash:'dash'}});
+    return `<section class="panel" id="income-sources"><h2>What paid for everyday expenses?</h2>
+      <p>Annual target <strong>${money(p.spend)}</strong> · Essentials <strong>${money(p.essentials)}</strong> · First portfolio withdrawal <strong>${money(r.rows[0].paid)}</strong></p>
+      ${keysHtml(labels,colors)}
+      ${plot([...bars,floor],{barmode:'stack',xaxis:axis,yaxis:{tickprefix:'$',rangemode:'tozero'}},false,false,'Annual income, portfolio withdrawals and gaps below essential expenses')}
+      <p class="caption">Starting-year dollars. The dark marker shows essential expenses. Orange shows the amount missing in years when spending fell short.</p>
+      <details><summary>Year-by-year spending and shortfalls</summary>
+      ${table(r.rows.map(row=>({Year:row.year,'Benefits used':money(row.incomeUsed),'Portfolio draw':money(row.realPaid),
+        Spending:money(row.spending),'Essential gap':money(row.gap),'Ending balance':money(row.real)})))}</details></section>`;
+  }
+  function compareStarts(p,r,runs){
+    if(runs.length===1)return '';
+    const choices=runs.filter(s=>s.start!==r.start).sort((a,b)=>a.start-b.start);
+    const other=choices.find(s=>s.start===p.compareStart)??choices.find(s=>s.start>r.start)??choices.at(-1);
+    const rows=[
+      ['Years below essentials',s=>s.gapYears],['First gap',s=>s.firstGap??'None'],
+      ['Largest monthly gap',s=>monthly(s.worstGap)],['Longest stretch below essentials',s=>duration(s.longest)],
+      ['Longest stretch below full budget',s=>duration(s.longestCut)],['Lifetime spending',s=>money(s.total)],
+      ['Portfolio exhausted',s=>s.depleted??'No'],['Ending balance',s=>money(s.ending)]
+    ];
+    p.compareStart=other.start;
+    const period=s=>s.start+'–'+(s.start+p.years-1);
+    return `<section class="panel" id="income-compare"><div class="toolbar"><h2>How much did timing matter?</h2>
+      <label>Compare ${p.start} with <select id="income-compareStart">${choices.map(s=>`<option ${s===other?'selected':''}>${s.start}</option>`).join('')}</select></label></div>
+      <p class="caption">Replay the same plan in two historical periods. Both retirements start with the same savings, spending power and benefit delays. No extra working years or contributions are assumed.</p>
+      ${table(rows.map(([measure,read])=>({Measure:measure,[period(r)]:String(read(r)),[period(other)]:String(read(other))})))}
+      <button data-worst="${other.start}">Explore ${other.start} retirement</button></section>`;
   }
   function incomeView(data){
-    if(!retirement)retirement={...initial,weights:{...state.weights},balance:state.balance,spend:state.balance*.04};
+    if(!retirement)retirement=prepare({...initial,weights:{...state.weights},balance:state.balance,spend:state.balance*.04});
     const p=retirement;
-    const field=(k,title,value=p[k])=>input('income-'+k,title,value);
-    const options=Object.entries(rules).map(([k,v])=>`<option value="${k}" ${k===p.rule?'selected':''}>${v}</option>`).join('');
-    let html=intro('RETIREMENT INCOME STRESS LAB','How long did the money last?',
-      'Compare four withdrawal rules across U.S. market history.')+tabs();
-    const controls=
-      `<section class="panel lab-controls"><div class="form-grid">
-      ${field('balance','Starting balance ($)')}${field('spend','First withdrawal ($)')}
-      ${field('start','Retirement year')}${field('years','Years in retirement')}
-      ${ASSETS.map(k=>field(k,label[k],p.weights[k])).join('')}${field('reserve','Cash reserve (years)')}
-      <label class="field">Withdrawal rule<select id="income-rule">${options}</select></label>
-      ${field('flex','Guardrail flexibility (±%)')}
-      <label class="check"><input type="checkbox" id="historical-cpi" ${p.inflation===null?'checked':''}>Use historical inflation</label>
-      ${input('income-inflation','Constant inflation (%)',p.inflation,p.inflation===null?'disabled':'')}</div>
-      <p class="caption">Choose a start and duration inside ${data.manifest.first_year}–${data.manifest.last_year}. The reserve comes out of the starting balance. The mix applies to the rest.</p>
-      <button type="button" data-import-mix>Copy Stress Lab balance and mix</button></section>`;
+    const heading=intro('RETIREMENT INCOME STRESS LAB','Could you cover the essentials?',
+      'Test a household budget across U.S. market history. Compare four ways to spend in retirement.')+tabs();
+    const controls=householdControls(data,p);
     let study;
-    try{study=incomeStudy(data.returns,p);}catch(e){return html+notice(e.message)+controls+shelf(data,false);}
-    const {selected:r,runs,survived,funded,cohorts}=study;
+    try{study=incomeStudy(data.returns,p);}catch(e){return {heading,summary:notice(e.message),controls,body:shelf(data,false)};}
+    const {selected:r,runs,survived,covered,cohorts}=study;
     const end=p.start+p.years-1;
     const worst=runs[0];
-    html+=answerPanel(rules[p.rule]+' spending for a '+p.start+' retirement '+(r.depleted?'exhausted the portfolio in '+r.depleted:'left '+money(r.ending)+' in starting-year dollars')+
-      '. '+(r.below?'Spending fell below the initial buying power in '+r.below+' of '+p.years+' years.':'Spending kept its initial buying power for all '+p.years+' years.'),end)+controls+
-      '<div class="metrics">'+metric('Lifetime spending',money(r.total),'Starting-year dollars')+
-      metric('Lowest annual spending',money(r.minimum),'Starting-year dollars')+
-      metric('Largest real decline',pct(r.drawdown),'Includes withdrawals')+
-      metric('Peak recovered',recovery(r,end),'After the deepest loss')+'</div>';
+    const result=!p.essentials?'No essential expenses entered.':r.gapYears?`You first fell short of essentials in ${r.firstGap}. The largest gap averaged ${monthly(r.worstGap)} a month in ${r.worstYear}.`:
+      `Spending covered ${money(p.essentials)} in annual essentials for ${duration(p.years)}.`;
+    const outcome=r.depleted?'exhausted the portfolio in '+r.depleted:'left '+money(r.ending)+' in starting-year dollars';
+    const axis={dtick:Math.max(1,Math.ceil(p.years/8)),tickformat:'d'};
+    const summary=`<div class="income-result ${r.gapYears?'has-gap':''}">
+      ${answerPanel(result+' '+rules[p.rule]+' ('+p.start+'–'+end+') '+outcome+'.',end)}
+      <div class="metrics">${metric('Essentials covered',(p.years-r.gapYears)+' of '+p.years+(p.years===1?' year':' years'),r.longest?duration(r.longest)+' in a row below essentials':'No essential shortfall')}
+      ${metric('Worst monthly gap',monthly(r.worstGap),r.worstYear?'Annual gap ÷ 12 in '+r.worstYear:'Against essential expenses')}
+      ${metric('Below full budget',duration(r.below),r.longestCut?duration(r.longestCut)+' in the longest stretch':'Full budget met every year')}
+      ${metric('Lifetime spending',money(r.total),'In starting-year dollars')}</div></div>`;
+    let html=coverageChart(r,p,axis)+compareStarts(p,r,runs);
+
     const paths=cohorts.map(c=>({name:rules[c.strategy],points:[{year:p.start-1,real:p.balance},...c.selected.rows]}));
-    html+=`<section class="panel"><h2>What remained after withdrawals?</h2>
+    html+=`<section class="panel"><h2>How did the spending rules compare?</h2>
+      <p class="caption">With ${esc(rules[p.rule].toLowerCase())} spending, the largest decline in purchasing power was ${pct(r.drawdown)}, including withdrawals. Previous peak recovery · ${recovery(r,end)}</p>
+      <h3>Portfolio balance in starting-year dollars</h3>
       ${keysHtml(paths.map(v=>v.name))}${plot(paths.map((v,i)=>line(v.points,'real',v.name,palette[i],{opacity:v.name===rules[p.rule]?1:.55})),
-        {yaxis:{tickprefix:'$'},xaxis:{dtick:Math.max(1,Math.ceil(p.years/8))}},false,false,'Real year-end balance under four spending rules')}
+        {yaxis:{tickprefix:'$'},xaxis:axis},false,false,'Real year-end balance under four spending rules')}
       <h3>Annual spending in starting-year dollars</h3>
-      ${plot(paths.map((v,i)=>line(v.points.slice(1),'realPaid',v.name,palette[i],{mode:'lines+markers'})),
-        {height:265,yaxis:{tickprefix:'$',rangemode:'tozero'},xaxis:{dtick:Math.max(1,Math.ceil(p.years/8))}},true,false,'Inflation-adjusted annual withdrawals by rule')}
-      ${table(cohorts.map(({selected:s})=>({Rule:rules[s.strategy],'Total spent':money(s.total),'Lowest spending':money(s.minimum),
+      ${plot(paths.map((v,i)=>line(v.points.slice(1),'spending',v.name,palette[i],{mode:'lines+markers'})),
+        {height:265,yaxis:{tickprefix:'$',rangemode:'tozero'},xaxis:axis},true,false,'Inflation-adjusted household spending by rule')}
+      ${table(cohorts.map(({selected:s})=>({Rule:rules[s.strategy],'Years below essentials':String(s.gapYears),'Worst monthly gap':monthly(s.worstGap),'Total spent':money(s.total),'Lowest spending':money(s.minimum),
         'First unpaid request':String(s.shortfall??'None'),'Depletion year':String(s.depleted??'None'),'Real balance':money(s.ending)})))}
       <div class="download-row">${download('Download yearly paths',cohorts.flatMap(c=>c.selected.rows.map(row=>({rule:rules[c.strategy],...row}))),'retirement-paths.csv')}</div></section>`;
-    const cohortRows=runs.map(s=>({Year:s.start,'Real spending':s.total,'Lowest spending':s.minimum,'Years below target':String(s.below),
+    const cohortRows=runs.map(s=>({Year:s.start,'Years below essentials':String(s.gapYears),'Longest essential gap (years)':String(s.longest),'Worst monthly gap':s.worstGap/12,'Real spending':s.total,'Lowest spending':s.minimum,'Years below target':String(s.below),
       'Depletion year':String(s.depleted??'None'),'Ending real balance':s.ending,'Real decline (%)':100*s.drawdown}));
     html+=`<section class="panel"><h2>Which retirements were hardest?</h2>
-      <p>For ${esc(rules[p.rule].toLowerCase())}, ${survived} of ${runs.length} retirements finished with money left. ${funded} maintained the initial spending power every year. The lowest lifetime spending began in ${worst.start}, with ties ranked by ending balance.</p>
-      ${table(cohorts.map(c=>({Rule:rules[c.strategy],'Positive ending balance':c.survived+' of '+runs.length,
+      <p>For ${esc(rules[p.rule].toLowerCase())}, ${survived} of ${runs.length} retirements finished with money left. ${covered} covered essentials every year. The lowest lifetime spending began in ${worst.start}, with ties ranked by ending balance.</p>
+      ${table(cohorts.map(c=>({Rule:rules[c.strategy],'Covered essentials every year':c.covered+' of '+runs.length,'Positive ending balance':c.survived+' of '+runs.length,
         'Met spending target every year':c.funded+' of '+runs.length,'Lowest total spending':money(c.runs[0].total)})))}
       <p class="caption">Overlapping ${p.years}-year U.S. periods share many of the same returns. These counts cannot estimate the odds of future success. A percentage rule can keep a balance by cutting spending sharply.</p>
       <h3>Lowest spending under the selected rule</h3>${table(cohortRows.slice(0,5))}
@@ -97,10 +166,27 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
       ${download('Download all start years',cohortRows,'retirements.csv')}</div></section>
       <section class="panel"><details><summary>Withdrawal rules and assumptions</summary>
       <p>Withdraw at the start of each year, using the separate Treasury bill reserve first. It earns the cash return and is never replenished. Rebalance the remaining investment account annually. Apply returns and inflation after spending. Real values use the selected inflation path. The constant setting changes inflation alone.</p>
-      <p>Inflation-linked keeps the first withdrawal’s buying power. Fixed dollars repeats its nominal amount. Percent of balance takes ${pct(p.spend/p.balance)} of the opening total each year, using the unrounded initial rate.</p>
+      <p>Each rule sets the household budget before benefits. Social Security and pension payments start after the selected number of full years. Indexed amounts follow the chosen inflation path from retirement. Income reduces the portfolio request dollar for dollar. If payments exceed a reduced budget, they can restore spending up to the full inflation-adjusted target. Further surplus is excluded and earns no return.</p>
+      <p>Inflation-linked keeps the initial budget’s buying power. Fixed dollars repeats its nominal amount. Percent of balance budgets ${pct(p.spend/p.balance)} of the opening total each year, using the unrounded initial rate.</p>
       <p>Guardrails start at the inflation-linked amount. From year two, if the planned rate exceeds 120% of the initial rate, trim the real budget 10%. Below 80%, raise it 10%. Carry the result forward within ±${fmt(p.flex,1)}% of initial purchasing power. All withdrawals stop at available funds.</p>
-      <p>Depletion includes spending the last dollar in the final year. Recovery means regaining the previous real high after the largest year-end decline within retirement. No taxes, expenses, benefits or other income. Annual data miss intrayear moves. <a href="${esc(data.manifest.source_notes)}">Annual returns and CPI from Aswath Damodaran, NYU Stern</a>.</p></details></section>`;
-    return html+shelf(data,true);
+      <p>Depletion includes spending the last dollar in the final year. Recovery means regaining the previous real high after the largest year-end decline within retirement. Essentials take priority over flexible spending. Monthly gaps are annual shortfalls divided by 12. No taxes, fees or benefit eligibility calculations. Annual data miss intrayear moves. <a href="${esc(data.manifest.source_notes)}">Annual returns and CPI from Aswath Damodaran, NYU Stern</a>.</p></details></section>`;
+    return {heading,summary,controls,body:html+shelf(data,true)};
+  }
+  function mountIncome(root,{heading,summary,controls,body},editing){
+    // A number input fires change before Tab reaches the next field. Keep
+    // the actual controls mounted while rebuilding the results around them.
+    if(editing&&root.querySelector('#household')){
+      root.querySelector('#income-summary').innerHTML=summary;
+      root.querySelector('#income-report').innerHTML=body;
+      const inflation=root.querySelector('#income-inflation');
+      inflation.disabled=retirement.inflation===null;
+      if(editing==='historical-cpi')inflation.value=retirement.inflation??'';
+      return;
+    }
+    const comparing=document.activeElement?.id==='income-compareStart';
+    root.innerHTML=heading+'<div id="income-summary" tabindex="-1" aria-live="polite">'+summary+'</div>'+controls+
+      '<div id="income-report">'+body+'</div>';
+    if(comparing)root.querySelector('#income-compareStart')?.focus({preventScroll:true});
   }
   const key='mosaic.scenarios.v1';
   let displayed;
@@ -145,7 +231,7 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
       if(JSON.stringify(entries)!==displayed){render();return;}
       if(action==='load'){
         const {view,plan}=entries[index];
-        if(view==='income')retirement=plan;
+        if(view==='income')retirement=prepare(plan);
         else Object.assign(state,plan);
         navigate('?view='+view);return;
       }
@@ -158,7 +244,7 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
       localStorage.setItem(key,JSON.stringify(entries));render();
     }catch{status.textContent='Could not change saved scenarios. Check browser storage settings.';}
   }
-  return {analysis,init,dates,incomeView,edit,shelf,manage,
+  return {analysis,init,dates,incomeView,mountIncome,edit,shelf,manage,
     copy(){retirement.balance=state.balance;retirement.weights={...state.weights};},
     full(){state.start=source.manifest.first_year;state.end=source.manifest.last_year;state.scenario=-1;}};
 }

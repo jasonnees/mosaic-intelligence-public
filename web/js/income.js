@@ -16,23 +16,40 @@ export function rolling(annual, end, lengths=[5,10,20,30]){
   }));
 }
 
+// Old saved plans contain only a single spending target. Keep their withdrawals
+// unchanged and apply the same illustrative 90/10 split as a new example.
+export function household(plan){
+  return {essentials:plan.spend*.9,ss:0,ssDelay:0,ssIndexed:true,
+    pension:0,pensionDelay:0,pensionIndexed:false,...plan};
+}
+
 export function incomeStudy(data,plan){
   const {balance,weights,spend,start,years,reserve,flex,inflation,rule}=plan;
+  const {essentials,ss,ssDelay,ssIndexed,pension,pensionDelay,pensionIndexed}=household(plan);
   const first=data[0]?.year,last=data.at(-1)?.year;
   if(!Number.isInteger(years)||years<1||!Number.isInteger(start)||start<first||start+years-1>last)
     throw Error('Choose a complete retirement window within '+first+'–'+last+'.');
-  if(!Object.hasOwn(rules,rule)||![balance,spend,flex,reserve].every(Number.isFinite)||
-     spend<=0||spend>balance||flex<0||flex>100||reserve<0||reserve*spend>balance||
+  if(!Number.isFinite(spend)||!Number.isFinite(essentials)||essentials<0||spend<=0||essentials>spend)
+    throw Error('Enter nonnegative essential and flexible expenses with a positive annual total.');
+  if(![ss,pension].every(v=>Number.isFinite(v)&&v>=0)||
+     ![ssDelay,pensionDelay].every(v=>Number.isInteger(v)&&v>=0)||
+     ![ssIndexed,pensionIndexed].every(v=>typeof v==='boolean'))
+    throw Error('Enter nonnegative annual income and whole years of delay.');
+  const firstDraw=Math.max(0,spend-(ssDelay===0?ss:0)-(pensionDelay===0?pension:0));
+  if(!Object.hasOwn(rules,rule)||![balance,flex,reserve].every(Number.isFinite)||
+     flex<0||flex>100||reserve<0||reserve*firstDraw>balance||
      (inflation!==null && (!Number.isFinite(inflation)||inflation<=-100||inflation>100)))
-    throw Error('Check spending, reserve size, inflation and flexibility. Spending and the opening reserve must each fit within the balance.');
+    throw Error('Check the rule, inflation and flexibility. The opening reserve must fit within the balance.');
   const annual=simulate(data,weights,first,last,balance,true).annual;
   if(data.some((r,i)=>r.year!==annual[i]?.year || !Number.isFinite(r.cash)||r.cash<=-1))
     throw Error('Incomplete annual cash returns.');
   const rate=spend/balance;
   function retire(index,strategy){
-    let cash=reserve*spend,invested=balance-cash,prices=1,budget=spend;
+    let cash=reserve*firstDraw,invested=balance-cash,prices=1,budget=spend;
     let high=balance,target=balance,drawdown=0,trough=null;
     let depleted=null,shortfall=null,total=0,minimum=Infinity,below=0;
+    let gapYears=0,firstGap=null,worstGap=0,worstYear=null,streak=0,longest=0;
+    let cutStreak=0,longestCut=0;
     const rows=[];
     for(let i=index;i<index+years;i++){
       const {year,nominal}=annual[i],opening=invested+cash;
@@ -42,33 +59,52 @@ export function incomeStudy(data,plan){
         if(ratio>rate*1.2)budget=Math.max(spend*(1-flex/100),budget*.9);
         else if(ratio<rate*.8)budget=Math.min(spend*(1+flex/100),budget*1.1);
       }
-      const requested={real:spend*prices,nominal:spend,share:opening*rate,bands:budget*prices}[strategy];
+      // The rule sets a household budget. Offset it with income first.
+      // A fixed payment is quoted in nominal dollars even during its delay.
+      const planned={real:spend*prices,nominal:spend,share:opening*rate,bands:budget*prices}[strategy];
+      const socialSecurity=i-index<ssDelay?0:ss*(ssIndexed?prices:1);
+      const pensionPayment=i-index<pensionDelay?0:pension*(pensionIndexed?prices:1);
+      const income=socialSecurity+pensionPayment;
+      const requested=Math.max(0,planned-income);
       const paid=Math.min(opening,requested),fromCash=Math.min(cash,paid);
       const realPaid=paid/prices;
+      const incomeUsed=Math.min(income,Math.max(planned,spend*prices))/prices;
+      const spending=realPaid+incomeUsed;
+      const gap=spending+1e-7<essentials?essentials-spending:0;
+      if(gap){
+        gapYears++;
+        firstGap??=year;
+        longest=Math.max(longest,++streak);
+        if(gap>worstGap+1e-7){worstGap=gap;worstYear=year;}
+      }else streak=0;
       if(paid+1e-7<requested)shortfall??=year;
-      if(realPaid+1e-7<spend)below++;
-      minimum=Math.min(minimum,realPaid);
-      total+=realPaid;
+      if(spending+1e-7<spend){
+        below++;
+        longestCut=Math.max(longestCut,++cutStreak);
+      }else cutStreak=0;
+      minimum=Math.min(minimum,spending);
+      total+=spending;
       cash=(cash-fromCash)*(1+data[i].cash);
       invested=Math.max(0,invested-(paid-fromCash))*(1+nominal);
       if(paid===opening){depleted??=year;invested=cash=0;}
       prices*=1+cpi;
       const closing=invested+cash,real=closing/prices;
-      if(![real,closing,prices,total].every(Number.isFinite))throw Error('These inputs exceed the supported range.');
+      if(![real,closing,prices,total,income,planned].every(Number.isFinite))throw Error('These inputs exceed the supported range.');
       high=Math.max(high,real);
       const decline=real/high-1;
       if(decline<drawdown-1e-12){drawdown=decline;trough=year;target=high;}
-      rows.push({year,opening,requested,paid,realPaid,closing,real,cash,decline,cpi,nominal});
+      rows.push({year,opening,requested,paid,realPaid,socialSecurity,pensionPayment,incomeUsed,spending,essentials,gap,closing,real,cash,decline,cpi,nominal});
     }
     const recovery=trough===null?null:rows.find(r=>r.year>trough&&r.real>=target-1e-8)?.year??null;
     return {strategy,start:data[index].year,rows,depleted,shortfall,minimum,below,total,
-      ending:rows.at(-1).real,drawdown,trough,recovery};
+      gapYears,firstGap,worstGap,worstYear,longest,longestCut,ending:rows.at(-1).real,drawdown,trough,recovery};
   }
   const cohorts=Object.keys(rules).map(strategy=>{
     const runs=data.slice(0,data.length-years+1).map((_,i)=>retire(i,strategy));
     const selected=runs.find(r=>r.start===start);
     runs.sort((a,b)=>a.total+1e-6<b.total?-1:b.total+1e-6<a.total?1:a.ending-b.ending);
     return {strategy,selected,runs,survived:runs.filter(r=>r.depleted===null).length,
+      covered:runs.filter(r=>r.gapYears===0).length,
       funded:runs.filter(r=>r.below===0).length};
   });
   return {cohorts,...cohorts.find(c=>c.strategy===rule)};

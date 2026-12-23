@@ -1420,7 +1420,7 @@ async function sovereignView(){
   html+='<section class="panel"><h2>Latest reported observations</h2>'+table(data.metrics.map(m=>({Economy:m.name,'Debt / GDP (%)':m.points.filter(p=>Number.isFinite(p.value)).at(-1)?.value,Observation:m.latest_observation,Status:contextMetricStatus(m,data.generated)})))+'<details><summary>Source, definitions and limitations</summary><p>'+esc(data.method)+'</p><p>Source: Bank for International Settlements (BIS), Credit to the non-financial sector, series WS_TC 2.0. Nominal debt values; excludes liabilities outside core debt instruments. No inference of reset dates, maturity schedules, or default risk. U.S. federal Treasury stock/auctions on Global Macro Watch use a different scope.</p><p><a href="https://data.bis.org/topics/TOTAL_CREDIT">BIS data and methodology</a> · <a href="https://data.bis.org/help/legal">BIS statistical reuse terms</a></p>'+table(data.metrics.map(m=>({Economy:m.name,Publisher:m.publisher,Source:m.source_url,Retrieved:m.retrieved,Reason:m.error})))+'</details></section>';
   return html;
 }
-async function render(){
+async function render(editedField=null){
   nav();
   if(refreshing||!catalog)return;
   if(rendering){rerender=true;task++;return;}
@@ -1429,7 +1429,8 @@ async function render(){
   try{
     let html=['regimes','fiscal','lookalikes'].includes(state.view)?await studies.view(catalog):state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='cycles'?await cyclesView():state.view==='boomer'?await boomerView():state.view==='health'?await healthView():state.view==='sovereign'?await sovereignView():state.view==='valuation'?await valuationView():state.view==='stocks'?await stockValuationView():state.view==='household'?await householdView():state.view==='macro'?await macroWatchView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():state.view==='income'?lab.incomeView(await load('portfolio')):['cpi','gdp'].includes(state.view)?await macroView():await riskView();
     if(current!==task)return;
-    $('#content').innerHTML=html;
+    if(state.view==='income')lab.mountIncome($('#content'),html,editedField);
+    else $('#content').innerHTML=html;
     // Keep attribution beside the first chart without preceding the main insight.
     const brief=$('.overview-brief');
     if(brief)brief.after(fredNotice);
@@ -1520,6 +1521,10 @@ document.addEventListener('click',e=>{
   }
   const plan=e.target.closest('[data-plan]');
   if(plan){lab.manage(plan,navigate,render);return;}
+  if(e.target.hasAttribute('data-income-result')){
+    const summary=$('#income-summary');
+    summary.focus({preventScroll:true});summary.scrollIntoView({block:'start'});return;
+  }
   if(e.target.hasAttribute('data-import-mix')){lab.copy();render();return;}
   if(e.target.hasAttribute('data-worst')){lab.edit('start',Number(e.target.dataset.worst));pendingFocus='heading';render();return;}
   if(e.target.hasAttribute('data-all-years')){lab.full();pendingFocus='heading';render();return;}
@@ -1550,13 +1555,17 @@ document.addEventListener('change',e=>{
   else if(t.id==='macro-recent')state.macroRecent=t.checked;
   else if(t.dataset.cpiSeries){state.cpiSeries=t.checked?[...state.cpiSeries,t.dataset.cpiSeries]:state.cpiSeries.filter(s=>s!==t.dataset.cpiSeries);}
   else if(t.id==='historical-cpi')lab.edit('inflation',t.checked?null:2.5);
-  else if(t.id.startsWith('income-'))lab.edit(t.id.slice(7),t.tagName==='SELECT'?t.value:t.valueAsNumber);
+  else if(t.id.startsWith('income-')){
+    const value=t.type==='checkbox'?t.checked:t.id==='income-rule'?t.value:
+      t.id==='income-compareStart'?Number(t.value):t.valueAsNumber;
+    lab.edit(t.id.slice(7),value);
+  }
   else if(t.dataset.weight){state.weights[t.dataset.weight]=t.valueAsNumber;state.highlight='Custom';}
   else if(['balance','start','end'].includes(t.id)){state[t.id]=t.valueAsNumber;if(t.id!=='balance')state.scenario=-1;}
   else if(['real','log'].includes(t.id))state[t.id]=t.checked;
   else if(t.id==='highlight')state.highlight=t.value;
   else return;
-  render();
+  render(t.closest('#household')?t.id:null);
 });
 $('#menu-toggle').addEventListener('click',()=>{const open=$('#sidebar').classList.contains('open');setMenu(!open,open);});
 $('#menu-backdrop').addEventListener('click',()=>setMenu(false,true));
