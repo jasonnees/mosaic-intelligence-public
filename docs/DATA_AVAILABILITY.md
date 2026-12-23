@@ -45,3 +45,13 @@ For each source, record the legal entity, permitted delivery route, cost, update
 1. Inspect the scheduled export log for failures and the list of older archive entries. Verify the release against its manifest and check the valuation and dollar freshness results and both trade sources.
 2. Inspect Macro Watch and Corporate valuation on desktop and mobile. On an outage the current warning should appear before the historical values. On recovery the archive panels should disappear. A partial or mismatched trade month must never produce a directional headline.
 3. Confirm the next independently scheduled refresh. Keep issue reporting active for any missing source. Compare the generated and observation dates with the preceding release to distinguish an unchanged publication from a failed fetch.
+
+## Private Eulerpool companion
+
+For personal research, [the local report generator](../scripts/eulerpool_private.py) reads `EULERPOOL_API_KEY` from the shell. From a checkout with the locked Python requirements installed, run `python scripts/eulerpool_private.py`. The script makes at most 12 read requests to the [Eulerpool macro API](https://eulerpool.com/developers/api/macro), with one short history for each source-only catalog series. It uses a bearer header on a fixed HTTPS origin, declines redirects and stops on authentication failure or quota exhaustion. No API key is needed for public builds.
+
+The report is a dated personal snapshot at `~/Documents/MosaicIncome-private/eulerpool.html`. Keep it private, including on devices where Documents syncs to other accounts. It includes no scripts, raw downloads or background requests. Opening it does not refresh data. Each successful run replaces the report. If an individual source fails, the replacement omits its chart and shows a warning. If all sources fail, the previous dated file stays in place.
+
+Charts use the level of each index, price, yield or spread. Each series may have a different last observation and lookback. Rate and spread changes use basis points. Other changes are percentages over the displayed interval. Missing values remain missing. This file does not affect watch rules or public availability.
+
+Keep the key and private results outside Git, deployment jobs, hosted assets and CI artifacts. API access alone does not establish rights to display or redistribute data. Review the [licensing terms](https://eulerpool.com/financial-data-api/licensing), [plan limits](https://eulerpool.com/financial-data-api/pricing) and upstream rights before any public use.
