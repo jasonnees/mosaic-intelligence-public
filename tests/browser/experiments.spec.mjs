@@ -2,6 +2,7 @@ import {test,expect,openView} from './fixtures.mjs';
 
 test('retirement scenarios preserve the active plan and test complete windows',async({page},testInfo)=>{
   await openView(page,'income','Retirement Income Stress Lab');
+  const start=Number(await page.locator('#income-start').inputValue());
   await page.locator('[data-jump-trial]').click();
   const topic=page.locator('#trial-topic'),out=page.locator('#experiment-output');
   const calculate=page.locator('#experiment-form button');
@@ -24,12 +25,12 @@ test('retirement scenarios preserve the active plan and test complete windows',a
   await page.locator('#trial-contribution').fill('5000');
   await calculate.click();
   await expect(out.locator('tbody tr')).toHaveCount(4);
-  await expect(out).toContainText('1971');
+  await expect(out).toContainText(String(start+5));
   await topic.selectOption('benefit');
   await page.locator('#trial-delay').fill('3');
   await page.locator('#trial-amount').fill('4000');
   await calculate.click();
-  await expect(out).toContainText('1969');
+  await expect(out).toContainText(String(start+3));
   await expect(out).toContainText('69 of 69');
   await topic.selectOption('sequence');
   await expect(out).toContainText('Reversed');
@@ -43,9 +44,9 @@ test('retirement scenarios preserve the active plan and test complete windows',a
   await expect(out.locator('tbody tr')).toHaveCount(4);
   await expect(out).toContainText('of 49');
   await page.locator('#experiments').screenshot({path:testInfo.outputPath('longevity.png')});
-  await expect(page.locator('#income-start')).toHaveValue('1966');
+  await expect(page.locator('#income-start')).toHaveValue(String(start));
   await expect(page.locator('#income-ss')).toHaveValue('0');
-  await expect(page.locator('#income-end')).toHaveValue('1995');
+  await expect(page.locator('#income-end')).toHaveValue(String(start+29));
   expect(page.url()).not.toMatch(/5000|4000/);
 });
 

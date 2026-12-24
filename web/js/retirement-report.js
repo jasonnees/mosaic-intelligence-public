@@ -1,7 +1,7 @@
 import {household,pairedStarts,rules,spendingCuts} from './income.js';
 
 const period=(a,b)=>a===b?String(a):a+'–'+b;
-const windowLabel=p=>period(p.start,p.start+p.years-1);
+const windowLabel=p=>period(p.planStart,p.planStart+p.years-1);
 const ruleReasons={
   real:'Spending kept pace with inflation until available funds fell short.',
   nominal:'Fixed payments bought less when prices rose.',
@@ -34,7 +34,7 @@ export function retirementReport({table,esc,money,download,monthly}){
       (p[key+'Delay']?'after '+p[key+'Delay']+(p[key+'Delay']===1?' year':' years'):'at retirement')+
       (p[key+'Indexed']?', indexed':', fixed');
     return {
-      'Replay period':windowLabel(p),'Starting balance':money(p.balance),
+      'Plan years':windowLabel(p),'Historical markets':period(p.start,p.start+p.years-1),'Starting balance':money(p.balance),
       'Essential expenses':money(p.essentials),'Flexible spending':money(p.spend-p.essentials),
       'Social Security':benefit('ss'),Pension:benefit('pension'),
       'Spending rule':rules[p.rule]+(p.rule==='bands'?' (±'+p.flex+'%)':''),
@@ -59,7 +59,8 @@ export function retirementReport({table,esc,money,download,monthly}){
     const counts=['Both','Current only','Saved only','Neither'].map(label=>
       ({label,count:pairs.filter(pair=>pair.coverage===label).length}));
     const caution=p.years!==q.years?'Different retirement lengths. Compare annual spending instead of lifetime totals. Matched history requires the same duration.':
-      p.start!==q.start?'Different start years. The selected results reflect both market timing and any changes to the plan.':'';
+      p.start!==q.start?'Different historical markets. The selected results reflect both market timing and any changes to the plan.':
+      p.planStart!==q.planStart?'Plan dates differ. Both plans replay the same historical markets, with benefits timed from retirement.':'';
     return `<section class="panel plan-comparison" id="plan-comparison" tabindex="-1">
       <h2>Current plan vs. ${esc(entry.name)}</h2>
       ${caution?`<p class="notice info">${caution}</p>`:''}
@@ -68,7 +69,7 @@ export function retirementReport({table,esc,money,download,monthly}){
       <p class="caption">Current · ${windowLabel(p)} &nbsp; Saved · ${windowLabel(q)}. Each column uses its own starting-year dollars.</p>
       ${table(rows(outcomes(current.selected),outcomes(saved.selected)))}
       ${pairs.length?`<h3>Which plans covered essentials every year?</h3>
-        <p>${pairs.length} matching ${p.years}-year periods starting in ${period(pairs[0].start,pairs.at(-1).start)}. Each plan uses its own essential budget.</p>
+        <p>${pairs.length} matching ${p.years}-year market periods starting in ${period(pairs[0].start,pairs.at(-1).start)}. Each plan uses its own essential budget.</p>
         <div class="paired-counts">${counts.map(c=>`<div><strong>${c.count}</strong>${c.label}</div>`).join('')}</div>
         <p class="caption">These overlapping historical periods share returns. The counts do not estimate future odds.</p>
         ${download('Download matched periods',pairs,'retirement-comparison.csv')}`:''}
@@ -87,7 +88,7 @@ export function retirementReport({table,esc,money,download,monthly}){
       ${q&&p.years!==q.years?'<p>Different retirement lengths. Compare annual spending instead of lifetime totals.</p>':''}
       <h3>Household assumptions</h3>
       ${table(rows(assumptions(p),q&&assumptions(q)))}
-      <h3>Historical outcomes</h3>
+      <h3>Replay outcomes by plan year</h3>
       ${table(results)}
       <p>Monthly gaps equal annual essential shortfalls divided by 12. Benefits offset the household budget before beginning-of-year withdrawals. Fixed benefits stay flat in nominal dollars. Taxes, fees and eligibility calculations are excluded.</p>
       <p>Annual U.S. returns and CPI · Aswath Damodaran, NYU Stern · ${manifest.first_year}–${manifest.last_year}. Overlapping historical periods cannot estimate future probabilities. Educational illustration only.</p>

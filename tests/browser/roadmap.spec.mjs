@@ -38,14 +38,15 @@ test('retirement reports consumption as well as survival',async({page},testInfo)
   await expect(page.locator('#content')).toContainText('69 retirements');
   await page.screenshot({path:testInfo.outputPath('retirement.png'),animations:'disabled'});
   await page.locator('#income-rule').selectOption('bands');
+  await set(page,'income-start',1966);
   await set(page,'income-end',1966);
   await page.locator('#historical-cpi').uncheck();
   await set(page,'income-inflation',0);
   await expect(page.locator('.answer-panel')).toContainText('Spending guardrails');
   await set(page,'income-flexible',96400);
-  await expect(page.locator('.answer-panel')).toContainText('exhausted the portfolio in 1966');
+  await expect(page.locator('.answer-panel')).toContainText('would exhaust the portfolio in 1966');
   await set(page,'income-end',2065);
-  await expect(page.locator('#content')).toContainText('complete retirement window');
+  await expect(page.locator('#content')).toContainText('up to 98 years');
   await expect(page.locator('#content .chart')).toHaveCount(0);
 });
 
@@ -80,6 +81,7 @@ for(const [id,title] of [['regimes','Economic Regime Explorer'],['lookalikes','H
 
 test('retirement plan restores independently of portfolio inputs',async({page})=>{
   await openView(page,'income','Retirement Income Stress Lab');
+  await set(page,'income-end',1995);
   await set(page,'income-start',1970);
   await page.locator('#income-rule').selectOption('share');
   await page.locator('#plan-name').fill('Retirement example');
@@ -109,6 +111,7 @@ test('damaged storage does not block calculations or inject markup',async({page}
 
 test('household benefits, shortfalls and comparison years follow the saved plan',async({page},testInfo)=>{
   await openView(page,'income','Retirement Income Stress Lab');
+  const start=Number(await page.locator('#income-start').inputValue());
   const result=page.locator('.income-result');
   await expect(result).toContainText('26 of 30 years');
   await expect(result).toContainText('$300');
@@ -125,7 +128,7 @@ test('household benefits, shortfalls and comparison years follow the saved plan'
   const sources=page.locator('#income-sources');
   await expect(sources).toContainText('First portfolio withdrawal $3,500');
   await sources.locator('summary').click();
-  await expect(sources.locator('tbody tr').nth(2).locator('td')).toHaveText(['1968','$3,000','$1,000','$4,000','$0','$0','$0',/\$/]);
+  await expect(sources.locator('tbody tr').nth(2).locator('td')).toHaveText([String(start+2),'1968','$3,000','$1,000','$4,000','$0','$0','$0',/\$/]);
   await sources.locator('summary').click();
   await sources.screenshot({path:testInfo.outputPath('funding.png')});
   await page.locator('#income-compareStart').selectOption({label:'1973'});
@@ -142,8 +145,9 @@ test('household benefits, shortfalls and comparison years follow the saved plan'
   await expect(page.locator('#income-pensionIndexed')).toBeChecked();
   await expect(comparison).toContainText('1973–2002');
   await comparison.getByRole('button').click();
-  await expect(page.locator('#income-start')).toHaveValue('1973');
-  await expect(page.locator('#income-end')).toHaveValue('2002');
+  await expect(page.locator('#income-market')).toHaveValue('1973');
+  await expect(page.locator('#income-start')).toHaveValue(String(start));
+  await expect(page.locator('#income-end')).toHaveValue(String(start+29));
   await expect(page.locator('#income-compareStart')).toHaveValue('1966');
   await expect(page.locator('#income-ss')).toHaveValue('2500');
   expect(page.url()).not.toMatch(/2500|3000|1973|Household/);
@@ -160,6 +164,9 @@ test('retirement plans saved before household budgets keep their original target
   }])));
   await openView(page,'income','Retirement Income Stress Lab');
   await page.locator('[data-plan="load"]').click();
+  await expect(page.locator('#income-start')).toHaveValue('1966');
+  await expect(page.locator('#income-end')).toHaveValue('1995');
+  await expect(page.locator('#income-market')).toHaveValue('1966');
   await expect(page.locator('#income-essentials')).toHaveValue('4500');
   await expect(page.locator('#income-flexible')).toHaveValue('500');
   await expect(page.locator('#income-sources')).toContainText('First portfolio withdrawal $5,000');

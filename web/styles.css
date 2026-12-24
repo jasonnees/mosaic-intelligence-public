@@ -278,3 +278,15 @@ main:has(.overview-title) #snapshot-status .notice{clear:both}
   #experiment-output .scenario-grid td:first-child{background:#edf4f9;color:#193f5e}
   #experiment-output .scenario-grid td::before{content:attr(data-column);text-align:left;font-weight:400;color:#4a6178}
 }
+
+#income-calendar{padding:18px 22px;border-top:3px solid #397684}
+.plan-calendar{display:grid;grid-template-columns:1fr 1fr 1.25fr;gap:16px}
+.plan-calendar .field{justify-content:space-between;font-weight:600}
+.plan-calendar select,.plan-calendar input{width:100%}
+#income-duration{margin:12px 0 0}
+.replay-basis{margin:0 0 18px}
+@media(max-width:700px){
+  #income-calendar{padding:16px}
+  .plan-calendar{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .plan-calendar .field:last-child{grid-column:1/-1}
+}

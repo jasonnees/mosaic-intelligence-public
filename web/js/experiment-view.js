@@ -33,15 +33,15 @@ export function experiments({input,money,monthly,table,notice,download,esc,pct})
       }
       if(selected==='work'){
         const rows=workLonger(data,p,values.contribution);
-        return '<p>Hold the final year at '+(p.start+p.years-1)+'. Work income covers expenses until retirement. Add the same real savings at each year end. Benefits retain their calendar start, with pre-retirement payments excluded.</p>'+
-          table(rows.map(x=>({'Extra work years':String(x.delay),'Retire in':String(x.plan.start),'Years retired':String(x.plan.years),
+        return '<p>Hold the final year at '+(p.planStart+p.years-1)+'. Work income covers expenses until retirement. Add the same real savings at each year end. Benefits retain their calendar start, with pre-retirement payments excluded.</p>'+
+          table(rows.map(x=>({'Extra work years':String(x.delay),'Retire in':String(p.planStart+x.delay),'Years retired':String(x.plan.years),
             'Real opening balance':money(x.opening),...(x.run?gap(x.run):{'Real ending balance':'Reserve too large'})})))+
           '<p class="caption">The full starting portfolio follows your mix while working. The cash reserve begins at retirement. Only delays leaving at least one retirement year are shown.</p>';
       }
       if(selected==='benefit'){
         const rows=claiming(data,p,values.delay,values.amount);
         return '<p>Use your own benefit estimate for the alternative start. The comparison keeps your inflation setting, pension and spending rule. It does not calculate eligibility or claiming adjustments.</p>'+
-          table(rows.map((x,i)=>({Scenario:i?'Alternative':'Current','First year':x.delay<p.years?String(p.start+x.delay):'After replay',
+          table(rows.map((x,i)=>({Scenario:i?'Alternative':'Current','First year':x.delay<p.years?String(p.planStart+x.delay):'After plan',
             'Annual benefit':money(x.amount),'Lifetime spending':money(x.run.total),...gap(x.run),'Starts covering essentials':count(x.covered,x.count)})));
       }
       if(selected==='sequence'){
@@ -51,7 +51,7 @@ export function experiments({input,money,monthly,table,notice,download,esc,pct})
         return '<p>Reverse the first '+s.n+' years of asset returns together, holding inflation and benefits on their original dates. This isolates the order of returns in a hypothetical replay.</p>'+
           table([s.original,s.reversed].map((run,i)=>({Order:i?'Reversed':'Historical','Lifetime spending':money(run.total),...gap(run)})))+
           '<h3>Weakest starts for this allocation</h3><p class="caption">Ranked by cumulative real return on the investment mix over those opening years, before withdrawals and any separate reserve.</p>'+
-          table(ranked.slice(0,5).map(({run,early})=>({Year:run.start,'Opening return':pct(early),...gap(run)})));
+          table(ranked.slice(0,5).map(({run,early})=>({'Market start':run.start,'Opening return':pct(early),...gap(run)})));
       }
       if(selected==='prices'){
         const rows=[0,values.extra].map(v=>essentialsStress(r,p,v));
@@ -60,8 +60,8 @@ export function experiments({input,money,monthly,table,notice,download,esc,pct})
             'First gap':String(x.first??'None'),'Years below essentials':String(x.count),'Largest monthly gap':monthly(x.worst),'Total gap':money(x.total)})))+
           download('Download stressed expenses',rows[1].rows,'essential-costs.csv');
       }
-      return '<p>Keep the starting year at '+p.start+'. Longer retirements have fewer complete historical periods. A dash means there is too little history for that replay.</p>'+
-        table(longevity(data,p).map(x=>({Years:String(x.years),'Selected gap years':x.run?String(x.run.gapYears):'—',
+      return '<p>Retirement starts in '+p.planStart+' using markets from '+p.start+'. Longer retirements have fewer complete historical periods. A dash means there is too little history for that replay.</p>'+
+        table(longevity(data,p).map(x=>({Years:String(x.years),'Plan ends':String(p.planStart+x.years-1),'Selected gap years':x.run?String(x.run.gapYears):'—',
           'Real ending balance':x.run?money(x.run.ending):'—','Essentials every year':x.count?count(x.covered,x.count):'—',
           'Full budget every year':x.count?count(x.funded,x.count):'—'})));
     }catch(e){return notice(e.message);}
@@ -76,7 +76,7 @@ export function experiments({input,money,monthly,table,notice,download,esc,pct})
     }[selected]??[];
     const values=Object.fromEntries(fields.map(([key,,v])=>[key,v]));
     const form=fields.length?`<form id="experiment-form" class="toolbar">${fields.map(([k,label,v])=>input('trial-'+k,label,v,'required')).join('')}<button>Calculate</button></form>`:'';
-    const scope=selected==='budget'?`<p>Your plan runs from ${p.start} through ${p.start+p.years-1}. Test the same ${p.years}-year budget in every complete period within the history below. These dates only change the comparison.</p>`:'';
+    const scope=selected==='budget'?`<p>Your plan runs from ${p.planStart} through ${p.planStart+p.years-1}. Test the same ${p.years}-year budget in every complete period within the history below. These dates only change the comparison.</p>`:'';
     return scope+form+'<div id="experiment-output" aria-live="polite">'+result(values)+'</div>';
   }
   function view(data,p,study){
