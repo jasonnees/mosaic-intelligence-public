@@ -792,14 +792,34 @@ async function macroView(){
   }else{
     const rows=clip(d.points,state.years);if(!rows.length)return html+empty('GDP observations are unavailable in this window.');
     if(Date.parse(rows.at(-1).date)>Date.now())return html+notice('Future-dated GDP observations detected; current readings are withheld.');
-    const complete=rows.filter(r=>['1',...Object.keys(d.stack)].every(k=>r[k]!=null));
-    let latestLead=null;
-    html+=macroAge(rows.at(-1).date,210);
-    if(complete.length){const last=complete.at(-1),lead=[...Object.entries(d.stack)].filter(([k])=>Number.isFinite(last[k])).sort((x,y)=>y[1]-x[1])[0];latestLead=lead;html+=answerPanel('Real GDP grew '+fmt(last['1'],1)+'% annualized in '+quarter(last.date)+'; '+(lead?d.stack[lead[0]]+' was the largest contribution at '+fmt(lead[1],1)+' percentage points.':'component contributions are unavailable.'),last.date)+`<div class="metrics">${metric('Real GDP · annualized',`${fmt(last['1'],1)}%`,quarter(last.date))}${metric('Consumer spending',`${fmt(last['2'])} pp`,'Contribution to growth')}${metric('Inventories + trade',`${fmt(last['14']+last['15'])} pp`,'Contribution to growth')}${metric('Government',`${fmt(last['22'])} pp`,'Contribution to growth')}</div>`;
+    const keys=Object.keys(d.stack);
+    const complete=rows.filter(r=>['1',...keys].every(k=>Number.isFinite(r[k])));
+    const last=complete.at(-1);
+    let title='Contributions to real GDP growth';
+    html+=macroAge(last?.date??rows.at(-1).date,210);
+    if(last!==rows.at(-1))html+=notice(last
+      ?'The latest quarter is incomplete. The summary uses '+quarter(last.date)+', the last complete quarter.'
+      :'No complete quarter is available for the GDP summary.');
+    if(last){
+      const growth=last['1'];
+      const change=growth===0?'was unchanged':(growth>0?'grew':'fell')+' at an annual rate of '+fmt(Math.abs(growth),1)+'%';
+      // The stack maps BEA line numbers to labels. Rank only the numeric
+      // contributions from this quarter, excluding overlapping detail lines.
+      const values=keys.map(k=>last[k]);
+      const value=growth<0?Math.min(...values):Math.max(...values);
+      let impact='';
+      if(growth<0?value<0:value>0){
+        const names=keys.filter(k=>last[k]===value).map(k=>d.stack[k]);
+        const subject=new Intl.ListFormat('en-US').format(names);
+        const points=fmt(Math.abs(value))+' percentage '+(Math.abs(value)===1?'point':'points');
+        impact=subject+(value<0?' subtracted ':' added ')+points+(names.length>1?' each':'');
+        title=impact+' in '+quarter(last.date);
+      }
+      html+=answerPanel('Real GDP '+change+' in '+quarter(last.date)+'.'+(impact?' '+impact+'.':''),last.date)+`<div class="metrics">${metric('Real GDP · annualized',`${fmt(last['1'],1)}%`,quarter(last.date))}${metric('Consumer spending',`${fmt(last['2'])} pp`,'Contribution to growth')}${metric('Inventories + trade',`${fmt(last['14']+last['15'])} pp`,'Contribution to growth')}${metric('Government',`${fmt(last['22'])} pp`,'Contribution to growth')}</div>`;
       const residual=last['1']-Object.keys(d.stack).reduce((s,k)=>s+last[k],0);if(Math.abs(residual)>.15)html+=notice(`The component sum differs from headline GDP by ${fmt(residual)} pp. Verify the source before interpreting.`);
     }
-    if(complete.length!==rows.length)html+=notice('Some quarters have incomplete contributions. Missing values are unavailable, not zero.');
-    html+=`<section class="panel"><h2>${latestLead?esc(d.stack[latestLead[0]])+' led real GDP growth at '+fmt(latestLead[1],1)+' percentage points':'Contributions to real GDP growth'}</h2><p class="caption">Quarterly, seasonally adjusted annual rates · bars are percentage points; the line is growth in percent.</p>${keysHtml(Object.values(d.stack))}${plot([...Object.entries(d.stack).map(([k,name],n)=>({type:'bar',x:rows.map(r=>r.date),y:rows.map(r=>r[k]),name,marker:{color:palette[n]}})),line(rows,'1','Real GDP','#172f4b')],{barmode:'relative',yaxis:{title:{text:'Percentage points / GDP %'}}})}</section>`;
+    if(last===rows.at(-1)&&complete.length!==rows.length)html+=notice('Some earlier quarters have incomplete contributions. Missing values are unavailable, not zero.');
+    html+=`<section class="panel"><h2>${esc(title)}</h2><p class="caption">Quarterly, seasonally adjusted annual rates · bars are percentage points; the line is growth in percent.</p>${keysHtml(Object.values(d.stack))}${plot([...Object.entries(d.stack).map(([k,name],n)=>({type:'bar',x:rows.map(r=>r.date),y:rows.map(r=>r[k]),name,marker:{color:palette[n]}})),line(rows,'1','Real GDP','#172f4b')],{barmode:'relative',yaxis:{title:{text:'Percentage points / GDP %'}}})}</section>`;
     html+=macroTable(rows.map(r=>Object.fromEntries([['date',r.date],...Object.entries(d.rows).map(([k,v])=>[v,r[k]])])),'GDP contributions · pp; GDP headline is annualized %','gdp-contributions.csv');
     html+=`<section class="panel"><h2>The cyclical parts of GDP</h2><p class="caption">Contributions, not sector growth rates or GDP shares. These detail rows overlap with the headline stack.</p>${table(rows.slice(-12).reverse().map(r=>({Quarter:quarter(r.date),'Durable consumer goods':r['4'],'Residential investment':r['13'],'Business equipment':r['11']})),{heat:true})}</section>`;
     html+=`<section class="panel source-notes"><h2>Read growth in context</h2><p>The stack uses consumption, fixed investment, inventories, net exports, and government. Nested detail rows must not be added to their parents. Imports retain the BEA contribution sign. Annualization magnifies quarterly movements; releases are revised. One negative quarter does not establish a recession.</p><a href="https://apps.bea.gov/iTable/?reqid=19&step=3&isuri=1&1921=survey&1903=2" target="_blank" rel="noopener noreferrer">BEA NIPA table 1.1.2</a></section>`;
