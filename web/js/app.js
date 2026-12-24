@@ -1707,6 +1707,7 @@ document.addEventListener('change',e=>{
   else if(t.id==='income-start'||t.id==='income-end'){
     lab.setPeriod($('#income-start').valueAsNumber,$('#income-end').valueAsNumber);
   }
+  else if(t.id==='income-market')lab.edit('start',Number(t.value));
   else if(t.id.startsWith('income-')){
     const value=t.type==='checkbox'?t.checked:t.id==='income-rule'?t.value:
       t.id==='income-compareStart'?Number(t.value):t.valueAsNumber;
@@ -1717,7 +1718,7 @@ document.addEventListener('change',e=>{
   else if(['real','log'].includes(t.id))state[t.id]=t.checked;
   else if(t.id==='highlight')state.highlight=t.value;
   else return;
-  render(t.closest('#household')?t.id:null);
+  render(t.closest('#household,#income-calendar')?t.id:null);
 });
 $('#menu-toggle').addEventListener('click',()=>{const open=$('#sidebar').classList.contains('open');setMenu(!open,open);});
 $('#menu-backdrop').addEventListener('click',()=>setMenu(false,true));

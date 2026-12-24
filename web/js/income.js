@@ -19,7 +19,7 @@ export function rolling(annual, end, lengths=[5,10,20,30]){
 // Old saved plans contain only a single spending target. Keep their withdrawals
 // unchanged and apply the same illustrative 90/10 split as a new example.
 export function household(plan){
-  return {essentials:plan.spend*.9,ss:0,ssDelay:0,ssIndexed:true,
+  return {planStart:plan.start,essentials:plan.spend*.9,ss:0,ssDelay:0,ssIndexed:true,
     pension:0,pensionDelay:0,pensionIndexed:false,...plan};
 }
 
@@ -152,4 +152,38 @@ export function pairedStarts(current,saved){
       currentSpending:a.total,savedSpending:b.total,currentEnding:a.ending,savedEnding:b.ending});
   }
   return pairs.sort((a,b)=>a.start-b.start);
+}
+
+// "start" remains the historical key for saved scenarios and matched cohorts.
+// A legacy scenario used that same year for its household calendar.
+export function periodError(p,historyLength){
+  if(!Number.isInteger(p.planStart)||p.planStart<1000||!Number.isInteger(p.years)||
+     p.years<1||p.planStart+p.years-1>9999)
+    return 'Enter four-digit years. The plan must end in or after its start year.';
+  if(p.years>historyLength)return 'Choose a plan of up to '+historyLength+' years to fit the available history.';
+  return '';
+}
+
+export function onPlanCalendar(run,planStart){
+  const shift=planStart-run.start;
+  const result={...run,planStart,rows:run.rows.map(row=>({
+    ...row,year:row.year+shift,marketYear:row.year
+  }))};
+  for(const key of ['depleted','shortfall','firstGap','worstYear','trough','recovery']){
+    if(run[key]!=null)result[key]=run[key]+shift;
+  }
+  return result;
+}
+
+// Remap only the selected paths. Rankings, matches and cohort exports must
+// continue to identify the actual source windows, even for future plans.
+export function planStudy(data,plan){
+  const p=household(plan);
+  const error=periodError(p,data.length);
+  if(error)throw Error(error);
+  if(!Number.isInteger(p.start)||p.start<data[0].year||p.start+p.years-1>data.at(-1).year)
+    throw Error('Choose a historical market period that covers the full plan.');
+  const study=incomeStudy(data,p);
+  const cohorts=study.cohorts.map(c=>({...c,selected:onPlanCalendar(c.selected,p.planStart)}));
+  return {...study,cohorts,selected:cohorts.find(c=>c.strategy===p.rule).selected};
 }

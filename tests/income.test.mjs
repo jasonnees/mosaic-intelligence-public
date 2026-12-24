@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {incomeStudy,pairedStarts,spendingCuts} from '../web/js/income.js';
+import {incomeStudy,pairedStarts,spendingCuts,planStudy} from '../web/js/income.js';
 
 const plan={balance:100,spend:50,essentials:40,weights:{stocks:100,treasuries:0,cash:0},
   start:2000,years:5,rule:'real',flex:20,reserve:0,inflation:null};
@@ -129,4 +129,43 @@ test('saved plans use the same calendar windows regardless of ranking or selecte
   assert.ok(pairedStarts(b,b).every(p=>p.coverage==='Neither'));
   assert.deepEqual(pairedStarts(a,study({years:4})),[]);
   assert.equal(pairedStarts(a,study({years:3},flat.slice(0,5))).length,3);
+});
+
+test('plan years relabel selected paths without shifting payments or historical cohorts',()=>{
+  const inputs={...plan,ss:40,ssDelay:4};
+  const historical=incomeStudy(flat,inputs);
+  const future=planStudy(flat,{...inputs,planStart:2040});
+  assert.deepEqual(future.runs,historical.runs);
+  assert.deepEqual(pairedStarts(future,historical).map(x=>[x.start,x.end]),[[2000,2004],[2001,2005]]);
+  assert.equal(future.selected.depleted,2041);
+  assert.equal(future.selected.firstGap,2042);
+  assert.equal(future.selected.worstYear,2042);
+  assert.equal(future.selected.shortfall,2042);
+  assert.equal(future.selected.rows[4].socialSecurity,40);
+  for(const [i,c] of future.cohorts.entries()){
+    assert.equal(c.selected.total,historical.cohorts[i].selected.total);
+    for(const [j,{year,marketYear,...values}] of c.selected.rows.entries()){
+      assert.equal(year,2040+j);
+      assert.equal(marketYear,2000+j);
+      assert.deepEqual({...values,year:marketYear},historical.cohorts[i].selected.rows[j]);
+    }
+  }
+  const alternate=planStudy(flat,{...inputs,planStart:2040,start:2001});
+  assert.equal(alternate.selected.rows[0].year,2040);
+  assert.equal(alternate.selected.rows.at(-1).marketYear,2005);
+  assert.equal(alternate.selected.firstGap,2042);
+});
+
+test('plan dates preserve legacy years and require complete historical windows',()=>{
+  const legacy=planStudy(flat,plan);
+  assert.deepEqual(legacy.selected.rows.map(x=>x.year),[2000,2001,2002,2003,2004]);
+  assert.equal(planStudy(flat,{...plan,years:1,planStart:2075,start:2005}).selected.rows[0].year,2075);
+  for(const bad of [null,Infinity,'2045',2045.2,9999])assert.throws(()=>planStudy(flat,{...plan,planStart:bad}));
+  assert.throws(()=>planStudy(flat,{...plan,years:7}),/up to 6 years/);
+  assert.throws(()=>planStudy(flat,{...plan,start:2002}),/historical market period/);
+  const data=flat.map((row,i)=>({...row,stocks:[-.5,1,0,0,0,0][i]}));
+  const result=planStudy(data,{...plan,planStart:2040,ss:50}).selected;
+  assert.equal(result.trough,2040);
+  assert.equal(result.recovery,2041);
+  assert.equal(result.depleted,null);
 });

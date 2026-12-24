@@ -19,6 +19,10 @@ The sample was retrieved December 23, 2026 UTC. Download the four URLs in [the b
 
 ## Household spending in retirement
 
+The retirement start and plan end are inclusive. A new example starts next calendar year and runs for 30 years. The historical market period is chosen separately. For example, a 2035–2064 plan using 1966–1995 markets applies 1966 returns to 2035 and 1995 returns to 2064. Enter the balance and budget at retirement. The lab does not project the intervening working years or forecast future returns.
+
+Saved scenarios retain the historical `start` and duration in `years`. The additional `planStart` field defaults to the original start for older scenarios. Annual paths report the household calendar in `year` and the source year in `marketYear`. Historical comparisons and rankings still identify actual market periods. If a longer plan no longer fits the selected markets, choose another complete historical period. A replay never loops or invents returns.
+
 The initial annual budget combines essentials and flexible spending. For a new example and for older saved plans, 90% of the initial amount is assigned to essentials. This illustrative split leaves the existing total unchanged. Both parts can be edited. Each historical start uses the same initial purchasing power, balance, duration and payment delays. Comparing starts isolates market timing and the selected inflation path. It does not simulate extra contributions from continuing to work.
 
 Each rule sets the budget before benefits. The percentage rule and guardrail thresholds use the initial total budget divided by the entire starting portfolio. After the chosen delay in whole retirement years, Social Security and pension estimates offset the budget before drawing from the portfolio. Indexed amounts follow cumulative inflation from the retirement date, including the delay. Fixed amounts are nominal. Benefits above a reduced budget can restore spending to the original real target. Remaining surplus is excluded. The model does not calculate benefit eligibility, taxes or fees.
