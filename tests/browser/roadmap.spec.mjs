@@ -38,13 +38,13 @@ test('retirement reports consumption as well as survival',async({page},testInfo)
   await expect(page.locator('#content')).toContainText('69 retirements');
   await page.screenshot({path:testInfo.outputPath('retirement.png'),animations:'disabled'});
   await page.locator('#income-rule').selectOption('bands');
-  await set(page,'income-years',1);
+  await set(page,'income-end',1966);
   await page.locator('#historical-cpi').uncheck();
   await set(page,'income-inflation',0);
   await expect(page.locator('.answer-panel')).toContainText('Spending guardrails');
   await set(page,'income-flexible',96400);
   await expect(page.locator('.answer-panel')).toContainText('exhausted the portfolio in 1966');
-  await set(page,'income-years',100);
+  await set(page,'income-end',2065);
   await expect(page.locator('#content')).toContainText('complete retirement window');
   await expect(page.locator('#content .chart')).toHaveCount(0);
 });
@@ -88,6 +88,8 @@ test('retirement plan restores independently of portfolio inputs',async({page})=
   await openView(page,'portfolio','Portfolio Stress Lab');
   await page.locator('[data-plan="load"]').click();
   await expect(page.locator('#income-start')).toHaveValue('1970');
+  await expect(page.locator('#income-end')).toHaveValue('1995');
+  await expect(page.locator('#income-duration')).toContainText('26 years');
   await expect(page.locator('#income-rule')).toHaveValue('share');
   await page.locator('[data-plan="delete"]').click();
   await expect(page.locator('#scenarios')).not.toContainText('Retirement example');
@@ -141,6 +143,7 @@ test('household benefits, shortfalls and comparison years follow the saved plan'
   await expect(comparison).toContainText('1973–2002');
   await comparison.getByRole('button').click();
   await expect(page.locator('#income-start')).toHaveValue('1973');
+  await expect(page.locator('#income-end')).toHaveValue('2002');
   await expect(page.locator('#income-compareStart')).toHaveValue('1966');
   await expect(page.locator('#income-ss')).toHaveValue('2500');
   expect(page.url()).not.toMatch(/2500|3000|1973|Household/);

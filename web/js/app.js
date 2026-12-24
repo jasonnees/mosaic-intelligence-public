@@ -1684,6 +1684,9 @@ document.addEventListener('change',e=>{
   else if(t.id==='macro-recent')state.macroRecent=t.checked;
   else if(t.dataset.cpiSeries){state.cpiSeries=t.checked?[...state.cpiSeries,t.dataset.cpiSeries]:state.cpiSeries.filter(s=>s!==t.dataset.cpiSeries);}
   else if(t.id==='historical-cpi')lab.edit('inflation',t.checked?null:2.5);
+  else if(t.id==='income-start'||t.id==='income-end'){
+    lab.setPeriod($('#income-start').valueAsNumber,$('#income-end').valueAsNumber);
+  }
   else if(t.id.startsWith('income-')){
     const value=t.type==='checkbox'?t.checked:t.id==='income-rule'?t.value:
       t.id==='income-compareStart'?Number(t.value):t.valueAsNumber;

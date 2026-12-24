@@ -13,11 +13,17 @@ export function experiments({input,money,monthly,table,notice,download,esc,pct})
     const r=study.selected;
     try{
       if(selected==='budget'){
-        const rows=spendingGrid(data,p,values.first,values.last,values.step);
+        const {from,to,step}=values;
+        const finalStart=to-p.years+1;
+        if(![from,to].every(Number.isInteger)||from<data[0].year||to>data.at(-1).year||from>finalStart)
+          throw Error('Choose at least '+p.years+' consecutive calendar '+(p.years===1?'year':'years')+' within '+data[0].year+'–'+data.at(-1).year+'.');
+        const rows=spendingGrid(data,p,from,finalStart,step);
+        const periods=finalStart===from?'One period tested, '+from+'–'+to:
+          (finalStart-from+1)+' periods tested, from '+from+'–'+(from+p.years-1)+' through '+finalStart+'–'+to;
         const covered=p.essentials>0?rows.filter(x=>!x.excluded&&x.covered===x.total).at(-1):null;
         const full=rows.filter(x=>!x.excluded&&x.funded===x.total).at(-1);
         const message=!p.essentials?'Enter essential expenses to test coverage.':covered?'The highest tested budget that covered essentials every year in every selected period was '+money(covered.spend)+'.':'No eligible tested budget covered essentials in every selected period.';
-        return `<p><strong>${message}</strong> ${full?'The highest tested budget fully funded every year was '+money(full.spend)+'.':'No eligible tested budget was fully funded every year.'}</p>
+        return `<p class="caption">${periods}.</p><p><strong>${message}</strong> ${full?'The highest tested budget fully funded every year was '+money(full.spend)+'.':'No eligible tested budget was fully funded every year.'}</p>
           <p class="caption">The grid holds essentials at ${money(p.essentials)} and tests 20 increments plus your current budget. Higher spending can draw down savings faster. Results are specific to these tested amounts and overlapping historical starts. A dash means the initial reserve exceeds savings.</p>
           ${table(rows.map(x=>({'Annual budget':money(x.spend)+(x.spend===p.spend?' · current':''),
             'Essentials every year':x.excluded?'—':count(x.covered,x.total),'Full budget every year':x.excluded?'—':count(x.funded,x.total),
@@ -63,14 +69,15 @@ export function experiments({input,money,monthly,table,notice,download,esc,pct})
   function content(){
     const {p,data}=context;
     const fields={
-      budget:[['first','First start year',data[0].year],['last','Last start year',data.at(-1).year-p.years+1],['step','Annual increment ($)',Math.max(1,Math.round(p.balance*.0025))]],
+      budget:[['from','History from',data[0].year],['to','History through',data.at(-1).year],['step','Annual increment ($)',Math.max(1,Math.round(p.balance*.0025))]],
       work:[['contribution','Additional savings per year ($)',0]],
       benefit:[['delay','Alternative delay (years)',Math.min(p.years-1,p.ssDelay+1)],['amount','Alternative benefit ($/year)',p.ss]],
       prices:[['extra','Extra inflation (percentage points)',2]]
     }[selected]??[];
     const values=Object.fromEntries(fields.map(([key,,v])=>[key,v]));
     const form=fields.length?`<form id="experiment-form" class="toolbar">${fields.map(([k,label,v])=>input('trial-'+k,label,v,'required')).join('')}<button>Calculate</button></form>`:'';
-    return form+'<div id="experiment-output" aria-live="polite">'+result(values)+'</div>';
+    const scope=selected==='budget'?`<p>Your plan runs from ${p.start} through ${p.start+p.years-1}. Test the same ${p.years}-year budget in every complete period within the history below. These dates only change the comparison.</p>`:'';
+    return scope+form+'<div id="experiment-output" aria-live="polite">'+result(values)+'</div>';
   }
   function view(data,p,study){
     context={data,p,study};
