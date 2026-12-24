@@ -38,13 +38,13 @@ test('retirement comparisons keep the saved baseline fixed across edits and expo
   expect(rows[1]).toContain('1928,1957');
   expect(rows.at(-1)).toContain('1996,2025');
   expect(rows.join('')).not.toContain(name);
-  await enter(page,'years',20);
+  await enter(page,'end',1985);
   await expect(panel).toContainText('Different retirement lengths');
   await expect(panel.locator('.paired-counts')).toHaveCount(0);
   await page.locator('[data-plan="stop"]').click();
   await expect(panel).toHaveCount(0);
   await page.locator('[data-plan="load"]').click();
-  await expect(page.locator('#income-years')).toHaveValue('30');
+  await expect(page.locator('#income-end')).toHaveValue('1995');
   await expect(page.locator('#income-rule')).toHaveValue('real');
   await page.locator('[data-plan="compare"]').click();
   await expect(panel).toContainText('same assumptions');
@@ -89,4 +89,33 @@ test('retirement printout includes only the active household and selected compar
   if(testInfo.project.name==='desktop-chromium'){
     await page.pdf({path:testInfo.outputPath('retirement-summary.pdf'),format:'Letter',margin:{top:'.45in',bottom:'.45in',left:'.45in',right:'.45in'}});
   }
+});
+
+test('the plan uses inclusive calendar years independently of comparison history',async({page},testInfo)=>{
+  await openView(page,'income','Retirement Income Stress Lab');
+  const start=page.getByLabel('Retirement start year',{exact:true});
+  const end=page.getByLabel('Plan end year',{exact:true});
+  const duration=page.locator('#income-duration');
+  await expect(start).toHaveValue('1966');
+  await expect(end).toHaveValue('1995');
+  await expect(duration).toContainText('30 years');
+  await expect(page.locator('main')).not.toContainText('Last start year');
+  await page.locator('#household').screenshot({path:testInfo.outputPath('plan-dates.png')});
+  await enter(page,'start',1996);
+  await expect(end).toBeFocused();
+  await expect(duration).toContainText('in or after');
+  await expect(page.locator('#experiments')).toHaveCount(0);
+  await enter(page,'end',2025);
+  await expect(duration).toContainText('30 years');
+  await expect(page.locator('#income-summary')).toContainText('1996–2025');
+  await expect(page.locator('#experiment-output')).toContainText('69 periods tested');
+  await enter(page,'start','');
+  await expect(page.locator('#experiments')).toHaveCount(0);
+  await enter(page,'start',2025);
+  await expect(duration).toHaveText('1 year of spending.');
+  await expect(page.locator('#experiment-output')).toContainText('98 periods tested');
+  await enter(page,'end',2025.5);
+  await expect(page.locator('#experiments')).toHaveCount(0);
+  await enter(page,'end',2025);
+  await expect(page.locator('#income-summary')).toContainText('2025–2025');
 });

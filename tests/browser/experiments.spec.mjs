@@ -7,13 +7,19 @@ test('retirement scenarios preserve the active plan and test complete windows',a
   const calculate=page.locator('#experiment-form button');
   await expect(topic).toBeFocused();
   await expect(out).toContainText('65 of 69');
-  await page.locator('#trial-first').fill('1966');
-  await page.locator('#trial-last').fill('1966');
+  await expect(out).toContainText('69 periods tested, from 1928–1957 through 1996–2025');
+  await expect(page.locator('#trial-to')).toHaveValue('2025');
+  await page.locator('#trial-from').fill('1966');
+  await page.locator('#trial-to').fill('1995');
   await calculate.click();
   await expect(out).toContainText('0 of 1');
-  await page.locator('#trial-last').fill('2025');
+  await expect(out).toContainText('One period tested, 1966–1995');
+  await page.locator('#trial-to').fill('1996');
   await calculate.click();
-  await expect(out).toContainText('complete range');
+  await expect(out).toContainText('2 periods tested, from 1966–1995 through 1967–1996');
+  await page.locator('#trial-to').fill('1994');
+  await calculate.click();
+  await expect(out).toContainText('at least 30 consecutive calendar years');
   await topic.selectOption('work');
   await page.locator('#trial-contribution').fill('5000');
   await calculate.click();
@@ -39,7 +45,7 @@ test('retirement scenarios preserve the active plan and test complete windows',a
   await page.locator('#experiments').screenshot({path:testInfo.outputPath('longevity.png')});
   await expect(page.locator('#income-start')).toHaveValue('1966');
   await expect(page.locator('#income-ss')).toHaveValue('0');
-  await expect(page.locator('#income-years')).toHaveValue('30');
+  await expect(page.locator('#income-end')).toHaveValue('1995');
   expect(page.url()).not.toMatch(/5000|4000/);
 });
 

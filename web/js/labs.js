@@ -73,7 +73,13 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
       </select></label>`:'<span class="caption">Save a plan here to compare it with your next edit.</span>'}
     </div>`;
   }
+  function periodText(p){
+    return Number.isInteger(p.start)&&Number.isInteger(p.years)&&p.years>0
+      ?(p.years===1?'1 year of spending.':duration(p.years)+' of spending, including both years.')
+      :'Enter whole years. The plan must end in or after its start year.';
+  }
   function householdControls(data,p){
+    const bounds='min="'+data.manifest.first_year+'" max="'+data.manifest.last_year+'" aria-describedby="income-duration income-history"';
     const field=(k,title,value=p[k])=>input('income-'+k,title,value);
     const check=(id,title,active)=>`<label class="check"><input type="checkbox" id="${id}" ${active?'checked':''}>${title}</label>`;
     const benefit=(key,name)=>`<div class="payment" role="group" aria-label="${name}">
@@ -81,18 +87,23 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
       ${check('income-'+key+'Indexed','Adjust for inflation',p[key+'Indexed'])}</div>`;
     const options=Object.entries(rules).map(([k,v])=>`<option value="${k}" ${k===p.rule?'selected':''}>${v}</option>`).join('');
     return `<section class="panel lab-controls" id="household">
-      <h2>Household budget</h2>
+      <h2>Retirement plan</h2>
+      <div class="form-grid">
+        ${input('income-start','Retirement start year',p.start,bounds)}
+        ${input('income-end','Plan end year',p.start+p.years-1,bounds)}
+        ${check('historical-cpi','Use historical inflation',p.inflation===null)}
+        ${input('income-inflation','Constant inflation (%)',p.inflation,p.inflation===null?'disabled':'')}</div>
+      <p class="caption"><strong id="income-duration" aria-live="polite">${periodText(p)}</strong>
+        <span id="income-history">Choose years within ${data.manifest.first_year}–${data.manifest.last_year} to replay historical returns. The end year is the last year you want to fund.</span></p>
+      <h3>Household budget</h3>
       <div class="form-grid">${field('essentials','Essentials ($/year)')}${field('flexible','Flexible spending ($/year)',flexible)}
       ${field('balance','Starting balance ($)')}
       <label class="field">Spending rule<select id="income-rule">${options}</select></label></div>
       <p class="caption">The example assigns 90% of the budget to essentials. Enter your own amounts in starting-year dollars.</p>
       <div class="payments">${benefit('ss','Social Security')}${benefit('pension','Pension')}</div>
       <p class="caption">Enter annual payments. A delay of 0 starts at retirement. With inflation adjustment off, the dollar payment stays fixed, even if it starts later.</p>
-      <h3>Historical replay</h3>
-      <div class="form-grid">${field('start','Retirement year')}${field('years','Years in retirement')}
-      ${check('historical-cpi','Use historical inflation',p.inflation===null)}
-      ${input('income-inflation','Constant inflation (%)',p.inflation,p.inflation===null?'disabled':'')}</div>
-      <p class="caption">Choose complete years within ${data.manifest.first_year}–${data.manifest.last_year}. Payments starting after this window contribute nothing.</p>
+      <p class="caption">Payments starting after the end of the plan contribute nothing.</p>
+      <h3>Portfolio mix</h3>
       <div class="form-grid">${ASSETS.map(k=>field(k,label[k],p.weights[k])).join('')}
       ${field('reserve','Cash reserve (years)')}</div>
       <p class="caption">The reserve covers this many years of the initial net portfolio withdrawal. The allocation applies to the remaining balance.</p>
@@ -203,6 +214,7 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
     if(editing&&root.querySelector('#household')){
       root.querySelector('#income-summary').innerHTML=summary;
       root.querySelector('#income-report').innerHTML=body;
+      root.querySelector('#income-duration').textContent=periodText(retirement);
       const inflation=root.querySelector('#income-inflation');
       inflation.disabled=retirement.inflation===null;
       if(editing==='historical-cpi')inflation.value=retirement.inflation??'';
@@ -313,6 +325,12 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
     }catch{status.textContent='Could not change saved scenarios. Check browser storage settings.';}
   }
   return {analysis,init,dates,impact,trials,
+    // Direct edits pin the other endpoint. Exploring another retirement
+    // via edit('start', ...) replays the full duration instead.
+    setPeriod(start,end){
+      edit('start',start);
+      retirement.years=end-start+1;
+    },
     useHousehold(costs){
       if(!retirement)retirement=prepare({...initial,weights:{...state.weights},balance:state.balance});
       edit('essentials',Math.round(costs.essentials*1200)/100);
