@@ -20,10 +20,30 @@ CPI_DETAIL = {
     'CUUR0000SASLE': 'Services less energy',
 }
 # CPI-U, December relative importance (percent). Never carry weights into another year.
-# Source: BLS relative-importance/{year}.htm, Table 1; retrieved 2026-10-23.
+# Annual BLS CPI-U sources, dates and column order are listed in docs/CPI_WEIGHTS.md.
 CPI_WEIGHTS = {
-    2024: dict(zip(CPI_GROUPS, [14.526,44.201,2.480,16.571,8.273,5.292,5.732,2.925])),
-    2025: dict(zip(CPI_GROUPS, [14.539,44.469,2.368,16.316,8.423,5.137,5.846,2.902])),
+    2004: dict(zip(CPI_GROUPS, [15.291, 41.993, 3.841, 17.414, 6.132, 5.733, 5.846, 3.750], strict=True)),
+    2005: dict(zip(CPI_GROUPS, [15.051, 42.380, 3.786, 17.415, 6.220, 5.637, 6.047, 3.463], strict=True)),
+    2006: dict(zip(CPI_GROUPS, [14.992, 42.691, 3.726, 17.249, 6.281, 5.552, 6.034, 3.476], strict=True)),
+    2007: dict(zip(CPI_GROUPS, [14.914, 42.427, 3.731, 17.688, 6.231, 5.647, 6.086, 3.277], strict=True)),
+    2008: dict(zip(CPI_GROUPS, [15.757, 43.421, 3.691, 15.314, 6.390, 5.741, 6.301, 3.386], strict=True)),
+    2009: dict(zip(CPI_GROUPS, [14.795, 41.960, 3.695, 16.685, 6.513, 6.437, 6.434, 3.483], strict=True)),
+    2010: dict(zip(CPI_GROUPS, [14.792, 41.460, 3.601, 17.308, 6.627, 6.293, 6.421, 3.497], strict=True)),
+    2011: dict(zip(CPI_GROUPS, [15.256, 41.020, 3.562, 16.875, 7.061, 6.044, 6.797, 3.385], strict=True)),
+    2012: dict(zip(CPI_GROUPS, [15.261, 41.021, 3.564, 16.846, 7.163, 5.990, 6.779, 3.376], strict=True)),
+    2013: dict(zip(CPI_GROUPS, [14.901, 41.448, 3.437, 16.418, 7.551, 5.793, 7.087, 3.365], strict=True)),
+    2014: dict(zip(CPI_GROUPS, [15.272, 42.173, 3.343, 15.289, 7.716, 5.750, 7.062, 3.394], strict=True)),
+    2015: dict(zip(CPI_GROUPS, [14.973, 42.235, 3.101, 15.259, 8.375, 5.734, 7.145, 3.177], strict=True)),
+    2016: dict(zip(CPI_GROUPS, [14.649, 42.634, 3.034, 15.318, 8.539, 5.663, 6.984, 3.178], strict=True)),
+    2017: dict(zip(CPI_GROUPS, [14.359, 41.772, 3.018, 16.537, 8.673, 5.737, 6.707, 3.198], strict=True)),
+    2018: dict(zip(CPI_GROUPS, [14.314, 42.202, 2.959, 16.348, 8.682, 5.694, 6.596, 3.204], strict=True)),
+    2019: dict(zip(CPI_GROUPS, [14.794, 42.107, 2.810, 15.738, 8.833, 5.821, 6.770, 3.127], strict=True)),
+    2020: dict(zip(CPI_GROUPS, [15.157, 42.385, 2.663, 15.160, 8.870, 5.797, 6.810, 3.159], strict=True)),
+    2021: dict(zip(CPI_GROUPS, [14.259, 42.363, 2.458, 18.182, 8.487, 5.108, 6.406, 2.737], strict=True)),
+    2022: dict(zip(CPI_GROUPS, [14.376, 44.384, 2.479, 16.744, 8.108, 5.385, 5.845, 2.677], strict=True)),
+    2023: dict(zip(CPI_GROUPS, [14.409, 45.065, 2.512, 15.898, 8.004, 5.307, 5.906, 2.899], strict=True)),
+    2024: dict(zip(CPI_GROUPS, [14.526, 44.201, 2.480, 16.571, 8.273, 5.292, 5.732, 2.925], strict=True)),
+    2025: dict(zip(CPI_GROUPS, [14.539, 44.469, 2.368, 16.316, 8.423, 5.137, 5.846, 2.902], strict=True)),
 }
 GDP_ROWS = {
     1:'Real GDP', 2:'Consumer spending', 3:'  Goods', 4:'    Durable goods',

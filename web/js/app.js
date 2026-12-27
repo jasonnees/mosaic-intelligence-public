@@ -688,8 +688,8 @@ async function indicatorDetail(i){
 function cpiCoverageNotice(data){
   const rows=(data.indexes||[]).filter(row=>row?.date&&Number.isFinite(Date.parse(row.date))).sort((a,b)=>Date.parse(a.date)-Date.parse(b.date));
   if(!rows.length)return '';
-  const cutoff=new Date();cutoff.setUTCFullYear(cutoff.getUTCFullYear()-20);
-  const windowRows=rows.filter(row=>Date.parse(row.date)>=cutoff.getTime());
+  const windowRows=clip(rows,state.years);
+  const range=state.years?state.years+'-year window':'available history';
   const series={...(data.groups||{}),...(data.detail||{})};
   const gaps=Object.entries(series).flatMap(([id,label])=>{
     const observed=windowRows.filter(row=>Number.isFinite(row[id]));
@@ -708,10 +708,10 @@ function cpiCoverageNotice(data){
   const missingSummary=affected.length?affected.length+' of '+gapCount+' series have missing months.':'No series have missing months.';
   const emptySummary=empty.length?empty.length+' series have no readings in the selected window.':'';
   const text=gaps.length
-    ?'The full 20-year CPI history is retained. '+missingSummary+' '+emptySummary+' Other series and months remain available; missing values stay blank.'
-    :'The CPI page opens to a 20-year window. Available component histories are shown independently; missing source observations remain blank.';
+    ?'CPI indexes · '+range+' · '+missingSummary+' '+emptySummary+' Missing source values stay blank unless an estimate is marked.'
+    :'CPI indexes · '+range+' · Each series uses its own available dates.';
   const detail=gaps.length?'<details><summary>See affected CPI series ('+gaps.length+')</summary><ul>'+gaps.map(gap=>{
-    if(gap.empty)return '<li><strong>'+esc(gap.label)+'</strong>: no readings in the selected 20-year window.</li>';
+    if(gap.empty)return '<li><strong>'+esc(gap.label)+'</strong>: no readings in this window.</li>';
     const months=gap.missingMonths;
     const span=months.length+' missing month(s) between '+month(gap.first)+' and '+month(gap.last);
     const exact=months.length<=4?' ('+months.map(month).join(', ')+')':'';
@@ -774,22 +774,41 @@ async function macroView(){
     const lastEffect=effects.at(-1);
     const componentImpact=lastEffect?Object.values(d.groups).map(name=>({name,value:lastEffect[name]})).filter(item=>Number.isFinite(item.value)).sort((a,b)=>Math.abs(b.value)-Math.abs(a.value))[0]:null;
     const contributionFinding=componentImpact
-      ? `${componentImpact.name} had the largest component effect on the latest CPI change: ${componentImpact.value>0?'+':''}${fmt(componentImpact.value,2)} percentage points (${month(lastEffect.date)}).`
-      : 'No complete component contribution is available for the latest CPI period.';
-    html+=`<section class="panel"><h2>${esc(contributionFinding)}</h2><p class="caption">Percentage-point estimates · ${state.months}-month · Not seasonally adjusted</p>`;
-    if(effects.length){html+=keysHtml(effectNames,effectNames.map((k,n)=>k==='Unallocated difference'?'#a6adb7':palette[n%palette.length]));html+=plot([...effectNames.map((k,n)=>({type:'bar',x:effects.map(r=>r.date),y:effects.map(r=>r[k]),name:k,textposition:'none',text:effects.map(r=>estimateText(r,k)),hovertemplate:'%{x|%b %Y}<br>%{y:.2f} pp<br>%{text}<extra>%{fullData.name}</extra>',marker:{color:k==='Unallocated difference'?'#a6adb7':palette[n%palette.length],pattern:{shape:effects.map(r=>estimateText(r,k)?'/':'')}}})),cpiLine(effects,'Headline CPI','#172f4b')],{title:{text:contributionFinding},barmode:'relative',yaxis:{title:{text:'Percentage points / headline %'}}});html+=`<p class="caption">Navy line: headline CPI. Estimated components use dated December weights; the unallocated difference is shown explicitly. Effects coverage: ${date(effects[0].date)} – ${date(effects.at(-1).date)}. A wider History selection cannot extend contributions beyond verified annual basket weights; blank chart periods have no calculated effects.</p>`;}else html+=empty('No complete effect estimates in this window. Dated weights and all required comparison observations are necessary.');
-    html+=`<div class="download-row">${download('Download contribution estimates',effects,'cpi-effects.csv')}</div></section>`;
+      ? `${componentImpact.name} had the largest effect in ${month(lastEffect.date)} (${componentImpact.value>0?'+':''}${fmt(componentImpact.value,2)} percentage points)`
+      : 'CPI contributions by category';
+    html+=`<section class="panel" data-cpi-contributions><h2>${esc(contributionFinding)}</h2>`;
+    if(effects.length){
+      const from=month(effects[0].date),through=month(lastEffect.date);
+      const estimated=effects.filter(r=>r['Unofficial estimate']).length;
+      const coverage=`${from} – ${through} · ${effects.length} monthly estimates${estimated?' · '+estimated+' using an approximated index':''}`;
+      const colors=effectNames.map((k,n)=>k==='Unallocated difference'?'#a6adb7':palette[n%palette.length]);
+      const bars=effectNames.map((k,n)=>({
+        type:'bar',name:k,x:effects.map(r=>r.date),y:effects.map(r=>r[k]),
+        textposition:'none',text:effects.map(r=>estimateText(r,k)),
+        hovertemplate:'%{x|%b %Y}<br>%{y:.2f} pp<br>%{text}<extra>%{fullData.name}</extra>',
+        marker:{color:colors[n],pattern:{shape:effects.map(r=>estimateText(r,k)?'/':'')}}
+      }));
+      html+=`<p class="caption" data-effect-coverage>${esc(coverage)}</p>`;
+      if(effects.length<rates.length)html+='<p class="caption">Bars require all eight indexes and dated basket weights. The headline line can cover more months. Missing bars are unavailable estimates.</p>';
+      html+=keysHtml([...effectNames,'Headline CPI'],[...colors,'#172f4b']);
+      html+=plot([...bars,cpiLine(rates,'Headline CPI','#172f4b')],
+        {barmode:'relative',bargap:0.04,yaxis:{title:{text:'Percentage points / headline %'}}},
+        false,true,`CPI contributions to the ${state.months}-month change, ${coverage}. ${contributionFinding}`);
+      html+=`<p class="caption">Bars show estimated contributions in percentage points to the ${state.months}-month change. The navy line shows unadjusted headline CPI inflation. The unallocated difference reconciles the bars to the headline.</p>
+        <div class="download-row">${download('Download contribution estimates',effects,'cpi-effects.csv')}</div>`;
+    }else html+=empty('No complete effect estimates in this window. Dated weights and all required comparison observations are necessary.');
+    html+='</section>';
     const choices=[...Object.values(d.detail),...Object.values(d.groups)];
     const selectedLatest=state.cpiSeries.map(name=>({name,reading:latestAvailableReading(rates,name)})).filter(item=>item.reading);
     const leader=selectedLatest.slice().sort((a,b)=>b.reading.value-a.reading.value)[0];
     const comparisonFinding=leader
       ? `${leader.name} has the highest selected ${state.months}-month inflation rate at ${fmt(leader.reading.value)}%.`
       : 'No selected CPI series has a usable latest reading.';
-    html+=`<section class="panel"><h2>${esc(comparisonFinding)}</h2><p class="caption">Each series uses its latest available ${state.months}-month reading; dates can differ when source observations are missing.</p><div class="toolbar">${choices.map(k=>`<label class="check"><input type="checkbox" data-cpi-series="${esc(k)}" ${state.cpiSeries.includes(k)?'checked':''}>${esc(k)}</label>`).join('')}</div>${keysHtml(state.cpiSeries)}${state.cpiSeries.length?plot(state.cpiSeries.map((k,n)=>cpiLine(rates,k,palette[n%palette.length])),{title:{text:comparisonFinding},yaxis:{title:{text:`${state.months}-month change (%)`}}}):empty('Select at least one component to compare.')}</section>`;
+    html+=`<section class="panel"><h2>${esc(comparisonFinding)}</h2><p class="caption">Each series uses its latest available ${state.months}-month reading; dates can differ when source observations are missing.</p><div class="toolbar">${choices.map(k=>`<label class="check"><input type="checkbox" data-cpi-series="${esc(k)}" ${state.cpiSeries.includes(k)?'checked':''}>${esc(k)}</label>`).join('')}</div>${keysHtml(state.cpiSeries)}${state.cpiSeries.length?plot(state.cpiSeries.map((k,n)=>cpiLine(rates,k,palette[n%palette.length])),{yaxis:{title:{text:`${state.months}-month change (%)`}}},false,true,comparisonFinding):empty('Select at least one component to compare.')}</section>`;
     html+=breadthPanel(d,data);
     html+=macroTable(rates,'CPI component changes (%)','cpi-rates.csv');
     if(approximations?.indexes?.length)html+=`<div class="download-row">${download('Download approximated indexes and sources',approximations.indexes,'cpi-approximated-indexes.csv')}</div>`;
-    html+=`<section class="panel source-notes"><h2>How the estimates work</h2><p>Price-updated December relative-importance weights are applied to unadjusted indexes. Intervals spanning an annual basket change are calculated in separate segments. Rounded weights and indexes leave a residual; it is never normalized away. The optional approximation fills only the documented October 2025 gap when both adjacent indexes exist. Original observations are preserved. Resulting percent changes are unofficial estimates, not published BLS rates. Other missing months stay blank.</p><p>Verified weight years: ${Object.keys(d.weights).join(', ')}. Each basket expires after one year. Monthly changes contain seasonality and are not annualized. CPI is not the Federal Reserve’s PCE inflation target.</p><a href="https://www.bls.gov/cpi/tables/relative-importance/" target="_blank" rel="noopener noreferrer">BLS relative-importance tables</a></section>`;
+    html+=`<section class="panel source-notes"><h2>How the estimates work</h2><p>Price-updated December relative-importance weights are applied to unadjusted indexes. Intervals spanning an annual basket change are calculated in separate segments. Rounded weights and indexes leave a residual; it is never normalized away. The optional approximation fills only the documented October 2025 gap when both adjacent indexes exist. Original observations are preserved. Resulting percent changes are unofficial estimates, not published BLS rates. Other missing months stay blank.</p><p>Verified December weights cover ${Object.keys(d.weights).join(', ')}. Each basket expires after one year. Monthly changes contain seasonality and are not annualized. CPI is not the Federal Reserve’s PCE inflation target.</p><a href="https://www.bls.gov/cpi/tables/relative-importance/" target="_blank" rel="noopener noreferrer">BLS relative-importance tables</a> · <a href="https://www.bls.gov/bls/news-release/cpi.htm" target="_blank" rel="noopener noreferrer">Archived January CPI releases</a></section>`;
   }else{
     const rows=clip(d.points,state.years);if(!rows.length)return html+empty('GDP observations are unavailable in this window.');
     if(Date.parse(rows.at(-1).date)>Date.now())return html+notice('Future-dated GDP observations detected; current readings are withheld.');

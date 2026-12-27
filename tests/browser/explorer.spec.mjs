@@ -34,6 +34,28 @@ test('CPI opens with a 20-year history and reports partial component coverage wi
   await expect(page.locator('#content .chart').first()).toBeVisible();
 });
 
+test('CPI contributions keep the full headline history when basket coverage is shorter', async ({page}) => {
+  await page.route(url=>/^\/data\/(?:releases\/[a-f0-9]{64}\/)?macro\.json$/.test(url.pathname), async route => {
+    const response=await route.fetch(), data=await response.json(), now=new Date();
+    const dates=Array.from({length:239},(_,i)=>
+      new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-239+i,1)).toISOString());
+    const period=data.cpi.periods[12];
+    period.rates=dates.map(date=>({date,'Headline CPI':2,Shelter:1}));
+    const shares=Object.fromEntries(Object.values(data.cpi.groups).map(name=>[name,0.25]));
+    period.effects=dates.slice(-12).map(date=>({date,...shares,'Unallocated difference':0}));
+    delete data.cpi.approximation;
+    await route.fulfill({response,json:data});
+  });
+  await openView(page,'cpi','CPI & components');
+  const panel=page.locator('[data-cpi-contributions]');
+  await expect(panel.locator('[data-effect-coverage]')).toContainText('12 monthly estimates');
+  const lengths=()=>panel.locator('.chart').evaluate(el=>el.data?.map(t=>t.x.length));
+  await expect.poll(lengths).toEqual([...Array(9).fill(12),239]);
+  await page.locator('#history').selectOption('5');
+  await expect(page.locator('[data-cpi-coverage]')).toContainText('5-year window');
+  await expect.poll(lengths).toEqual([...Array(9).fill(12),59]);
+});
+
 test('CPI coverage notice detects a month omitted from every component row', async ({page}) => {
   await page.route(url=>/^\/data\/(?:releases\/[a-f0-9]{64}\/)?macro\.json$/.test(url.pathname), async route => {
     const response = await route.fetch(), data = await response.json();
