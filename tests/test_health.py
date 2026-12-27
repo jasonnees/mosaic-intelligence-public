@@ -788,6 +788,7 @@ from corporate_valuation import validate_valuation
     ('commodity-inventory.json', 'commodity_inventory_schema'),
     ('real-dollar-index.json', 'real_dollar_schema'),
     ('company-research.json', 'company_research_schema'),
+    ('global-company-research.json', 'global_company_research_schema'),
 ])
 @pytest.mark.parametrize('catalog_marker,manifest_marker,listed,expected', [
     (None,None,False,'PASS'), # genuinely legacy bundle
@@ -941,3 +942,53 @@ def test_generation_availability_alerts_even_with_intact_json():
     assert gate(build_boomer_context(NOW, offline=True))['alert']
     data['generations'][0]['genx']['netWorth'] = 23
     assert gate(data)['alert']
+
+
+@pytest.mark.parametrize('scenario',[
+    'verified_offline', 'wrong_generation', 'wrong_currency', 'mode_mismatch',
+    'canonical_digest_failure', 'companion_digest_failure', 'companion_missing',
+])
+def test_global_company_context_health_is_release_bound_and_independent(scenario):
+    from global_company import build_global_company
+    files, _ = addressed_bundle()
+    c=json.loads(files['catalog.json'])
+    m=json.loads(files['manifest.json'])
+    c['global_company_research_schema']=m['global_company_research_schema']=1
+    c['mode']='scheduled' if scenario=='mode_mismatch' else 'offline'
+    payload=build_global_company(NOW,offline=True)
+    if scenario=='wrong_generation':
+        payload['generated']=(NOW-timedelta(seconds=1)).isoformat()
+    if scenario=='wrong_currency':
+        payload['companies'][0]['currency']='USD'
+    name='global-company-research.json'
+    alias='releases/'+m['release_id']+'/'+name
+    files['catalog.json']=json.dumps(c).encode()
+    files[name]=json.dumps(payload).encode()
+    files[alias]=files[name]
+    for path in ('catalog.json',name,alias):
+        m['files'][path]=hashlib.sha256(files[path]).hexdigest()
+    if scenario=='canonical_digest_failure':
+        files[name]+=b' '
+    if scenario=='companion_digest_failure':
+        files[alias]+=b' '
+        m['files'][alias]=hashlib.sha256(files[alias]).hexdigest()
+    if scenario=='companion_missing':
+        files.pop(alias)
+        m['files'].pop(alias)
+    files['manifest.json']=json.dumps(m).encode()
+    report=health.Report(NOW)
+    health.inspect_bundle(report,'test',files.__getitem__)
+    assert gate(report,'.manifest.coverage')['status']=='PASS'
+    assert gate(report,'.release.companions')['status']==(
+        'FAIL' if scenario in ('companion_digest_failure','companion_missing') else 'PASS')
+    assert gate(report,'.manifest.integrity')['status']==(
+        'FAIL' if scenario=='canonical_digest_failure' else 'PASS')
+    assert gate(report,'.context.global-company-research')['status']==(
+        'FAIL' if scenario in ('wrong_generation','wrong_currency','mode_mismatch','canonical_digest_failure') else 'PASS')
+    if scenario=='verified_offline':
+        warning=gate(report,'.context_freshness.global-company-research')
+        assert warning['status']=='WARN' and warning['alert'] is True
+        assert warning['details']=={'requested_issuers':5,'usable_latest_fcf':0,
+                                   'unavailable':['ASML','NVO','SAP','TM','TSM'],
+                                   'incomplete':[],'late':[],
+                                   'partial_history':['ASML','NVO','SAP','TM','TSM']}

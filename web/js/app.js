@@ -26,6 +26,7 @@ import {inventorySummary,inventorySnapshotStatus} from './commodity-inventory.js
 import {gasolineSeasonality} from './gasoline-seasonality.js';
 import {realDollarSummary} from './real-dollar-index.js';
 import {renderCompanyResearch,mountCompanyResearch,validateCompanyResearch,companyDataStatus} from './company-research-view.js';
+import {renderGlobalCompanyResearch,mountGlobalCompanyResearch,validateGlobalCompanyResearch,globalCompanyDataStatus} from './global-company-view.js';
 
 import {MARKET_PE_SOURCE,marketPeArchive} from './market-pe-archive.js';
 import {ANNUAL_SOURCE,annualEarningsArchive} from './us-equity-earnings-archive.js';
@@ -48,7 +49,7 @@ const cache=new Map();let catalog,task=0,plots=[],downloads=new Map(),rendering=
 let activeView=null,refreshing=false,addressedSeen=false;
 const retryBudget=new ReleaseRetryBudget();
 const aliases={'Overview':'overview','CPI & components':'cpi','GDP & components':'gdp','Market history':'history','Portfolio Stress Lab':'portfolio','Portfolio implications':'portfolio','Data catalog':'catalog','Equity risk':'equity','Recession & growth risk':'growth','Inflation risk':'inflation','Interest-rate risk':'rates','Credit stress':'credit','Housing conditions':'housing'};
-const names={overview:'Overview',equity:'Equity risk',valuation:'Corporate valuation',stocks:'Listed-stock valuation',companies:'Company research',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',household:'Household financial stress',sovereign:'Global sovereign debt',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',boomer:'Boomer cycle (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',income:'Retirement Income Stress Lab',lookalikes:'Historical Lookalikes',regimes:'Economic Regime Explorer',fiscal:'Debt & diversification',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
+const names={overview:'Overview',equity:'Equity risk',valuation:'Corporate valuation',stocks:'Listed-stock valuation',companies:'Company research','global-companies':'International company research',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',household:'Household financial stress',sovereign:'Global sovereign debt',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',boomer:'Boomer cycle (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',income:'Retirement Income Stress Lab',lookalikes:'Historical Lookalikes',regimes:'Economic Regime Explorer',fiscal:'Debt & diversification',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
 const initialRoute=readRoute(location.search,names,aliases);
 const state={...initialRoute,spotlight:null,filter:'All',search:'',details:false,
   pre:false,months:12,macroRecent:true,cpiApproximate:true,cpiSeries:['Headline CPI','Core CPI','Shelter','Energy'],
@@ -160,12 +161,12 @@ function nav(){
   const openGroups=new Set([...$('#navigation').querySelectorAll('.nav-group[open]')].map(g=>g.dataset.group));
   const group=(title,views)=>'<details class="nav-group" data-group="'+esc(title)+'" '+(views.includes(state.view)||openGroups.has(title)?'open':'')+'><summary>'+esc(title)+'</summary>'+views.map(v=>link(v,'','nav-subitem')).join('')+'</details>';
   if(navigationView!==state.view){
-    $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('sovereign','¤')+link('health','◉')+link('catalog','▤')+group('Risk areas',['equity','valuation','stocks','companies','growth','inflation','rates','credit','housing','household'])+group('Explore history',['cpi','gdp','jst','cycles','boomer','history','lookalikes','regimes','fiscal'])+group('Portfolio tools',['portfolio','compare','income'])+group('Reference',['method']);
+    $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('sovereign','¤')+link('health','◉')+link('catalog','▤')+group('Risk areas',['equity','valuation','stocks','companies','global-companies','growth','inflation','rates','credit','housing','household'])+group('Explore history',['cpi','gdp','jst','cycles','boomer','history','lookalikes','regimes','fiscal'])+group('Portfolio tools',['portfolio','compare','income'])+group('Reference',['method']);
     navigationView=state.view;
   }
   $('#breadcrumb').hidden=state.view==='overview';
   $('#breadcrumb').textContent='Mosaic Income / '+(names[state.view]||'Overview');
-  $('#history-control').hidden=['stocks','companies','history','portfolio','compare','income','regimes','lookalikes','fiscal','method','health','jst','cycles','boomer'].includes(state.view);
+  $('#history-control').hidden=['stocks','companies','global-companies','history','portfolio','compare','income','regimes','lookalikes','fiscal','method','health','jst','cycles','boomer'].includes(state.view);
   $('#history').value=String(state.years);
   document.title=(names[state.view]||'Overview')+' · Mosaic Income';
 }
@@ -629,7 +630,7 @@ async function riskView(){
   if(state.view==='equity'&&catalog.wdi_equity_size_schema===1)html+=await equitySizePanel();
   if(state.view==='rates')html+=await treasuryHistoryPanel()+await treasuryRegimesPanel();
   if(state.view==='rates')html+=await longTreasurySpreadPanel();
-  if(state.view==='equity')html+='<p><a href="?view=valuation">Explore corporate valuation and leverage</a> · <a href="?view=stocks">Explore selected Taiwan-listed stock valuations</a> · <a href="?view=companies">Research individual companies and free cash flow</a></p>';
+  if(state.view==='equity')html+='<p><a href="?view=valuation">Explore corporate valuation and leverage</a> · <a href="?view=stocks">Explore selected Taiwan-listed stock valuations</a> · <a href="?view=companies">Research individual companies and free cash flow</a> · <a href="?view=global-companies">Research international companies</a></p>';
   if(isCatalog)html+=referenceRateNotices(all.map(i=>i.series_id));
   html+=`<section class="panel"><div class="panel-heading"><div><h2>${isCatalog?'Indicator catalog':domain?'Domain indicators':'At a glance'}</h2><p class="caption">Select an indicator to explore its history and interpretation.</p></div>${download('Export readings',observationRows(all),'mosaic-observations.csv')}</div><div class="toolbar"><input type="search" id="search" placeholder="Search indicators or series IDs" aria-label="Search indicators" value="${esc(state.search)}"><label><input type="checkbox" id="details" ${state.details?'checked':''}> Detailed columns</label></div><div class="toolbar filters">${['All','Fresh','Needs attention','Known gaps','Watch',...(hasSources?['Source links']:[])].map(v=>`<button data-filter="${v}" class="${state.filter===v?'active':''}" aria-pressed="${state.filter===v}">${v==='Fresh'?'Up to date':v==='All'&&!includeSources&&hasSources?'Tracked':v}</button>`).join('')}</div>`;
   let sp500Level=null;
@@ -958,6 +959,18 @@ async function healthView(){
         table([{ 'Latest annual FCF available':status.available+' / '+status.total, Unavailable:status.unavailable.join(', ')||'None', 'Past fiscal age window':status.late.join(', ')||'None', 'Incomplete history':status.partialHistory.join(', ')||'None'}])+
         '<p><a href="?view=companies">Open company cash flow and valuation research</a></p></section>';
     }catch(e){rethrowViewError(e);researchHealth+=heading+notice('Company research source context could not be verified.')+'</section>';}
+  }
+  if(catalog.global_company_research_schema===1){
+    const heading='<section class="panel"><h2>International company research</h2>';
+    try{
+      const data=await load('global-company-research');
+      if(!globalResearchMatchesRelease(data))throw Error('Unverified international company research');
+      const status=globalCompanyDataStatus(data);
+      const attention=status.unavailable.length||status.incomplete.length||status.late.length||status.partialHistory.length;
+      researchHealth+=heading+(attention?notice('Some annual 20-F sources, latest free cash flow, or history are unavailable or outside the age window.'):'')+
+        table([{'Latest annual FCF available':status.available+' / '+status.total,'Source unavailable':status.unavailable.join(', ')||'None','Latest FCF incomplete':status.incomplete.join(', ')||'None','Past fiscal age window':status.late.join(', ')||'None','Incomplete or noncomparable history':status.partialHistory.join(', ')||'None'}])+
+        '<p><a href="?view=global-companies">Open international company research</a></p></section>';
+    }catch(e){rethrowViewError(e);researchHealth+=heading+notice('International company research source context could not be verified.')+'</section>';}
   }
   if(catalog.twse_valuation_schema===1){
     const heading='<section class="panel"><h2>Taiwan-listed stock valuation</h2>';
@@ -1435,7 +1448,18 @@ async function companyResearchView(){
     if(reading.status==='fresh'&&Number.isFinite(reading.value)&&reading.observed_at)
       macro.push({label:id==='CPIAUCSL'?'U.S. headline CPI (12-month change)':label,value:reading.value,date:String(reading.observed_at).slice(0,10),unit:item.unit});
   }
-  return renderCompanyResearch(data,{intro,notice,metric,table,plot,esc,fmt,macro,expired:expiry(catalog)});
+  return renderCompanyResearch(data,{intro,notice,metric,table,plot,esc,fmt,macro,expired:expiry(catalog)})+'<section class="panel"><p><a href="?view=global-companies">Explore international company cash flow in reporting currencies</a></p></section>';
+}
+function globalResearchMatchesRelease(data){
+  return validateGlobalCompanyResearch(data)&&((catalog.mode==='offline'&&data.source_mode==='offline')||(catalog.mode==='scheduled'&&data.source_mode==='live'));
+}
+async function globalCompanyResearchView(){
+  let data=null;
+  if(catalog.global_company_research_schema===1&&catalog.release_id){
+    try{const candidate=await load('global-company-research');if(!globalResearchMatchesRelease(candidate))throw Error('Unverified international company research');data=candidate;}
+    catch(e){rethrowViewError(e);}
+  }
+  return renderGlobalCompanyResearch(data,{intro,notice,metric,table,plot,esc,fmt,expired:expiry(catalog)});
 }
 function resetFields(){
   const first=resetInputs.stage==='first';
@@ -1570,7 +1594,7 @@ async function render(editedField=null){
   rendering=true;
   const current=++task;activeView={task:current,epoch:refreshEpoch,catalog};plots=[];downloads=new Map();
   try{
-    let html=['regimes','fiscal','lookalikes'].includes(state.view)?await studies.view(catalog):state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='cycles'?await cyclesView():state.view==='boomer'?await boomerView():state.view==='health'?await healthView():state.view==='sovereign'?await sovereignView():state.view==='valuation'?await valuationView():state.view==='stocks'?await stockValuationView():state.view==='companies'?await companyResearchView():state.view==='household'?await householdView():state.view==='macro'?await macroWatchView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():state.view==='income'?lab.incomeView(await load('portfolio')):['cpi','gdp'].includes(state.view)?await macroView():await riskView();
+    let html=['regimes','fiscal','lookalikes'].includes(state.view)?await studies.view(catalog):state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='cycles'?await cyclesView():state.view==='boomer'?await boomerView():state.view==='health'?await healthView():state.view==='sovereign'?await sovereignView():state.view==='valuation'?await valuationView():state.view==='stocks'?await stockValuationView():state.view==='companies'?await companyResearchView():state.view==='global-companies'?await globalCompanyResearchView():state.view==='household'?await householdView():state.view==='macro'?await macroWatchView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():state.view==='income'?lab.incomeView(await load('portfolio')):['cpi','gdp'].includes(state.view)?await macroView():await riskView();
     if(current!==task)return;
     if(state.view==='income'){
       lab.mountIncome($('#content'),html,editedField);
@@ -1578,6 +1602,7 @@ async function render(editedField=null){
     }
     else $('#content').innerHTML=html;
     if(state.view==='companies')mountCompanyResearch($('#content'),{rerender:()=>render()});
+    if(state.view==='global-companies')mountGlobalCompanyResearch($('#content'),{rerender:()=>render()});
     // Keep attribution beside the first chart without preceding the main insight.
     const brief=$('.overview-brief');
     if(brief)brief.after(fredNotice);
