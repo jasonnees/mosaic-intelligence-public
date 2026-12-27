@@ -469,9 +469,9 @@ def test_offline_export_writes_valid_macro_json_and_manifest_hash(tmp_path):
     canonical = {name for name in manifest['files'] if not name.startswith('releases/')}
     independent = {'catalog.json', 'history.json', 'portfolio.json', 'boomer-source.json'}
     assert independent <= canonical
-    assert len(canonical) == 93
+    assert len(canonical) == 94
     companions = canonical - independent
-    assert len(companions) == 89
+    assert len(companions) == 90
     twse = json.loads((output / 'twse-valuation.json').read_text())
     assert twse['generated'] == manifest['generated'] and twse['error']
     assert twse['trading_date'] is None and twse['source_sha256'] is None
@@ -497,6 +497,15 @@ def test_offline_export_writes_valid_macro_json_and_manifest_hash(tmp_path):
     assert manifest['company_research_schema'] == json.loads((output / 'catalog.json').read_text())['company_research_schema'] == 1
     assert len(companies['companies']) == 25
     assert all(r['error'] and not r['annual'] and r['source_sha256'] is None for r in companies['companies'])
+    global_path = output / 'global-company-research.json'
+    global_companies = json.loads(global_path.read_text())
+    assert global_companies['generated'] == manifest['generated']
+    assert global_companies['as_of_utc'] == manifest['generated'][:10]
+    assert global_companies['source_mode'] == 'offline'
+    assert manifest['global_company_research_schema'] == json.loads((output / 'catalog.json').read_text())['global_company_research_schema'] == 1
+    assert len(global_companies['companies']) == 5
+    assert all(r['source_error'] and not r['annual'] and r['source_sha256'] is None and r['source_retrieved_at'] is None for r in global_companies['companies'])
+    assert manifest['files']['global-company-research.json'] == hashlib.sha256(global_path.read_bytes()).hexdigest()
     boomer_path = output / 'boomer-source.json'
     boomer = json.loads(boomer_path.read_text())
     assert boomer['schema'] == 1 and boomer['status'] == 'unavailable' and boomer['points'] == []
@@ -508,7 +517,7 @@ def test_offline_export_writes_valid_macro_json_and_manifest_hash(tmp_path):
         assert (output / alias).read_bytes() == (output / name).read_bytes()
         assert manifest['files'][alias] == manifest['files'][name]
     assert set(manifest['files']) == canonical | {f'releases/{release_id}/{name}' for name in companions}
-    assert len(manifest['files']) == 182  # below the existing 200-file health gate
+    assert len(manifest['files']) == 184  # below the existing 200-file health gate
     # The independent real-dollar context must not displace recently corrected rights holds.
     from market_history_rights import MARKER as MARKET_HOLD_MARKER, POLICY as MARKET_HOLD_POLICY
     assert manifest[MARKET_HOLD_MARKER] == json.loads((output / 'catalog.json').read_text())[MARKET_HOLD_MARKER] == MARKET_HOLD_POLICY
@@ -526,11 +535,16 @@ def test_offline_export_writes_valid_macro_json_and_manifest_hash(tmp_path):
     gates = {g['id']: g for g in report.gates}
     for suffix in ['manifest.coverage', 'manifest.integrity', 'release.companions',
                    'publication_rights.daily_market', 'publication_rights.portwatch_paths', 'publication_rights.portwatch',
-                   'context.twse-valuation', 'context.implied-erp', 'context.wdi-equity-size', 'context.commodity-inventory', 'context.real-dollar-index', 'context.company-research']:
+                   'context.twse-valuation', 'context.implied-erp', 'context.wdi-equity-size', 'context.commodity-inventory', 'context.real-dollar-index', 'context.company-research', 'context.global-company-research']:
         assert gates['test.' + suffix]['status'] == 'PASS'
-    for suffix in ['twse-valuation', 'implied-erp', 'wdi-equity-size', 'commodity-inventory', 'real-dollar-index', 'company-research']:
+    for suffix in ['twse-valuation', 'implied-erp', 'wdi-equity-size', 'commodity-inventory', 'real-dollar-index', 'company-research', 'global-company-research']:
         assert gates['test.context_freshness.' + suffix]['status'] == 'WARN'
         assert gates['test.context_freshness.' + suffix]['alert'] is True
+    global_health = gates['test.context_freshness.global-company-research']['details']
+    assert global_health['requested_issuers'] == 5 and global_health['usable_latest_fcf'] == 0
+    assert global_health['unavailable'] == ['ASML', 'NVO', 'SAP', 'TM', 'TSM']
+    assert global_health['incomplete'] == global_health['late'] == []
+    assert global_health['partial_history'] == global_health['unavailable']
 
 
 def test_source_timeout_retries_once_then_returns_response(monkeypatch):

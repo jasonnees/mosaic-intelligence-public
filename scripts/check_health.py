@@ -32,6 +32,7 @@ from research_context import validate_context, HOUSEHOLD_METRICS, HOUSEHOLD_V1_M
 from treasury_curve import validate_curve_context, assess_curve_context, SPECS
 from corporate_valuation import validate_valuation
 from company_research import validate_company_research, assess_companies
+from global_company import validate_global_company, assess_global_companies
 from reading_archive import validate_archive
 from wdi_equity_size import validate_size_context, assess_size
 from commodity_inventory import validate_inventory, assess_inventory
@@ -507,8 +508,13 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
         len(company_markers) == 2 and all(type(v) is int and v == 1 for v in company_markers))
     if company_markers:
         expected.add('company-research.json')
+    global_company_markers = [obj['global_company_research_schema'] for obj in (manifest, catalog or {}) if 'global_company_research_schema' in obj]
+    global_company_valid = (not global_company_markers and (not isinstance(files, dict) or 'global-company-research.json' not in files)) or (
+        len(global_company_markers) == 2 and all(type(v) is int and v == 1 for v in global_company_markers))
+    if global_company_markers:
+        expected.add('global-company-research.json')
     valid = isinstance(files, dict) and len(files) <= 200 and all(safe_path(p) and isinstance(h, str) and re.fullmatch(r'[0-9a-f]{64}', h) for p, h in files.items())
-    valid = valid and version_valid and curve_version_valid and valuation_valid and twse_valid and erp_valid and size_valid and inventory_valid and dollar_valid and boomer_valid and company_valid and expected <= set(files)
+    valid = valid and version_valid and curve_version_valid and valuation_valid and twse_valid and erp_valid and size_valid and inventory_valid and dollar_valid and boomer_valid and company_valid and global_company_valid and expected <= set(files)
     report.add(scope + '.manifest.coverage', 'PASS' if valid else 'FAIL',
                'Manifest lists every required data file with a SHA-256 digest',
                {'expected_files': len(expected), 'listed_files': len(files) if isinstance(files, dict) else 0})
@@ -520,7 +526,7 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
     # matching digests; an invalid pointer must not suppress canonical evidence.
     advertised = 'release_id' in manifest or 'release_id' in (catalog or {})
     addressed = {name for name in files if name.startswith('releases/')}
-    if advertised or addressed or dollar_markers or company_markers:
+    if advertised or addressed or dollar_markers or company_markers or global_company_markers:
         companion_valid, expected_count = False, 0
         if advertised:
             try:
@@ -662,6 +668,28 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                        states, alert=bool(states['unavailable'] or states['late']))
         except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
             report.add(scope + '.context.company-research', 'FAIL', 'SEC issuer fundamentals match release and source schema')
+    if 'global-company-research.json' in files:
+        try:
+            raw = read('global-company-research.json')
+            if hashlib.sha256(raw).hexdigest() != files['global-company-research.json']:
+                raise ValueError('Global company research changed during validation')
+            payload = json.loads(raw)
+            validate_global_company(payload, manifest['generated'], report.now)
+            if (catalog or {}).get('mode') == 'offline' and payload['source_mode'] != 'offline':
+                raise ValueError('Global company source mode differs from offline catalog')
+            if (catalog or {}).get('mode') == 'scheduled' and payload['source_mode'] != 'live':
+                raise ValueError('Global company source mode differs from scheduled catalog')
+            report.add(scope + '.context.global-company-research', 'PASS',
+                       'SEC foreign issuer local-currency fundamentals match release and source schema')
+            states = assess_global_companies(payload, report.now)
+            attention = any(states[k] for k in ('unavailable', 'incomplete', 'late', 'partial_history'))
+            report.add(scope + '.context_freshness.global-company-research',
+                       'WARN' if attention else 'PASS',
+                       'Annual fiscal-period age, completeness and comparability; not latest filing verification',
+                       states, alert=bool(states['unavailable'] or states['incomplete'] or states['late']))
+        except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
+            report.add(scope + '.context.global-company-research', 'FAIL',
+                       'SEC foreign issuer local-currency fundamentals match release and source schema')
     if 'twse-valuation.json' in files:
         try:
             raw = read('twse-valuation.json')

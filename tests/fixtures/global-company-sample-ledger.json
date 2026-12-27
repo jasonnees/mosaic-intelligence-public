@@ -1,0 +1,902 @@
+{
+  "schema": 1,
+  "as_of_utc": "2026-12-27",
+  "annual_period_max_age_days": 460,
+  "methodology": "SEC 20-F Company Facts, fixed local currency/taxonomy; CFO less same-filing tagged cash capex. No currency conversion, market prices, or FCFE.",
+  "companies": [
+    {
+      "ticker": "ASML",
+      "cik": 937966,
+      "name": "ASML HOLDING NV",
+      "taxonomy": "us-gaap",
+      "currency": "EUR",
+      "source_url": "https://data.sec.gov/api/xbrl/companyfacts/CIK0000937966.json",
+      "source_sha256": "dc0bde5c7d61847744ff81b9007fe32c1520f80ce82972e7d35d11b7cb347c8b",
+      "cache_observed_at": "2026-12-27T01:02:01.866345+00:00",
+      "source_error": null,
+      "status": "available",
+      "latest_period_status": "within-age-window",
+      "latest_period_age_days": 361,
+      "annual": [
+        {
+          "start": "2015-01-01",
+          "end": "2015-12-31",
+          "filed": "2018-02-07",
+          "accession": "0000937966-18-000007",
+          "form": "20-F",
+          "operating_cash_flow": null,
+          "cash_capital_outlay": {
+            "tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+            "value": 371800000
+          },
+          "cash_capital_outlay_tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": null
+        },
+        {
+          "start": "2016-01-01",
+          "end": "2016-12-31",
+          "filed": "2019-02-06",
+          "accession": "0000937966-19-000007",
+          "form": "20-F",
+          "operating_cash_flow": null,
+          "cash_capital_outlay": {
+            "tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+            "value": 316300000
+          },
+          "cash_capital_outlay_tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": null
+        },
+        {
+          "start": "2017-01-01",
+          "end": "2017-12-31",
+          "filed": "2020-02-12",
+          "accession": "0000937966-20-000011",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "NetCashProvidedByUsedInOperatingActivities",
+            "value": 1818300000
+          },
+          "cash_capital_outlay": {
+            "tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+            "value": 338900000
+          },
+          "cash_capital_outlay_tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 1479400000
+        },
+        {
+          "start": "2018-01-01",
+          "end": "2018-12-31",
+          "filed": "2021-02-10",
+          "accession": "0000937966-21-000007",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "NetCashProvidedByUsedInOperatingActivities",
+            "value": 3072700000
+          },
+          "cash_capital_outlay": {
+            "tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+            "value": 574000000
+          },
+          "cash_capital_outlay_tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 2498700000
+        },
+        {
+          "start": "2019-01-01",
+          "end": "2019-12-31",
+          "filed": "2022-02-09",
+          "accession": "0000937966-22-000013",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "NetCashProvidedByUsedInOperatingActivities",
+            "value": 3276400000
+          },
+          "cash_capital_outlay": {
+            "tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+            "value": 766600000
+          },
+          "cash_capital_outlay_tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 2509800000
+        },
+        {
+          "start": "2020-01-01",
+          "end": "2020-12-31",
+          "filed": "2023-02-15",
+          "accession": "0000937966-23-000014",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "NetCashProvidedByUsedInOperatingActivities",
+            "value": 4627600000
+          },
+          "cash_capital_outlay": {
+            "tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+            "value": 962000000
+          },
+          "cash_capital_outlay_tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 3665600000
+        },
+        {
+          "start": "2021-01-01",
+          "end": "2021-12-31",
+          "filed": "2024-02-14",
+          "accession": "0000937966-24-000008",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "NetCashProvidedByUsedInOperatingActivities",
+            "value": 10845800000
+          },
+          "cash_capital_outlay": {
+            "tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+            "value": 900700000
+          },
+          "cash_capital_outlay_tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 9945100000
+        },
+        {
+          "start": "2022-01-01",
+          "end": "2022-12-31",
+          "filed": "2025-03-05",
+          "accession": "0000937966-25-000009",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "NetCashProvidedByUsedInOperatingActivities",
+            "value": 8486800000
+          },
+          "cash_capital_outlay": {
+            "tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+            "value": 1281800000
+          },
+          "cash_capital_outlay_tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 7205000000
+        },
+        {
+          "start": "2023-01-01",
+          "end": "2023-12-31",
+          "filed": "2026-02-25",
+          "accession": "0001628280-26-011378",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "NetCashProvidedByUsedInOperatingActivities",
+            "value": 5443400000
+          },
+          "cash_capital_outlay": {
+            "tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+            "value": 2155600000
+          },
+          "cash_capital_outlay_tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 3287800000
+        },
+        {
+          "start": "2024-01-01",
+          "end": "2024-12-31",
+          "filed": "2026-02-25",
+          "accession": "0001628280-26-011378",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "NetCashProvidedByUsedInOperatingActivities",
+            "value": 11166200000
+          },
+          "cash_capital_outlay": {
+            "tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+            "value": 2067200000
+          },
+          "cash_capital_outlay_tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 9099000000
+        },
+        {
+          "start": "2025-01-01",
+          "end": "2025-12-31",
+          "filed": "2026-02-25",
+          "accession": "0001628280-26-011378",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "NetCashProvidedByUsedInOperatingActivities",
+            "value": 12658500000
+          },
+          "cash_capital_outlay": {
+            "tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+            "value": 1573600000
+          },
+          "cash_capital_outlay_tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 11084900000
+        }
+      ],
+      "warnings": [
+        "Cached Company Facts only; the latest available 20-F was not independently checked.",
+        "Annual history is incomplete; missing amounts are unknown.",
+        "Nominal local reporting currency. No currency conversion, ADR ratio, price, or fair-value estimate."
+      ]
+    },
+    {
+      "ticker": "NVO",
+      "cik": 353278,
+      "name": "NOVO NORDISK A/S",
+      "taxonomy": "ifrs-full",
+      "currency": "DKK",
+      "source_url": "https://data.sec.gov/api/xbrl/companyfacts/CIK0000353278.json",
+      "source_sha256": "8fae05ca4b7c633a89360214c14575fe38cf1fc13588928a922a2c1db5c17456",
+      "cache_observed_at": "2026-12-27T01:02:10.629975+00:00",
+      "source_error": null,
+      "status": "available",
+      "latest_period_status": "within-age-window",
+      "latest_period_age_days": 361,
+      "annual": [
+        {
+          "start": "2019-01-01",
+          "end": "2019-12-31",
+          "filed": "2022-02-02",
+          "accession": "0001628280-22-001639",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 46782000000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+            "value": 8932000000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 37850000000
+        },
+        {
+          "start": "2020-01-01",
+          "end": "2020-12-31",
+          "filed": "2023-02-01",
+          "accession": "0001628280-23-001868",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 51951000000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+            "value": 5825000000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 46126000000
+        },
+        {
+          "start": "2021-01-01",
+          "end": "2021-12-31",
+          "filed": "2024-01-31",
+          "accession": "0001628280-24-002635",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 55000000000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+            "value": 6335000000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 48665000000
+        },
+        {
+          "start": "2022-01-01",
+          "end": "2022-12-31",
+          "filed": "2025-02-05",
+          "accession": "0001628280-25-003920",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 78887000000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+            "value": 12146000000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 66741000000
+        },
+        {
+          "start": "2023-01-01",
+          "end": "2023-12-31",
+          "filed": "2026-02-04",
+          "accession": "0000353278-26-000012",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 108908000000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+            "value": 25806000000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 83102000000
+        },
+        {
+          "start": "2024-01-01",
+          "end": "2024-12-31",
+          "filed": "2026-02-04",
+          "accession": "0000353278-26-000012",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 120968000000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+            "value": 47164000000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 73804000000
+        },
+        {
+          "start": "2025-01-01",
+          "end": "2025-12-31",
+          "filed": "2026-02-04",
+          "accession": "0000353278-26-000012",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 119102000000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+            "value": 60140000000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 58962000000
+        }
+      ],
+      "warnings": [
+        "Cached Company Facts only; the latest available 20-F was not independently checked.",
+        "Annual history is incomplete; missing amounts are unknown.",
+        "Nominal local reporting currency. No currency conversion, ADR ratio, price, or fair-value estimate."
+      ]
+    },
+    {
+      "ticker": "SAP",
+      "cik": 1000184,
+      "name": "SAP SE",
+      "taxonomy": "ifrs-full",
+      "currency": "EUR",
+      "source_url": "https://data.sec.gov/api/xbrl/companyfacts/CIK0001000184.json",
+      "source_sha256": "bb0a8abd195245481e497b030c85ab83fbe52a4df7f70191163b19642b61a221",
+      "cache_observed_at": "2026-12-27T01:02:06.318162+00:00",
+      "source_error": null,
+      "status": "available",
+      "latest_period_status": "within-age-window",
+      "latest_period_age_days": 361,
+      "annual": [
+        {
+          "start": "2015-01-01",
+          "end": "2015-12-31",
+          "filed": "2018-02-28",
+          "accession": "0001104659-18-013050",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 3638000000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+            "value": 636000000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+          "capex_scope": "broad-noncurrent-assets",
+          "free_cash_flow_proxy": 3002000000
+        },
+        {
+          "start": "2016-01-01",
+          "end": "2016-12-31",
+          "filed": "2019-02-28",
+          "accession": "0001104659-19-011304",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 4628000000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+            "value": 1001000000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+          "capex_scope": "broad-noncurrent-assets",
+          "free_cash_flow_proxy": 3627000000
+        },
+        {
+          "start": "2017-01-01",
+          "end": "2017-12-31",
+          "filed": "2020-02-27",
+          "accession": "0001104659-20-025681",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 5045000000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+            "value": 1275000000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+          "capex_scope": "broad-noncurrent-assets",
+          "free_cash_flow_proxy": 3770000000
+        },
+        {
+          "start": "2018-01-01",
+          "end": "2018-12-31",
+          "filed": "2021-03-04",
+          "accession": "0001104659-21-031847",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 4303000000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+            "value": 1458000000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+          "capex_scope": "broad-noncurrent-assets",
+          "free_cash_flow_proxy": 2845000000
+        },
+        {
+          "start": "2019-01-01",
+          "end": "2019-12-31",
+          "filed": "2022-03-03",
+          "accession": "0001104659-22-029675",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 3496000000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+            "value": 817000000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+          "capex_scope": "broad-noncurrent-assets",
+          "free_cash_flow_proxy": 2679000000
+        },
+        {
+          "start": "2020-01-01",
+          "end": "2020-12-31",
+          "filed": "2023-03-02",
+          "accession": "0001104659-23-027626",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 7194000000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+            "value": 816000000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+          "capex_scope": "broad-noncurrent-assets",
+          "free_cash_flow_proxy": 6378000000
+        },
+        {
+          "start": "2021-01-01",
+          "end": "2021-12-31",
+          "filed": "2024-02-29",
+          "accession": "0001104659-24-029038",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 6223000000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+            "value": 701000000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+          "capex_scope": "broad-noncurrent-assets",
+          "free_cash_flow_proxy": 5522000000
+        },
+        {
+          "start": "2022-01-01",
+          "end": "2022-12-31",
+          "filed": "2025-02-27",
+          "accession": "0001104659-25-017815",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 5647000000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+            "value": 877000000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+          "capex_scope": "broad-noncurrent-assets",
+          "free_cash_flow_proxy": 4770000000
+        },
+        {
+          "start": "2023-01-01",
+          "end": "2023-12-31",
+          "filed": "2026-02-26",
+          "accession": "0001104659-26-020058",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 6246000000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+            "value": 785000000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+          "capex_scope": "broad-noncurrent-assets",
+          "free_cash_flow_proxy": 5461000000
+        },
+        {
+          "start": "2024-01-01",
+          "end": "2024-12-31",
+          "filed": "2026-02-26",
+          "accession": "0001104659-26-020058",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 5207000000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+            "value": 797000000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+          "capex_scope": "broad-noncurrent-assets",
+          "free_cash_flow_proxy": 4410000000
+        },
+        {
+          "start": "2025-01-01",
+          "end": "2025-12-31",
+          "filed": "2026-02-26",
+          "accession": "0001104659-26-020058",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 9156000000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+            "value": 739000000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
+          "capex_scope": "broad-noncurrent-assets",
+          "free_cash_flow_proxy": 8417000000
+        }
+      ],
+      "warnings": [
+        "Cached Company Facts only; the latest available 20-F was not independently checked.",
+        "At least one period uses broad capital/noncurrent asset outlays rather than cash PPE only; scopes differ and are not added together.",
+        "Nominal local reporting currency. No currency conversion, ADR ratio, price, or fair-value estimate."
+      ]
+    },
+    {
+      "ticker": "TM",
+      "cik": 1094517,
+      "name": "TOYOTA MOTOR CORP/",
+      "taxonomy": "ifrs-full",
+      "currency": "JPY",
+      "source_url": "https://data.sec.gov/api/xbrl/companyfacts/CIK0001094517.json",
+      "source_sha256": "ced66f09ce2e65fd5e399033ba2242e4f0194740828aa216d71efe95e3ce89ea",
+      "cache_observed_at": "2026-12-27T01:02:13.893840+00:00",
+      "source_error": null,
+      "status": "incomplete",
+      "latest_period_status": "past-age-window",
+      "latest_period_age_days": 636,
+      "annual": [
+        {
+          "start": "2019-04-01",
+          "end": "2020-03-31",
+          "filed": "2022-06-23",
+          "accession": "0001193125-22-179197",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 2398496000000
+          },
+          "cash_capital_outlay": null,
+          "cash_capital_outlay_tag": null,
+          "capex_scope": null,
+          "free_cash_flow_proxy": null
+        },
+        {
+          "start": "2020-04-01",
+          "end": "2021-03-31",
+          "filed": "2023-06-30",
+          "accession": "0001193125-23-179181",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 2727162000000
+          },
+          "cash_capital_outlay": null,
+          "cash_capital_outlay_tag": null,
+          "capex_scope": null,
+          "free_cash_flow_proxy": null
+        },
+        {
+          "start": "2021-04-01",
+          "end": "2022-03-31",
+          "filed": "2024-06-25",
+          "accession": "0001193125-24-167462",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 3722615000000
+          },
+          "cash_capital_outlay": null,
+          "cash_capital_outlay_tag": null,
+          "capex_scope": null,
+          "free_cash_flow_proxy": null
+        },
+        {
+          "start": "2022-04-01",
+          "end": "2023-03-31",
+          "filed": "2025-06-18",
+          "accession": "0001193125-25-142326",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 2955076000000
+          },
+          "cash_capital_outlay": null,
+          "cash_capital_outlay_tag": null,
+          "capex_scope": null,
+          "free_cash_flow_proxy": null
+        },
+        {
+          "start": "2023-04-01",
+          "end": "2024-03-31",
+          "filed": "2025-06-18",
+          "accession": "0001193125-25-142326",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 4206373000000
+          },
+          "cash_capital_outlay": null,
+          "cash_capital_outlay_tag": null,
+          "capex_scope": null,
+          "free_cash_flow_proxy": null
+        },
+        {
+          "start": "2024-04-01",
+          "end": "2025-03-31",
+          "filed": "2025-06-18",
+          "accession": "0001193125-25-142326",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 3696934000000
+          },
+          "cash_capital_outlay": null,
+          "cash_capital_outlay_tag": null,
+          "capex_scope": null,
+          "free_cash_flow_proxy": null
+        }
+      ],
+      "warnings": [
+        "Latest observed fiscal period is 636 days old; outside the 460-day annual-period window.",
+        "Latest annual FCF proxy unavailable; no zero fill, older period, alternate currency, or other taxonomy substituted.",
+        "Cached Company Facts only; the latest available 20-F was not independently checked.",
+        "Annual history is incomplete; missing amounts are unknown.",
+        "Nominal local reporting currency. No currency conversion, ADR ratio, price, or fair-value estimate."
+      ]
+    },
+    {
+      "ticker": "TSM",
+      "cik": 1046179,
+      "name": "Taiwan Semiconductor Manufacturing Company Limited",
+      "taxonomy": "ifrs-full",
+      "currency": "TWD",
+      "source_url": "https://data.sec.gov/api/xbrl/companyfacts/CIK0001046179.json",
+      "source_sha256": "158033bce0e0eac5aaee0c9e84bf02bf7565e8e11c3f0dc6629c17f402be123b",
+      "cache_observed_at": "2026-12-27T01:01:59.398432+00:00",
+      "source_error": null,
+      "status": "available",
+      "latest_period_status": "past-age-window",
+      "latest_period_age_days": 726,
+      "annual": [
+        {
+          "start": "2015-01-01",
+          "end": "2015-12-31",
+          "filed": "2018-04-19",
+          "accession": "0001193125-18-121866",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 529879400000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+            "value": 257516800000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 272362600000
+        },
+        {
+          "start": "2016-01-01",
+          "end": "2016-12-31",
+          "filed": "2019-04-17",
+          "accession": "0001193125-19-108390",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 539834600000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+            "value": 328045300000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 211789300000
+        },
+        {
+          "start": "2017-01-01",
+          "end": "2017-12-31",
+          "filed": "2020-04-15",
+          "accession": "0001193125-20-107579",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 585318200000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+            "value": 330588200000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 254730000000
+        },
+        {
+          "start": "2018-01-01",
+          "end": "2018-12-31",
+          "filed": "2021-04-16",
+          "accession": "0001193125-21-118512",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 573954300000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+            "value": 315581900000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 258372400000
+        },
+        {
+          "start": "2019-01-01",
+          "end": "2019-12-31",
+          "filed": "2022-04-14",
+          "accession": "0001193125-22-104891",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 615138700000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+            "value": 460422200000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 154716500000
+        },
+        {
+          "start": "2020-01-01",
+          "end": "2020-12-31",
+          "filed": "2023-04-20",
+          "accession": "0001193125-23-107214",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 822666200000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+            "value": 507238700000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 315427500000
+        },
+        {
+          "start": "2021-01-01",
+          "end": "2021-12-31",
+          "filed": "2024-04-18",
+          "accession": "0001193125-24-099840",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 1112160700000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+            "value": 839195700000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 272965000000
+        },
+        {
+          "start": "2022-01-01",
+          "end": "2022-12-31",
+          "filed": "2025-04-17",
+          "accession": "0001193125-25-083423",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 1610599200000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+            "value": 1082672100000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 527927100000
+        },
+        {
+          "start": "2023-01-01",
+          "end": "2023-12-31",
+          "filed": "2025-04-17",
+          "accession": "0001193125-25-083423",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 1241967300000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+            "value": 949816800000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 292150500000
+        },
+        {
+          "start": "2024-01-01",
+          "end": "2024-12-31",
+          "filed": "2025-04-17",
+          "accession": "0001193125-25-083423",
+          "form": "20-F",
+          "operating_cash_flow": {
+            "tag": "CashFlowsFromUsedInOperatingActivities",
+            "value": 1826177100000
+          },
+          "cash_capital_outlay": {
+            "tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+            "value": 956006500000
+          },
+          "cash_capital_outlay_tag": "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+          "capex_scope": "cash-ppe",
+          "free_cash_flow_proxy": 870170600000
+        }
+      ],
+      "warnings": [
+        "Latest observed fiscal period is 726 days old; outside the 460-day annual-period window.",
+        "Cached Company Facts only; the latest available 20-F was not independently checked.",
+        "Annual history is incomplete; missing amounts are unknown.",
+        "Nominal local reporting currency. No currency conversion, ADR ratio, price, or fair-value estimate."
+      ]
+    }
+  ]
+}
