@@ -56,8 +56,13 @@ for (const [label, payload, warning] of [
     const order = await page.evaluate(() => Boolean(document.querySelector('.data-alerts')
       .compareDocumentPosition(document.querySelector('.cycles-summary')) & Node.DOCUMENT_POSITION_FOLLOWING));
     expect(order).toBeTruthy();
-    await page.getByText('Review hypotheses and planned tests', {exact: true}).click();
-    await expect(page.getByRole('cell', {name: 'Pending', exact: true})).toHaveCount(7);
+    const questions=page.locator('.cycle-questions summary');
+    await expect(questions).toHaveCount(7);
+    await expect(questions.filter({hasText:'Pending'})).toHaveCount(7);
+    await questions.first().click();
+    await expect(summary.getByText(/Replicate the published/)).toBeVisible();
+    await expect(page.locator('#cycle-topic')).toHaveCount(label.startsWith('valid') ? 1 : 0);
+    await expect(page.locator('#panic-result')).toContainText('0 of 2 dates matched');
     await expect(page.locator('#content')).not.toContainText('The source version and coverage are verified');
     await page.getByText('Source coverage and build verification', {exact: true}).click();
     const width = await page.evaluate(() => ({content: document.documentElement.scrollWidth, viewport: document.documentElement.clientWidth}));
@@ -65,3 +70,44 @@ for (const [label, payload, warning] of [
     await page.screenshot({path: testInfo.outputPath('cycles.png'), fullPage: true, animations: 'disabled'});
   });
 }
+
+test('Benner comparisons respond independently and preserve keyboard focus',async({page})=>{
+  const audit=jstAuditFixture();
+  audit.coverage_by_variable[0].variable='tbus';
+  audit.coverage_by_variable[1].variable='hpnom';
+  await page.route('**/data/cycles-source-audit.json',route=>route.fulfill({json:audit}));
+  await openView(page,'cycles','Cycles & waves (experimental)');
+  const result=page.locator('#panic-result'),performance=page.locator('#cycle-performance');
+  await expect(result).toContainText('1893, 1907');
+  const base=await performance.innerText();
+  await page.locator('#panic-window').selectOption('2');
+  await expect(result).toContainText('1893 · Nationwide panic');
+  await page.locator('#panic-scope').focus();
+  await page.locator('#panic-scope').selectOption('all');
+  await expect(page.locator('#panic-scope')).toBeFocused();
+  await expect(result).toContainText('1890 · Regional panic');
+  expect(await performance.innerText()).toBe(base);
+  await page.getByText('See the three calendars and sources').click();
+  await expect(page.locator('.cycle-line')).toHaveCount(3);
+  await page.locator('#cycle-calendar').selectOption('low');
+  await page.locator('#cycle-asset').selectOption('treasuries');
+  await page.locator('#cycle-years').selectOption('10');
+  await expect(performance).toContainText('1932–1941');
+  await expect(performance).toContainText('10-year Treasuries');
+  await expect(result).toContainText('1890 · Regional panic');
+  await page.locator('.cycle-coverage summary').click();
+  await expect(page.locator('#cycle-coverage')).toContainText('Business loans');
+  await page.locator('#cycle-topic').selectOption('returns');
+  await expect(page.locator('#cycle-coverage')).toContainText('House prices');
+  await page.locator('#cycle-topic').selectOption('all');
+  await expect(page.locator('#cycle-coverage progress')).toHaveCount(48);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+});
+
+test('invalid return history leaves the historical comparison available',async({page})=>{
+  await page.route('**/data/cycles-source-audit.json',route=>route.fulfill({json:jstAuditFixture()}));
+  await page.route('**/data/portfolio.json',route=>route.fulfill({json:{returns:[]}}));
+  await openView(page,'cycles','Cycles & waves (experimental)');
+  await expect(page.locator('#cycle-performance')).toContainText('unavailable');
+  await expect(page.locator('#panic-result')).toContainText('0 of 2 dates matched');
+});

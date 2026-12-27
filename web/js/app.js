@@ -1,3 +1,4 @@
+import {bennerPanel, coveragePanel, bindCycles} from './cycles-view.js';
 import {visitHistory,changesSince,historicalPosition} from './visit.js';
 import {research} from './research.js';
 import {labs} from './labs.js';
@@ -1051,29 +1052,34 @@ async function cyclesView(){
   let payload=null;
   try{payload=await load('cycles-source-audit');}catch(e){rethrowViewError(e);}
   const audit=verifiedJstAudit(payload);
+  let portfolio=null;
+  try{portfolio=await load('portfolio');}catch(e){rethrowViewError(e);}
   const rows=[
-    {Hypothesis:'Credit expansion contains information about systemic banking crises.',Test:'Replicate the published credit-growth crisis specification on its documented sample; then use it as a locked benchmark.',Result:'Not run. The calibration and empirical tests are pending.',Verdict:'Pending'},
-    {Hypothesis:'Countries move through recurring financial conditions with variable duration.',Test:'Estimate country-year states from six predeclared composites using a duration-aware regime model; fit only on training data.',Result:'Not run. No states or duration estimates are published.',Verdict:'Pending'},
-    {Hypothesis:'A shared global wave captures synchronization across countries.',Test:'Measure the share of countries in each state, with country and time-block uncertainty.',Result:'Not run. Cross-country synchronization has not been estimated.',Verdict:'Pending'},
-    {Hypothesis:'Financial state adds out-of-sample value beyond credit growth and the unconditional baseline.',Test:'Expanding-window crisis-risk and forward-real-return comparisons; report AUC, Brier score, calibration, and block-bootstrap intervals.',Result:'Not run. No forecast or performance claim is available.',Verdict:'Pending'},
-    {Hypothesis:'Fixed-period spectral peaks exceed what red-noise can produce.',Test:'Growth rates and one-sided filtered composites against simulated AR(1) nulls, with adjustment for all scanned periods.',Result:'Not run. No cycle period is assumed or selected.',Verdict:'Pending'},
-    {Hypothesis:'Financial waves can drift in duration and strength.',Test:'Wavelet sensitivity and turning-point durations/amplitudes for credit and house prices; compare with predeclared medium-term benchmarks.',Result:'Not run. No wavelet or turning-point estimates are published.',Verdict:'Pending'},
-    {Hypothesis:'Crisis timing clusters within a state or phase.',Test:'Compare crisis-phase clustering with a memoryless benchmark and test whether elapsed time changes crisis hazard.',Result:'Not run. Crisis chronology has not been folded onto estimated phases.',Verdict:'Pending'},
+    {question:'Can we reproduce the published link between credit growth and banking crises?',Test:'Replicate the published credit-growth crisis specification on its documented sample; then use it as a locked benchmark.',Result:'Not run. The calibration and empirical tests are pending.',Verdict:'Pending'},
+    {question:'Do financial conditions recur, and how long do they last?',Test:'Estimate country-year states from six predeclared composites using a duration-aware regime model; fit only on training data.',Result:'Not run. No states or duration estimates are published.',Verdict:'Pending'},
+    {question:'Do countries move together?',Test:'Measure the share of countries in each state, with country and time-block uncertainty.',Result:'Not run. Cross-country synchronization has not been estimated.',Verdict:'Pending'},
+    {question:'Does knowing the financial state add information beyond credit growth?',Test:'Expanding-window crisis-risk and forward-real-return comparisons; report AUC, Brier score, calibration, and block-bootstrap intervals.',Result:'Not run. No forecast or performance claim is available.',Verdict:'Pending'},
+    {question:'Is there evidence of a regular rhythm?',Test:'Growth rates and one-sided filtered composites against simulated AR(1) nulls, with adjustment for all scanned periods.',Result:'Not run. No cycle period is assumed or selected.',Verdict:'Pending'},
+    {question:'Do waves change in length or strength?',Test:'Wavelet sensitivity and turning-point durations/amplitudes for credit and house prices; compare with predeclared medium-term benchmarks.',Result:'Not run. No wavelet or turning-point estimates are published.',Verdict:'Pending'},
+    {question:'Are crises more common in some phases?',Test:'Compare crisis-phase clustering with a memoryless benchmark and test whether elapsed time changes crisis hazard.',Result:'Not run. Crisis chronology has not been folded onto estimated phases.',Verdict:'Pending'},
   ];
   const warnings=[];
-  if(!audit)warnings.push(payload==null?'Build-time JST coverage audit is unavailable; empirical results are withheld.':'Build-time JST coverage audit does not match the pinned Release 6 source or is incomplete; source metrics and empirical results are withheld.');
+  if(!audit)warnings.push(payload==null?'The JST coverage audit is unavailable. Sample details are withheld.':'The audit does not match the pinned Release 6 source or is incomplete. Sample details are withheld.');
   else{
     const incomplete=(audit.coverage_by_variable||[]).filter(v=>v.coverage_share<1).length;
-    if(incomplete)warnings.push(`Uneven coverage: ${incomplete} of ${audit.jst_variable_count} variables have at least one missing country-year. Composite and outcome coverage will be reported with each estimate.`);
+    if(incomplete)warnings.push(`Uneven coverage: ${incomplete} of ${audit.jst_variable_count} measures have gaps. Explore coverage by measure below.`);
   }
   const sourceDetails=audit?`<details class="panel"><summary>Source coverage and build verification</summary><div class="metrics">${metric('Sample',`${audit.first_year}–${audit.last_year}`,`${audit.distinct_years} distinct annual observations`)}${metric('Economies',audit.country_count,'Country identifiers in workbook')}${metric('Country-years',fmt(audit.row_count,0),`${audit.duplicate_country_year_rows} duplicate country-year rows`)}${metric('Variables',audit.jst_variable_count,'Documented analytical fields')}</div><p class="caption">Source SHA-256: <code class="jst-digest">${esc(audit.sha256)}</code> · source review ${esc(audit.consulted)} · raw workbook is not published.</p></details>`:'<details class="panel"><summary>Source coverage and build verification</summary><p>Awaiting the pinned build-time JST audit. No assumed endpoints are presented as verified.</p></details>';
-  const warningPanel=warnings.length?`<section class="panel data-alerts" aria-label="JST data warnings"><h2>Data warnings first</h2><ul>${warnings.map(w=>`<li><strong>${esc(w)}</strong></li>`).join('')}</ul></section>`:'<section class="panel data-alerts" aria-label="JST data warnings"><h2>Data warnings</h2><p>No structural source warnings were detected in the coverage audit. Variable histories remain uneven; see the source coverage rules in the research plan.</p></section>';
-  const researchStatus=audit?`Reviewed ${esc(audit.consulted)}: the Release 6 sample is verified. None of the seven planned tests has run, so there are no cycle findings yet.`:'The coverage audit is unavailable or flagged a structural issue. The seven planned tests remain unrun; no cycle findings are available.';
-  return intro('EXPERIMENTAL RESEARCH','Cycles & waves (experimental)','A Mosaic research framework for variable-length financial states, country synchronization, and out-of-sample evaluation using the JST Macrohistory Database.')+
-    warningPanel+
-    `<section class="panel cycles-summary"><h2>Research status</h2><p class="answer-copy">${esc(researchStatus)}</p><div class="metrics">${metric('Sample',audit?`${audit.first_year}–${audit.last_year}`:'Unavailable',audit?`${audit.distinct_years} annual years`:'Coverage audit not available')}${metric('Economies',audit?audit.country_count:'Unavailable','Advanced economies in Release 6')}${metric('Evidence','0 of 7 tests run','No cycle conclusion yet')}</div><p class="caption">Exploratory research only: no forecast, signal, or current reading. <a href="https://github.com/jasonnees/mosaic-intelligence-public/blob/main/docs/CYCLES_WAVES_PREREGISTRATION.md">Read the preregistered plan</a>.</p></section>`+
-    sourceDetails+
-    '<section class="panel"><h2>Evidence status</h2><p class="caption">The analysis has not run, so there are no empirical results to report.</p><p><strong>All seven predeclared tests are pending.</strong> Pending does not support or reject a hypothesis.</p><details><summary>Review hypotheses and planned tests</summary>'+table(rows)+'</details></section>'+
+  const warningPanel=`<p class="cycle-warning data-alerts" role="region" aria-label="JST data warnings"><strong>JST data</strong> · ${esc(warnings.join(' ')||'Coverage varies across series. Check the source review below.')}</p>`;
+  const html=intro('EXPERIMENTAL RESEARCH','Cycles & waves (experimental)','Do financial booms repeat on a schedule? Compare Samuel Benner’s calendar with U.S. history and explore the international credit study.')+
+    bennerPanel()+warningPanel+
+    `<section class="panel cycles-summary"><div class="eyebrow">JST Macrohistory · International study</div>
+      <h2>Do financial conditions recur across countries?</h2>
+      <p><strong>${rows.filter(row=>row.Verdict!=='Pending').length} of ${rows.length} tests run.</strong> ${audit?`The Release 6 sample is verified. It spans ${audit.country_count} economies from ${audit.first_year}–${audit.last_year}. Automated source check · ${esc(audit.consulted)}.`:'Sample · Unavailable until the source check passes.'} No cycle findings are available yet.</p>
+      <p>First we will try to reproduce a published study of credit growth and banking crises. The Benner comparison above uses different data and does not count toward these tests.</p>
+      <div class="cycle-questions">${rows.map(row=>`<details><summary>${esc(row.question)} <span>${esc(row.Verdict)}</span></summary><p>${esc(row.Test)}</p><p class="caption">${esc(row.Result)}</p></details>`).join('')}</div>
+      <p class="caption"><a href="https://github.com/jasonnees/mosaic-intelligence-public/blob/main/docs/CYCLES_WAVES_PREREGISTRATION.md">Read the preregistered plan</a> · <a href="?view=regimes">Compare U.S. returns by growth and inflation</a></p>
+    </section>`+coveragePanel(audit)+sourceDetails+
     '<section class="panel"><h2>What the data can and cannot test</h2><div class="grid-equal">'+
       '<article class="panel"><h3>Annual timing</h3><p>Annual observations can distinguish broad multi-year regimes. They cannot establish turning points to the day or month, and dating rules will be reported with uncertainty.</p></article>'+
       '<article class="panel"><h3>Finite horizon</h3><p>A finite annual panel can contain only a limited number of independent financial waves. Usable observations vary by country and variable; sample endpoints and counts are shown above only when the pinned coverage audit is available.</p></article>'+
@@ -1101,7 +1107,8 @@ async function cyclesView(){
       '<li><a href="https://www.nber.org/papers/w15512" target="_blank" rel="noopener noreferrer">Moritz Schularick and Alan M. Taylor (2012), “Credit Booms Gone Bust: Monetary Policy, Leverage Cycles, and Financial Crises, 1870–2008,” <em>American Economic Review</em>, 102(2), 1029–1061.</a></li>'+
       '<li>Òscar Jordà et al. (2019), “The Rate of Return on Everything, 1870–2015,” <em>Quarterly Journal of Economics</em>, 134(3), 1225–1298.</li>'+
       '<li>Òscar Jordà, Björn Richter, Moritz Schularick, and Alan M. Taylor (2021), “Bank Capital Redux: Solvency, Liquidity, and Crisis,” <em>Review of Economic Studies</em>, 88(1), 260–286.</li><li><a href="https://www.bis.org/publications/aer-2018/stronger-expansion-how-make-it-last" target="_blank" rel="noopener noreferrer">BIS, “A stronger expansion: how to make it last” (2018), medium-term financial-cycle bands.</a></li><li><a href="https://www.nber.org/papers/w23429" target="_blank" rel="noopener noreferrer">James D. Hamilton (2017), “Why You Should Never Use the Hodrick–Prescott Filter,” NBER Working Paper 23429.</a></li>'+
-    '</ul><p><strong>JST source consultation date:</strong> December 13, 2026. The source is revised. The build pins SHA-256 <code class="jst-digest">'+esc(JST_SHA256)+'</code>; the build stops if the source changes until the new release is reviewed. <a href="?view=jst">See the database guide and full variable overview</a>.</p></section>';
+    '</ul><p><strong>Original JST source consultation date:</strong> December 13, 2026. The source is revised. The build pins SHA-256 <code class="jst-digest">'+esc(JST_SHA256)+'</code>; the build stops if the source changes until the new release is reviewed. <a href="?view=jst">See the database guide and full variable overview</a>.</p></section>';
+  return {html,audit,portfolio};
 }
 
 // protectPortwatchSnapshot has already removed every old shipping observation.
@@ -1546,6 +1553,10 @@ async function render(editedField=null){
     if(state.view==='income'){
       lab.mountIncome($('#content'),html,editedField);
       lab.trials.labelTables();
+    }
+    else if(state.view==='cycles'){
+      $('#content').innerHTML=html.html;
+      bindCycles($('#content'),html.audit,html.portfolio,{esc,pct});
     }
     else $('#content').innerHTML=html;
     // Keep attribution beside the first chart without preceding the main insight.
