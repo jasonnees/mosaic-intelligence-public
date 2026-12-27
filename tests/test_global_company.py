@@ -175,3 +175,142 @@ class GlobalLedgerTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+
+# Release-only tests: all simulated network bodies and clocks are synthetic.
+from datetime import datetime, timezone, timedelta
+from urllib.error import HTTPError
+import pytest
+
+NOW = datetime(2026,12,27,0,15,tzinfo=timezone.utc)
+RETRIEVED = NOW + timedelta(seconds=15)
+
+
+def live_source(cik):
+    issuer = next(i for i in g.UNIVERSE if i.cik == cik)
+    return make(issuer,[fact(120)],[fact(20)])
+
+
+def live_release(**kwargs):
+    return g.build_global_company(NOW, get=live_source, wallclock=lambda: RETRIEVED, **kwargs)
+
+
+def test_offline_release_contract_has_no_live_timestamp_or_digest():
+    payload = g.build_global_company(NOW, offline=True, get=lambda _: pytest.fail('offline source called'))
+    g.validate_global_company(payload, NOW.isoformat(), NOW)
+    assert payload['generated'] == NOW.isoformat()
+    assert payload['as_of_utc'] == NOW.date().isoformat()
+    assert payload['source_mode'] == 'offline'
+    assert all(c['source_error'] == g.GLOBAL_SOURCE_ERRORS[0] and c['annual']==[]
+               and c['source_retrieved_at'] is None and c['source_sha256'] is None and c['name'] is None
+               for c in payload['companies'])
+    states = g.assess_global_companies(payload, NOW)
+    assert states == {'requested_issuers':5, 'usable_latest_fcf':0,
+                      'unavailable':[i.ticker for i in g.UNIVERSE], 'incomplete':[],
+                      'late':[], 'partial_history':[i.ticker for i in g.UNIVERSE]}
+
+
+def test_live_release_validates_exact_amount_currency_and_source_evidence():
+    payload = live_release()
+    g.validate_global_company(payload, NOW.isoformat(), RETRIEVED)
+    assert payload['source_mode'] == 'live'
+    for issuer, row in zip(g.UNIVERSE,payload['companies']):
+        assert row['ticker'] == issuer.ticker and row['currency'] == issuer.currency
+        assert row['source_retrieved_at'] == RETRIEVED.isoformat()
+        assert row['source_sha256'] == hashlib.sha256(live_source(issuer.cik)).hexdigest()
+        assert row['annual'][-1]['free_cash_flow_proxy'] == 100
+        assert 'not independently checked' in ' '.join(row['warnings'])
+        assert 'cache_observed_at' not in row
+
+
+@pytest.mark.parametrize('code',[403,429])
+def test_sec_access_limited_pauses_serial_global_source(code):
+    requested=[]
+    def blocked(cik):
+        requested.append(cik)
+        raise HTTPError(g.UNIVERSE[0].source_url,code,'access limited',{},None)
+    payload=g.build_global_company(NOW,get=blocked)
+    assert requested==[ASML.cik]
+    assert {r['source_error'] for r in payload['companies']}=={g.GLOBAL_SOURCE_ERRORS[2]}
+    g.validate_global_company(payload,NOW.isoformat(),NOW)
+
+
+def test_consecutive_failures_pause_after_two_source_requests():
+    seen=[]
+    def unavailable(cik):
+        seen.append(cik)
+        raise OSError('synthetic timeout')
+    payload=g.build_global_company(NOW,get=unavailable)
+    assert seen==[ASML.cik,NVO.cik]
+    assert {r['source_error'] for r in payload['companies'][2:]}=={g.GLOBAL_SOURCE_ERRORS[3]}
+    g.validate_global_company(payload,NOW.isoformat(),NOW)
+
+
+@pytest.mark.parametrize('domestic_errors',[
+    [g.DOMESTIC_ERRORS[2]], [g.DOMESTIC_ERRORS[3]], [g.DOMESTIC_ERRORS[4]],
+    [g.DOMESTIC_ERRORS[1]]*g.DOMESTIC_FAILURE_LIMIT,
+])
+def test_never_retry_sec_after_domestic_source_pause(domestic_errors):
+    domestic={'companies':[{'error': e} for e in domestic_errors]}
+    payload=g.build_global_company(NOW,domestic=domestic,get=lambda _: pytest.fail('domestic pause bypassed'))
+    assert {r['source_error'] for r in payload['companies']}=={g.GLOBAL_SOURCE_ERRORS[5]}
+    g.validate_global_company(payload,NOW.isoformat(),NOW)
+
+
+def test_source_budget_expiry_withholds_remaining_and_preserves_identity():
+    elapsed=0
+    seen=[]
+    def clock(): return elapsed
+    def slow(cik):
+        nonlocal elapsed
+        seen.append(cik)
+        elapsed=g.GLOBAL_SOURCE_BUDGET_SECONDS
+        return live_source(cik)
+    payload=g.build_global_company(NOW,get=slow,clock=clock)
+    assert seen==[ASML.cik]
+    assert {r['source_error'] for r in payload['companies']}=={g.GLOBAL_SOURCE_ERRORS[4]}
+    g.validate_global_company(payload,NOW.isoformat(),NOW)
+
+
+def test_foreign_missing_source_and_fiscal_ages_remain_independent():
+    old={'start':'2024-01-01','end':'2024-12-31','filed':'2025-04-01'}
+    def source(cik):
+        if cik==ASML.cik: return make(ASML,[fact(120)],[])
+        if cik==TSM.cik: return make(TSM,[fact(120,**old)],[fact(20,**old)])
+        return live_source(cik)
+    payload=g.build_global_company(NOW,get=source,wallclock=lambda: RETRIEVED)
+    g.validate_global_company(payload,NOW.isoformat(),RETRIEVED)
+    states=g.assess_global_companies(payload,NOW)
+    assert states['incomplete']==['ASML'] and states['late']==['TSM']
+    assert states['usable_latest_fcf']==4  # stale evidence remains a numeric observation
+    refreshed=g.assess_global_companies(payload,NOW+timedelta(days=105))
+    assert refreshed['late']==['ASML','NVO','SAP','TM','TSM']
+
+
+@pytest.mark.parametrize('mutate',[
+    lambda p:p.update(generated=(NOW-timedelta(seconds=1)).isoformat()),
+    lambda p:p.update(as_of_utc='2026-12-26'),
+    lambda p:p.update(source_mode='offline'),
+    lambda p:p.update(schema=True),
+    lambda p:p['companies'][0].update(currency='USD'),
+    lambda p:p['companies'][0].update(source_sha256=None),
+    lambda p:p['companies'][0].update(source_retrieved_at=(NOW-timedelta(seconds=1)).isoformat()),
+    lambda p:p['companies'][0].update(source_retrieved_at=(NOW+timedelta(days=1)).isoformat()),
+    lambda p:p['companies'][0].update(source_retrieved_at=None),
+    lambda p:p['companies'][0].update(source_error=g.GLOBAL_SOURCE_ERRORS[1]),
+    lambda p:p['companies'][0]['annual'][-1].update(free_cash_flow_proxy=101),
+    lambda p:p['companies'][0].update(latest_period_age_days=1),
+])
+def test_release_validator_rejects_tampered_generation_timestamp_and_facts(mutate):
+    payload=live_release()
+    mutate(payload)
+    with pytest.raises(ValueError):
+        g.validate_global_company(payload,NOW.isoformat(),RETRIEVED)
+
+
+def test_cached_legacy_ledger_is_not_live_release_evidence():
+    with tempfile.TemporaryDirectory() as folder:
+        cached=g.build_ledger(Path(folder),AS_OF)
+    g.validate_ledger(cached)
+    with pytest.raises(ValueError):
+        g.validate_global_company(cached,NOW.isoformat(),RETRIEVED)

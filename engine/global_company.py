@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Isolated prototype: local-currency annual SEC 20-F cash-flow ledger.
+"""Local-currency annual SEC 20-F cash-flow research.
 
-No live requests; consumes cached SEC Company Facts JSON. Fixed issuer,
-taxonomy and local reporting-currency contracts intentionally fail closed.
+The approved release uses bounded official SEC requests; the separate legacy
+CLI remains a cached-file research/audit path. Fixed issuer, taxonomy and local
+reporting-currency contracts intentionally fail closed.
 No ADR/FX conversion, automatic market cap, return forecast, or cross-currency
 comparison. Tags describe issuer-reported cash capital outlays, not FCFE.
 """
@@ -10,13 +11,19 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 import math
 from pathlib import Path
 import re
 from typing import Optional
+from http.client import HTTPException
+from urllib.error import HTTPError, URLError
+import time
+
+from company_research import (get_company, SourceDeadline, UNAVAILABLE_ERRORS as DOMESTIC_ERRORS,
+                              MAX_CONSECUTIVE_FAILURES as DOMESTIC_FAILURE_LIMIT)
 
 SOURCE = "https://data.sec.gov/api/xbrl/companyfacts/"
 FORMS = frozenset(("20-F", "20-F/A"))
@@ -26,6 +33,16 @@ OBSERVATIONS = 11
 MAX_SOURCE_BYTES = 25_000_000
 METHOD = 'SEC 20-F Company Facts, fixed local currency/taxonomy; CFO less same-filing tagged cash capex. No currency conversion, market prices, or FCFE.'
 SOURCE_ERROR = 'Cached source unavailable or not verified.'
+GLOBAL_SOURCE_BUDGET_SECONDS = 40
+GLOBAL_MAX_CONSECUTIVE_FAILURES = 2
+GLOBAL_SOURCE_ERRORS = (
+    'Offline preview; SEC 20-F source not requested.',
+    'SEC 20-F source unavailable or not verified.',
+    'SEC access limited; remaining 20-F issuer requests paused.',
+    'SEC 20-F retrieval paused after consecutive source failures.',
+    'SEC 20-F retrieval time budget reached; remaining issuer requests paused.',
+    'SEC 20-F retrieval skipped because domestic SEC access or availability was limited in this release.',
+)
 
 IFRS_CFO = "CashFlowsFromUsedInOperatingActivities"
 IFRS_BROAD = "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets"
@@ -126,9 +143,11 @@ def period_status(annual, as_of):
     return ("past-age-window" if age>MAX_AGE_DAYS else "within-age-window"), age
 
 
-def make_warnings(annual, as_of, source_error):
+def make_warnings(annual, as_of, source_error, source_mode=None):
     status, age = period_status(annual, as_of)
-    warnings = ["Cached Company Facts only; the latest available 20-F was not independently checked."]
+    warnings = [("Cached Company Facts only; the latest available 20-F was not independently checked."
+                 if source_mode is None else
+                 "SEC Company Facts source; the latest available 20-F was not independently checked.")]
     if source_error:
         warnings.insert(0,source_error)
     elif not annual:
@@ -141,7 +160,10 @@ def make_warnings(annual, as_of, source_error):
         warnings.append("At least one period uses broad capital/noncurrent asset outlays rather than cash PPE only; scopes differ and are not added together.")
     if len({r["capex_scope"] for r in annual if r["free_cash_flow_proxy"] is not None})>1:
         warnings.append("Capital-outlay scope changed over history; do not compare FCF growth across definitions.")
-    if len(annual)<OBSERVATIONS or any(r["free_cash_flow_proxy"] is None for r in annual):
+    gaps = (source_mode is not None and any(
+        (calendar_day(b["start"])-calendar_day(a["end"])).days!=1
+        for a,b in zip(annual,annual[1:])))
+    if len(annual)<OBSERVATIONS or any(r["free_cash_flow_proxy"] is None for r in annual) or gaps:
         warnings.append("Annual history is incomplete; missing amounts are unknown.")
     warnings.append("Nominal local reporting currency. No currency conversion, ADR ratio, price, or fair-value estimate.")
     return warnings
@@ -250,30 +272,163 @@ def build_ledger(source_dir: Path, as_of: date):
     return payload
 
 
+def _release_row(row, generated, mode, retrieved_at=None):
+    """Translate the cached audit row into the versioned release contract."""
+    row = dict(row)
+    del row["cache_observed_at"]
+    row["source_retrieved_at"] = retrieved_at
+    row["warnings"] = make_warnings(row["annual"], generated.date(), row["source_error"], mode)
+    return row
+
+
+def domestic_source_paused(domestic):
+    """Never reopen the same SEC host after domestic limiting/deadline pause."""
+    rows = domestic.get("companies", []) if domestic else []
+    if any(r.get("error") in DOMESTIC_ERRORS[2:5] for r in rows):
+        return True
+    # If the last domestic row hit the consecutive-failure limit there may
+    # be no remaining domestic row carrying the explicit pause reason.
+    return (len(rows)>=DOMESTIC_FAILURE_LIMIT and all(
+        r.get("error")==DOMESTIC_ERRORS[1] for r in rows[-DOMESTIC_FAILURE_LIMIT:]))
+
+
+def build_global_company(now, offline=False, *, domestic=None, get=None,
+                         clock=time.monotonic, wallclock=lambda: datetime.now(timezone.utc)):
+    if now.utcoffset() != timedelta(0):
+        raise ValueError("Global release generation must be UTC")
+    mode = "offline" if offline else "live"
+    deadline = clock() + GLOBAL_SOURCE_BUDGET_SECONDS
+    paused = GLOBAL_SOURCE_ERRORS[5] if domestic_source_paused(domestic) else None
+    failed = 0
+    companies = []
+    for issuer in UNIVERSE:
+        if not offline and not paused and clock() >= deadline:
+            paused = GLOBAL_SOURCE_ERRORS[4]
+        error = GLOBAL_SOURCE_ERRORS[0] if offline else (paused or GLOBAL_SOURCE_ERRORS[1])
+        if not offline and not paused:
+            try:
+                remaining = deadline - clock()
+                if remaining <= 0:
+                    raise SourceDeadline("Global 20-F source deadline")
+                raw = get(issuer.cik) if get is not None else get_company(
+                    issuer.cik, timeout=min(8, remaining), deadline=deadline)
+                if clock() >= deadline:
+                    raise SourceDeadline("Global 20-F source deadline")
+                retrieved_at = wallclock()
+                if retrieved_at.utcoffset() != timedelta(0) or retrieved_at < now:
+                    raise ValueError("Global retrieval timestamp invalid")
+                row = parse_company(raw, issuer, now.date())
+                companies.append(_release_row(row, now, mode, retrieved_at.isoformat()))
+                failed = 0
+                continue
+            except SourceDeadline:
+                paused = error = GLOBAL_SOURCE_ERRORS[4]
+            except HTTPError as exc:
+                if exc.code in (403, 429):
+                    paused = error = GLOBAL_SOURCE_ERRORS[2]
+            except (URLError, OSError, HTTPException, ValueError, KeyError, TypeError,
+                    AttributeError, OverflowError, RecursionError):
+                pass
+            finally:
+                if get is None and not paused and clock() < deadline:
+                    time.sleep(min(0.25, max(0, deadline-clock())))
+            failed += 1
+            if not paused and failed >= GLOBAL_MAX_CONSECUTIVE_FAILURES:
+                paused = GLOBAL_SOURCE_ERRORS[3]
+        row = unavailable(issuer, now.date(), error=error)
+        companies.append(_release_row(row, now, mode))
+    result = {
+        "schema": 1, "generated": now.isoformat(), "as_of_utc": now.date().isoformat(),
+        "annual_period_max_age_days": MAX_AGE_DAYS, "methodology": METHOD,
+        "source_mode": mode, "companies": companies,
+    }
+    return result
+
+
+def validate_global_company(payload, generated, now=None):
+    """Validate the live/offline release generation, source mode and evidence."""
+    expected = {"schema", "generated", "as_of_utc", "annual_period_max_age_days",
+                "methodology", "source_mode", "companies"}
+    if set(payload) != expected or payload["generated"] != generated or payload["source_mode"] not in ("live","offline"):
+        raise ValueError("Global company release mismatch")
+    timestamp = datetime.fromisoformat(generated)
+    check_now = now if now is not None else datetime.now(timezone.utc)
+    if (timestamp.utcoffset() != timedelta(0) or check_now.utcoffset() is None
+            or timestamp > check_now + timedelta(minutes=5)
+            or payload["as_of_utc"] != timestamp.date().isoformat()):
+        raise ValueError("Global company release timestamp mismatch")
+    # Reuse the audited issuer/tag/arithmetic contract, with a full release
+    # timestamp and source-mode validation instead of cached-file metadata.
+    _validate_ledger(payload, release_mode=payload["source_mode"],
+                     generated_at=timestamp, check_now=check_now)
+
+
+def assess_global_companies(payload, now):
+    """Reevaluate fiscal-period age independently of retrieval or generation age."""
+    as_of = now.astimezone(timezone.utc).date()
+    unavailable_ids, incomplete, late, partial = [], [], [], []
+    usable = 0
+    for c in payload["companies"]:
+        annual=c["annual"]
+        if c["status"]=="unavailable":
+            unavailable_ids.append(c["ticker"])
+        elif c["status"]=="incomplete":
+            incomplete.append(c["ticker"])
+        else:
+            usable += 1
+        if annual and period_status(annual,as_of)[0]=="past-age-window":
+            late.append(c["ticker"])
+        if (len(annual)<OBSERVATIONS or any(r["free_cash_flow_proxy"] is None for r in annual)
+                or len({r["capex_scope"] for r in annual if r["free_cash_flow_proxy"] is not None})>1
+                or any((calendar_day(b["start"])-calendar_day(a["end"])).days!=1
+                       for a,b in zip(annual,annual[1:]))):
+            partial.append(c["ticker"])
+    return {"requested_issuers":len(UNIVERSE), "usable_latest_fcf":usable,
+            "unavailable":unavailable_ids, "incomplete":incomplete, "late":late, "partial_history":partial}
+
+
 def validate_ledger(payload):
-    """Validate derived release contract against fixed issuer/currency mapping."""
-    if set(payload)!={"schema","as_of_utc","annual_period_max_age_days","methodology","companies"} or type(payload["schema"]) is not int or payload["schema"]!=1 or type(payload["annual_period_max_age_days"]) is not int or payload["annual_period_max_age_days"]!=MAX_AGE_DAYS or payload["methodology"]!=METHOD:
+    """Keep the historical cached audit fixture contract separate from release."""
+    if set(payload)!={"schema","as_of_utc","annual_period_max_age_days","methodology","companies"}:
+        raise ValueError("invalid cached ledger schema")
+    _validate_ledger(payload)
+
+
+def _validate_ledger(payload, release_mode=None, generated_at=None, check_now=None):
+    if type(payload["schema"]) is not int or payload["schema"]!=1 or type(payload["annual_period_max_age_days"]) is not int or payload["annual_period_max_age_days"]!=MAX_AGE_DAYS or payload["methodology"]!=METHOD or not isinstance(payload["companies"],list):
         raise ValueError("invalid ledger schema")
     as_of=calendar_day(payload["as_of_utc"])
     if [(r["ticker"],r["cik"],r["taxonomy"],r["currency"]) for r in payload["companies"]] != [(i.ticker,i.cik,i.taxonomy,i.currency) for i in UNIVERSE]:
         raise ValueError("issuer, taxonomy or reporting currency changed")
     for issuer,c in zip(UNIVERSE,payload["companies"]):
-        if set(c)!={"ticker","cik","name","taxonomy","currency","source_url","source_sha256","cache_observed_at",
+        stamp_key = "cache_observed_at" if release_mode is None else "source_retrieved_at"
+        if set(c)!={"ticker","cik","name","taxonomy","currency","source_url","source_sha256",stamp_key,
                    "source_error","status","latest_period_status","latest_period_age_days","annual","warnings"} or type(c["cik"]) is not int:
             raise ValueError("invalid issuer schema")
         if c["source_url"]!=issuer.source_url or not isinstance(c["annual"],list) or len(c["annual"])>OBSERVATIONS:
             raise ValueError("invalid source contract")
         if c["source_sha256"] is not None and not re.fullmatch(r"[a-f0-9]{64}",c["source_sha256"]):
             raise ValueError("invalid source digest")
-        if c["cache_observed_at"] is not None:
-            stamp=datetime.fromisoformat(c["cache_observed_at"])
-            if stamp.utcoffset()!=timezone.utc.utcoffset(stamp):
-                raise ValueError("cache timestamp must be UTC")
+        stamp=None
+        if c[stamp_key] is not None:
+            stamp=datetime.fromisoformat(c[stamp_key])
+            if stamp.utcoffset()!=timedelta(0):
+                raise ValueError("source timestamp must be UTC")
         if c["source_error"] is not None:
-            if c["source_error"]!=SOURCE_ERROR or c["annual"] or c["name"] is not None:
+            allowed = (SOURCE_ERROR,) if release_mode is None else GLOBAL_SOURCE_ERRORS
+            if c["source_error"] not in allowed or c["annual"] or c["name"] is not None:
                 raise ValueError("unverified issuer supplied data")
+            if release_mode is not None and (c["source_sha256"] is not None or stamp is not None):
+                raise ValueError("failed source has verified retrieval metadata")
         elif not isinstance(c["name"],str) or not c["name"].strip() or c["source_sha256"] is None:
             raise ValueError("missing issuer provenance")
+        if release_mode is not None:
+            if release_mode=="offline" and c["source_error"]!=GLOBAL_SOURCE_ERRORS[0]:
+                raise ValueError("offline source reported live evidence")
+            if release_mode=="live" and c["source_error"]==GLOBAL_SOURCE_ERRORS[0]:
+                raise ValueError("live source reported offline mode")
+            if c["source_error"] is None and (stamp is None or stamp<generated_at or stamp>check_now+timedelta(minutes=5)):
+                raise ValueError("source retrieval does not belong to release")
         prev_end=None
         for r in c["annual"]:
             if set(r)!={"start","end","filed","accession","form","operating_cash_flow","cash_capital_outlay",
@@ -300,10 +455,10 @@ def validate_ledger(payload):
             if r["free_cash_flow_proxy"]!=proxy or (proxy is not None and not numeric(r["free_cash_flow_proxy"])):
                 raise ValueError("FCF identity mismatch")
         status,age=period_status(c["annual"],as_of)
-        if (c["latest_period_status"],c["latest_period_age_days"])!=(status,age):
+        if (c["latest_period_status"],c["latest_period_age_days"])!=(status,age) or (age is not None and type(c["latest_period_age_days"]) is not int):
             raise ValueError("invalid fiscal-age status")
         expected="unavailable" if c["source_error"] or not c["annual"] else ("incomplete" if c["annual"][-1]["free_cash_flow_proxy"] is None else "available")
-        if c["status"]!=expected or c["warnings"]!=make_warnings(c["annual"],as_of,c["source_error"]):
+        if c["status"]!=expected or c["warnings"]!=make_warnings(c["annual"],as_of,c["source_error"],release_mode):
             raise ValueError("invalid availability or warnings")
 
 

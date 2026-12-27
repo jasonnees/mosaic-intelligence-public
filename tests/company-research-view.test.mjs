@@ -49,6 +49,7 @@ test('issuer identity, source, provenance, annual dates and cash-flow identity f
     d=>d.companies[0].source_url='https://example.invalid/',
     d=>d.companies[0].source_sha256='bad',
     d=>d.companies[0].annual[0].free_cash_flow=81,
+    d=>{const row=d.companies[0].annual[0];row.facts.operating_cash_flow.value=-1e308;row.facts.capital_expenditures.value=1e308;row.free_cash_flow=-Infinity;},
     d=>d.companies[0].annual[0].facts.capital_expenditures.tag='unknown',
     d=>d.companies[0].annual[0].filed='2024-02-01',
     d=>d.companies[0].annual[0].start='2024-02-30',
@@ -79,6 +80,8 @@ test('server-independent public research view renders dated financial history an
   assert.match(content,/FCF \/ diluted share \(as filed\)/);
   assert.match(content,/Historical and peer valuation/);
   assert.match(content,/Company fundamentals screener/);
+  assert.match(content,/Cash capex basis/);
+  assert.match(content,/Filter by capex basis/);
   assert.equal(traces.length,1);
   assert.equal(traces[0][0][0].x.length,11);
   assert.equal(traces[0][3],false);

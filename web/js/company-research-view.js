@@ -63,7 +63,7 @@ export function validateCompanyResearch(data){
           (k==='capital_expenditures'&&f.value<0)||(k==='diluted_shares'&&f.value<=0))return false;
       }
       const cfo=a.facts.operating_cash_flow?.value,capex=a.facts.capital_expenditures?.value;
-      if(a.free_cash_flow!==(n(cfo)&&n(capex)?cfo-capex:null))return false;
+      if((a.free_cash_flow!==null&&!n(a.free_cash_flow))||a.free_cash_flow!==(n(cfo)&&n(capex)?cfo-capex:null))return false;
     }
   }
   return true;
@@ -84,7 +84,7 @@ export function companyDataStatus(data,now=Date.now()){
 }
 
 const defaults=()=>({cashFlow:'',marketCap:'',shares:'',growth:'5',discount:'10',terminalGrowth:'2',multiple:''});
-let selected='AAPL',inputs=defaults(),peerInputs={date:'',caps:{}},historicalCaps={},sectorFilter='All',sortBy='margin',currentView=null;
+let selected='AAPL',inputs=defaults(),peerInputs={date:'',caps:{}},historicalCaps={},sectorFilter='All',capexFilter='All',sortBy='ticker',currentView=null;
 const toNumber=s=>typeof s==='string'&&s.trim()===''?null:Number.isFinite(Number(s))?Number(s):null;
 const B=1e9;
 const isFiniteNumber=n;
@@ -107,12 +107,12 @@ function cashFlowHistory(company,metrics,ctx){
     y:rows.map(r=>n(r.freeCashFlow)?r.freeCashFlow/B:null),marker:{color:rows.map(r=>r.freeCashFlow<0?'#bd6379':'#315e8e')},
     hovertemplate:'FY ended %{x|%b %d, %Y}<br>FCF $%{y:,.2f} B<extra></extra>'}],
     {xaxis:{type:'date',title:'Fiscal period end',autorange:true},yaxis:{title:'USD billions',zeroline:true},showlegend:false,bargap:.28},false,false,'Annual free cash flow, USD billions'):ctx.notice('No complete annual FCF observations are available; the table shows available individual facts.');
-  const rowsHTML=rows.slice().reverse().map(r=>`<tr><th scope="row">${ctx.esc(r.end)}</th><td class="number">${ctx.esc(bill(ctx,r.operatingCashFlow))}</td><td class="number">${ctx.esc(bill(ctx,r.capitalExpenditures))}</td><td class="number">${ctx.esc(bill(ctx,r.freeCashFlow))}</td><td class="number">${ctx.esc(percent(ctx,r.fcfMargin))}</td><td class="number">${ctx.esc(dollars(ctx,r.fcfPerShare))}</td><td>${ctx.esc(r.filed)}</td><td><a href="https://www.sec.gov/Archives/edgar/data/${company.cik}/${r.accession.replace(/-/g,'')}/${r.accession}-index.html" target="_blank" rel="noopener noreferrer">10-K filing</a></td></tr>`).join('');
+  const rowsHTML=rows.slice().reverse().map(r=>`<tr><th scope="row">${ctx.esc(r.end)}</th><td class="number">${ctx.esc(bill(ctx,r.operatingCashFlow))}</td><td class="number">${ctx.esc(bill(ctx,r.capitalExpenditures))}</td><td>${ctx.esc(capexBasis(r.capexTag))}</td><td class="number">${ctx.esc(bill(ctx,r.freeCashFlow))}</td><td class="number">${ctx.esc(percent(ctx,r.fcfMargin))}</td><td class="number">${ctx.esc(dollars(ctx,r.fcfPerShare))}</td><td>${ctx.esc(r.filed)}</td><td><a href="https://www.sec.gov/Archives/edgar/data/${company.cik}/${r.accession.replace(/-/g,'')}/${r.accession}-index.html" target="_blank" rel="noopener noreferrer">10-K filing</a></td></tr>`).join('');
   const evidenceRows=annual.slice().reverse().map(a=>({FiscalEnd:a.end,Filed:a.filed,Accession:a.accession,
     'Operating cash flow tag':a.facts.operating_cash_flow?.tag??null,'Cash capex tag':a.facts.capital_expenditures?.tag??null,'Revenue tag':a.facts.revenue?.tag??null,'Net income tag':a.facts.net_income?.tag??null,'Diluted shares tag':a.facts.diluted_shares?.tag??null}));
   return `<section class="panel"><h2>Free cash flow history</h2>
     <p class="caption">Nominal USD; each observation is a reported annual fiscal period. Blank periods are not estimated. Cash capex is shown as a positive cash outflow. Definitions can differ across issuers and reporting years; see each observation’s capex tag.</p>
-    ${chart}<div class="table-wrap" tabindex="0" aria-label="Annual cash flow history"><table><thead><tr><th scope="col">Fiscal end</th><th scope="col">Operating cash flow</th><th scope="col">Cash capex</th><th scope="col">FCF</th><th scope="col">FCF margin</th><th scope="col">FCF / diluted share (as filed)</th><th scope="col">Filed</th><th scope="col">Evidence</th></tr></thead><tbody>${rowsHTML}</tbody></table></div>
+    ${chart}<div class="table-wrap" tabindex="0" aria-label="Annual cash flow history"><table><thead><tr><th scope="col">Fiscal end</th><th scope="col">Operating cash flow</th><th scope="col">Cash capex</th><th scope="col">Cash capex basis</th><th scope="col">FCF</th><th scope="col">FCF margin</th><th scope="col">FCF / diluted share (as filed)</th><th scope="col">Filed</th><th scope="col">Evidence</th></tr></thead><tbody>${rowsHTML}</tbody></table></div>
     <details><summary>Fact tags and filing provenance</summary><p class="caption">The values for each observation are from the same annual filing and matching start/end dates. Cash capital expenditure tags distinguish property, plant and equipment from broader productive assets; neither is necessarily the issuer’s complete reinvestment measure. Historical observations may be repeated or restated in later filings. Diluted shares are filing-specific weighted averages, not a current share count or independently split-adjusted series. A stock split can make adjacent fiscal-period per-share ratios noncomparable.</p>
     ${ctx.table(evidenceRows)}
     <p><a href="${sourceUrl(company.cik)}" target="_blank" rel="noopener noreferrer">SEC Company Facts JSON</a> · <a href="https://www.sec.gov/edgar/browse/?CIK=${company.cik}" target="_blank" rel="noopener noreferrer">SEC issuer filings</a></p>
@@ -229,28 +229,30 @@ function comparisonPanel(companies,company,ctx,now){
     </details></section>`;
 }
 
+const capexBasis=tag=>tag==='PaymentsToAcquireProductiveAssets'?'Productive assets':tag==='PaymentsToAcquirePropertyPlantAndEquipment'?'PP&E':'Unavailable';
 function screenerRows(companies,ctx,now){
   const rows=companies.map(c=>{
     const m=annualMetrics(c.annual);
     return {c,m,sector:sectorGuidance(c.ticker).sector};
-  }).filter(r=>sectorFilter==='All'||r.sector===sectorFilter);
+  }).filter(r=>(sectorFilter==='All'||r.sector===sectorFilter)&&(capexFilter==='All'||capexBasis(r.m.latest?.capexTag)===capexFilter));
   const key={margin:r=>r.m.latest?.fcfMargin,growth:r=>r.m.growth[5],fcf:r=>r.m.latest?.freeCashFlow}[sortBy];
   rows.sort((a,b)=>{
     if(!key)return a.c.ticker.localeCompare(b.c.ticker);
     const av=key(a),bv=key(b);
     return n(bv)&&n(av)?bv-av||a.c.ticker.localeCompare(b.c.ticker):n(bv)?1:n(av)?-1:a.c.ticker.localeCompare(b.c.ticker);
   });
-  return `<div class="table-wrap" tabindex="0" aria-label="Issuer fundamentals screener"><table><thead><tr><th scope="col">Company</th><th scope="col">Sector</th><th scope="col">Fiscal end</th><th scope="col">FCF</th><th scope="col">FCF margin</th><th scope="col">5-year FCF CAGR</th><th scope="col">Coverage</th></tr></thead><tbody>${rows.map(({c,m,sector})=>{
+  return `<div class="table-wrap" tabindex="0" aria-label="Issuer fundamentals screener"><table><thead><tr><th scope="col">Company</th><th scope="col">Sector</th><th scope="col">Fiscal end</th><th scope="col">Cash capex basis</th><th scope="col">FCF</th><th scope="col">FCF margin</th><th scope="col">5-year FCF CAGR</th><th scope="col">Coverage</th></tr></thead><tbody>${rows.map(({c,m,sector})=>{
     const latest=c.annual.at(-1),complete=completeAnnual(latest),status=!complete?'Unavailable':age(latest,now)>460?'Older fiscal data':'Annual filing';
-    return `<tr><th scope="row"><button class="table-link" type="button" data-company-open="${c.ticker}" aria-label="Research ${c.ticker}">${c.ticker}</button>${c.name?`<span class="series-id">${ctx.esc(c.name)}</span>`:''}</th><td>${ctx.esc(sector)}</td><td>${ctx.esc(m.latest?.end??'Unavailable')}</td><td class="number">${ctx.esc(bill(ctx,m.latest?.freeCashFlow))}</td><td class="number">${ctx.esc(percent(ctx,m.latest?.fcfMargin))}</td><td class="number">${ctx.esc(percent(ctx,m.growth[5]))}</td><td>${status}</td></tr>`;
-  }).join('')}</tbody></table></div><p class="caption">${rows.length} issuers shown. Unavailable metrics are ranked last; period ends may differ. This does not rank expected returns.</p>`;
+    return `<tr><th scope="row"><button class="table-link" type="button" data-company-open="${c.ticker}" aria-label="Research ${c.ticker}">${c.ticker}</button>${c.name?`<span class="series-id">${ctx.esc(c.name)}</span>`:''}</th><td>${ctx.esc(sector)}</td><td>${ctx.esc(m.latest?.end??'Unavailable')}</td><td>${ctx.esc(capexBasis(m.latest?.capexTag))}</td><td class="number">${ctx.esc(bill(ctx,m.latest?.freeCashFlow))}</td><td class="number">${ctx.esc(percent(ctx,m.latest?.fcfMargin))}</td><td class="number">${ctx.esc(percent(ctx,m.growth[5]))}</td><td>${status}</td></tr>`;
+  }).join('')}</tbody></table></div><p class="caption">${rows.length} issuers shown. Unavailable metrics are sorted last; period ends and capex definitions may differ. This does not rank expected returns.</p>`;
 }
 
 function screener(companies,ctx,now){
   const sectors=['All',...new Set(companies.map(c=>sectorGuidance(c.ticker).sector))].sort((a,b)=>a==='All'?-1:b==='All'?1:a.localeCompare(b));
   const opts=[['margin','FCF margin'],['growth','5-year FCF growth'],['fcf','Annual FCF'],['ticker','Ticker (A–Z)']];
-  return `<section class="panel" id="company-screener"><h2>Company fundamentals screener</h2><p>Compare a fixed illustrative set of U.S. nonfinancial issuers across reported fiscal years. The sample is not representative of an index. Automated historical and peer market multiples require a licensed price and share-count source.</p>
+  return `<section class="panel" id="company-screener"><h2>Company fundamentals screener</h2><p>Compare a fixed illustrative set of U.S. nonfinancial issuers across reported fiscal years. The sample is not representative of an index. Automated historical and peer market multiples require a licensed price and share-count source.</p><p class="caption">Cash capex definitions differ: productive-assets purchases may include software and other intangible assets; PP&amp;E is narrower. Filter by capex basis before comparing cash-flow margins or growth. Even within one basis, fiscal periods and accounting policies can differ.</p>
     <div class="toolbar"><label for="company-sector">Sector <select id="company-sector" aria-label="Sector">${sectors.map(s=>`<option value="${ctx.esc(s)}"${s===sectorFilter?' selected':''}>${ctx.esc(s)}</option>`).join('')}</select></label>
+    <label for="company-capex-basis">Cash capex basis <select id="company-capex-basis" aria-label="Cash capex basis">${['All','PP&E','Productive assets','Unavailable'].map(v=>`<option value="${ctx.esc(v)}"${v===capexFilter?' selected':''}>${ctx.esc(v)}</option>`).join('')}</select></label>
     <label for="company-sort">Sort by <select id="company-sort" aria-label="Sort by">${opts.map(([value,label])=>`<option value="${value}"${value===sortBy?' selected':''}>${label}</option>`).join('')}</select></label></div>
     <div id="company-screen-rows" aria-live="polite">${screenerRows(companies,ctx,now)}</div></section>`;
 }
@@ -335,6 +337,7 @@ export function mountCompanyResearch(container,{rerender}={}){
   const screen=query('#company-screen-rows');
   function updateScreen(){screen.innerHTML=screenerRows(companies,ctx,now);}
   query('#company-sector')?.addEventListener('change',e=>{sectorFilter=e.target.value;updateScreen();});
+  query('#company-capex-basis')?.addEventListener('change',e=>{capexFilter=e.target.value;updateScreen();});
   query('#company-sort')?.addEventListener('change',e=>{sortBy=e.target.value;updateScreen();});
   screen?.addEventListener('click',e=>{
     const button=e.target.closest('[data-company-open]');

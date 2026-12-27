@@ -49,6 +49,7 @@ const validReleaseId=value=>typeof value==='string'&&value.length===64&&/^[a-f0-
 function requireRealDollarAddress(catalog){
   if(Object.hasOwn(catalog??{},'real_dollar_schema')&&(catalog.real_dollar_schema!==1||!validReleaseId(catalog.release_id)))throw new ReleaseMismatch('real-dollar-address-required');
   if(Object.hasOwn(catalog??{},'company_research_schema')&&(catalog.company_research_schema!==1||!validReleaseId(catalog.release_id)))throw new ReleaseMismatch('invalid-catalog-pointer');
+  if(Object.hasOwn(catalog??{},'global_company_research_schema')&&(catalog.global_company_research_schema!==1||!validReleaseId(catalog.release_id)))throw new ReleaseMismatch('invalid-catalog-pointer');
 }
 // The exporter derives the address from the exact generation string. A malformed
 // or inconsistent advertised address is not a legacy snapshot.
