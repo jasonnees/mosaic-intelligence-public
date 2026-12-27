@@ -28,7 +28,7 @@ function companies({offline=false}={}){
       source_url:SOURCE+'CIK'+String(cik).padStart(10,'0')+'.json',
       source_sha256:unavailable?null:'a'.repeat(64),
       error:unavailable?(offline?'Offline preview; source not requested.':'SEC data unavailable or not verified.'):null,
-      annual:unavailable?[]:Array.from({length:11},(_,i)=>annual(fiscalYear-10+i,cik,latest-10+i))};
+      annual:unavailable?[]:Array.from({length:11},(_,i)=>{const a=annual(fiscalYear-10+i,cik,latest-10+i);if(ticker==='AMZN')a.facts.capital_expenditures.tag='PaymentsToAcquireProductiveAssets';return a;})};
   });
 }
 async function mockCompanies(page,{offline=false,malformed=false,missingCapex=false,late=false}={}){
@@ -113,6 +113,10 @@ test('Peer and historical comparisons use only explicit inputs and sector contro
   await page.getByLabel(fiscalYear+'-12-31 cap ($B)',{exact:true}).fill('800');
   await page.getByLabel((fiscalYear-1)+'-12-31 cap ($B)',{exact:true}).fill('790');
   await expect(page.locator('#company-historical-results')).toContainText('10.0×');
+  await page.getByRole('combobox',{name:'Cash capex basis',exact:true}).selectOption('Productive assets');
+  await expect(page.getByRole('button',{name:'Research AMZN',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Research AAPL',exact:true})).toHaveCount(0);
+  await page.getByRole('combobox',{name:'Cash capex basis',exact:true}).selectOption('All');
   await page.getByRole('combobox',{name:'Sector',exact:true}).selectOption('Technology & software');
   await expect(page.getByRole('button',{name:'Research AAPL',exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Research ABBV',exact:true})).toHaveCount(0);
