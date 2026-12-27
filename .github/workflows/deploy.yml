@@ -40,6 +40,7 @@ jobs:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           EIA_API_KEY: ${{ secrets.EIA_API_KEY }}
           BEA_API_KEY: ${{ secrets.BEA_API_KEY }}
+          SEC_EDGAR_USER_AGENT: ${{ secrets.SEC_EDGAR_USER_AGENT }}
         run: |
           python scripts/export_data.py --require-live
           python scripts/audit_jst_source.py --output web/data/cycles-source-audit.json
