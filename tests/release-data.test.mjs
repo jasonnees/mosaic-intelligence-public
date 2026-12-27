@@ -136,3 +136,16 @@ test('new real-dollar marker requires an addressed catalog, never legacy canonic
   }
   assert.equal(called,0);
 });
+
+test('company research marker cannot downgrade to an unaddressed or unsupported release',async()=>{
+  const {createHash}=await import('node:crypto');
+  const {verifyCatalogAddress,snapshotPath}=await import('../web/js/release-data.js');
+  const release_id=createHash('sha256').update(A).digest('hex');
+  const valid={generated:A,release_id,company_research_schema:1};
+  assert.equal(await verifyCatalogAddress(valid),valid);
+  assert.equal(snapshotPath('company-research',valid),`/data/releases/${release_id}/company-research.json`);
+  for(const invalid of [{generated:A,company_research_schema:1},{...valid,company_research_schema:2},{...valid,company_research_schema:true}]){
+    await assert.rejects(verifyCatalogAddress(invalid),e=>e.reason==='invalid-catalog-pointer');
+    assert.throws(()=>snapshotPath('company-research',invalid),e=>e.reason==='invalid-catalog-pointer');
+  }
+});
