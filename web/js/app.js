@@ -1,5 +1,5 @@
 import {bennerPanel, coveragePanel, bindCycles} from './cycles-view.js';
-import {flowAtlas,sankeyTrace} from './flow-atlas.js';
+import {flowAtlas,sankeyTrace,budgetFlow} from './flow-atlas.js';
 import {visitHistory,changesSince,historicalPosition} from './visit.js';
 import {research} from './research.js';
 import {labs} from './labs.js';
@@ -1202,15 +1202,17 @@ function flowAtlasCallout(){
 }
 
 async function flowAtlasView(){
-  let html=intro('FINANCIAL CONNECTIONS','Flow atlas','Follow cross-border economic activity and see how foreign holdings are distributed. Band width represents the reported dollar amount.');
+  let html=intro('FINANCIAL CONNECTIONS','Flow atlas','Explore the federal budget, international trade, capital flows and Treasury holdings. Band width represents the reported dollar amount.');
   let payload;
   try{payload=await load('macro-watch');}
   catch(e){rethrowViewError(e);return html+notice('The Macro Watch snapshot could not be verified. Check for an update and try again.');}
   const atlas=flowAtlas(payload,catalog);
+  atlas.budget=budgetFlow(payload,catalog,state.budgetPeriod);
   const panels=[
     ['tic','Cross-border capital flows','Treasury TIC net private and official portfolio flows'],
     ['trade','U.S. trade with the world','BEA imports and exports of goods and services'],
     ['holdings','Who holds U.S. Treasuries abroad?','Treasury TIC Table 5 month-end holdings'],
+    ['budget','U.S. federal budget','U.S. Treasury · Monthly Treasury Statement, tables 3 and 9'],
   ];
   const unavailable=panels.filter(([id])=>!atlas[id]);
   if(unavailable.length)html+=notice('Unavailable, out-of-date or unreconciled: '+unavailable.map(([,title])=>title).join('; ')+'. These exhibits are withheld rather than estimated.');
@@ -1220,14 +1222,15 @@ async function flowAtlasView(){
     if(!model){html+='<section class="panel flow-panel" data-flow="'+id+'"><h2>'+esc(title)+'</h2>'+empty('No verified current diagram is available.')+'<p class="caption">'+esc(source)+'</p></section>';continue;}
     const dateLabel=id==='holdings'?date(model.period):month(model.period);
     const rows=model.rows.map(([measure,value])=>({Measure:measure,'Amount ($ billions)':fmt(value,3)}));
-    const exportRows=model.rows.map(([measure,value])=>({Measure:measure,'Amount ($ billions)':value,Observation:model.period,Source:model.sources.map(s=>s.label+' '+s.url).join('; '),Retrieved:catalog.generated}));
+    const exportRows=model.rows.map(([measure,value])=>({Measure:measure,'Amount ($ billions)':value,Observation:model.period,Period:model.kind,Source:model.sources.map(s=>s.label+' '+s.url).join('; '),Retrieved:catalog.generated}));
     const chart=model.links.length?'<div class="flow-chart-scroll" role="region" aria-label="'+esc(title+' diagram; scroll horizontally if needed')+'" tabindex="0">'+
-      plot([sankeyTrace(model,esc)],{height:id==='holdings'?420:300,margin:{l:24,r:24,t:16,b:16},hovermode:'closest',font:{family:'-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif',size:13,color:'#213348'},xaxis:{visible:false},yaxis:{visible:false}},false,false,title+' · '+model.kind+' · '+dateLabel)+
+      plot([sankeyTrace(model,esc)],{height:id==='budget'?530:id==='holdings'?420:300,margin:{l:24,r:24,t:16,b:16},hovermode:'closest',font:{family:'-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif',size:13,color:'#213348'},xaxis:{visible:false},yaxis:{visible:false}},false,false,title+' · '+model.kind+' · '+dateLabel)+
       '</div>':empty('All reported components are zero for this period.');
     html+='<section class="panel flow-panel" data-flow="'+id+'">'+
       '<div class="flow-panel-heading"><div><p class="flow-meta">'+esc(model.kind)+' · '+esc(dateLabel)+'</p><h2>'+esc(title)+'</h2><p class="caption">'+esc(model.subtitle)+'</p></div>'+
       '<div class="flow-stat"><span>'+esc(model.summary.label)+'</span><strong>$'+fmt(model.summary.value,model.summary.value>=100?1:3)+'B</strong></div></div>'+
-      chart+'<p class="caption flow-note">'+esc(model.note)+'</p>'+
+      (id==='budget'?'<label class="field">Budget period<select id="budget-period"><option value="month">Monthly</option><option value="fytd" '+(state.budgetPeriod==='fytd'?'selected':'')+'>Fiscal year to date</option></select></label>':'')+
+      chart+'<p class="caption flow-note">' +esc(model.note)+'</p>'+
       '<details class="flow-data"><summary>View values and export data</summary>'+table(rows)+'<div class="download-row">'+download('Download diagram data',exportRows,'mosaic-'+id+'-flow.csv')+'</div></details>'+
       '<p class="caption flow-source">Source: '+model.sources.map(s=>'<a href="'+esc(s.url)+'" target="_blank" rel="noopener noreferrer">'+esc(s.label)+'</a>').join(' · ')+' · Snapshot retrieved '+esc(date(catalog.generated))+'.</p></section>';
   }
@@ -1786,6 +1789,11 @@ document.addEventListener('change',e=>{
   else if(['balance','start','end'].includes(t.id)){state[t.id]=t.valueAsNumber;if(t.id!=='balance')state.scenario=-1;}
   else if(['real','log'].includes(t.id))state[t.id]=t.checked;
   else if(t.id==='highlight')state.highlight=t.value;
+  else if(t.id==='budget-period'){
+    state.budgetPeriod=t.value;
+    render().then(()=>$('#budget-period')?.focus({preventScroll:true}));
+    return;
+  }
   else return;
   render(t.closest('#household,#income-calendar')?t.id:null);
 });
