@@ -2,12 +2,14 @@ import {experiments} from './experiment-view.js';
 import {household, incomeStudy, onPlanCalendar, periodError, planStudy, rolling, rules} from './income.js';
 import {retirementReport} from './retirement-report.js';
 import {simulate, PRESETS, ASSETS} from './model.js';
+import {portfolioVisualView} from './portfolio-visual-view.js';
 
 const recovery=(r,last)=>r.trough===null?'No decline':r.recovery??'Unrecovered by '+last;
 const label={stocks:'Stocks (%)',treasuries:'10-year Treasuries (%)',cash:'Treasury bills / cash (%)'};
 const initial={planStart:new Date().getFullYear()+1,start:1966,years:30,spend:4000,reserve:0,flex:20,inflation:null,rule:'real'};
 
 export function labs({state,intro,metric,answerPanel,notice,table,download,keysHtml,plot,line,esc,money,fmt,pct,palette,tabs}){
+  const visuals=portfolioVisualView({notice,table,download,keysHtml,plot,esc,money});
   let retirement=null;
   const input=(key,title,value,attrs='')=>`<label class="field">${title}<input id="${key}" type="number" step="any" value="${Number.isFinite(value)?value:''}" ${attrs}></label>`;
   function dates(data){
@@ -41,7 +43,7 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
         '<p class="caption">'+(real?'Real':'Nominal')+' compound returns for overlapping periods entirely inside '+start+'–'+end+'.</p>'+
         download('Download rolling returns',series,'rolling-returns-decimal.csv'):
         '<p>Choose at least five calendar years for rolling returns.</p>'}
-      <button type="button" data-all-years>Use full history</button></section>`;
+      <button type="button" data-all-years>Use full history</button></section>`+visuals.allocation(data,weights,balance,name)+visuals.stresses(data,weights,balance,real,name);
   }
   let flexible;
   function prepare(plan){
@@ -200,6 +202,7 @@ export function labs({state,intro,metric,answerPanel,notice,table,download,keysH
       ${table(cohorts.map(({selected:s})=>({Rule:rules[s.strategy],'Years below essentials':String(s.gapYears),'Worst monthly gap':monthly(s.worstGap),'Total spent':money(s.total),'Lowest spending':money(s.minimum),
         'First unpaid request':String(s.shortfall??'None'),'Depletion year':String(s.depleted??'None'),'Real balance':money(s.ending)})))}
       <div class="download-row">${download('Download yearly paths',cohorts.flatMap(c=>c.selected.rows.map(row=>({rule:rules[c.strategy],...row}))),'retirement-paths.csv')}</div></section>`;
+    html+=visuals.distribution(data,p,study,axis)+visuals.cashFlow(data,p,r);
     const cohortRows=runs.map(s=>({'Market start':s.start,'Years below essentials':String(s.gapYears),'Longest essential gap (years)':String(s.longest),'Worst monthly gap':s.worstGap/12,'Real spending':s.total,'Lowest spending':s.minimum,'Years below target':String(s.below),
       'Historical depletion year':String(s.depleted??'None'),'Ending real balance':s.ending,'Real decline (%)':100*s.drawdown}));
     html+=`<section class="panel"><h2>Which historical markets were hardest?</h2>
