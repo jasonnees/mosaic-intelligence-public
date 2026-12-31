@@ -1,3 +1,4 @@
+import {basketComposition,gdpBridge} from './macro-composition.js';
 import {riskReturn,errorRows} from './comparison-charts.js';
 import {bennerPanel, coveragePanel, bindCycles} from './cycles-view.js';
 import {flowAtlas,sankeyTrace} from './flow-atlas.js';
@@ -743,6 +744,36 @@ function breadthPanel(data,snapshot){
   return html+'<p class="caption"><a href="https://www.bls.gov/cpi/questions-and-answers.htm" target="_blank" rel="noopener noreferrer">BLS CPI group definitions</a> · Source: '+esc(data.source||'BLS CPI-U via FRED')+' · Retrieved: '+esc(data.retrieved||'Unavailable')+'</p></section>';
 }
 
+function cpiCompositionPanel(d,reference){
+  const result=basketComposition(d.weights,d.groups,reference);
+  const start='<section class="panel" data-cpi-composition><h2>What makes up the CPI basket?</h2>';
+  if(result.status!=='available')return start+empty(result.reason)+'</section>';
+  const source=result.base>=2020?'https://www.bls.gov/cpi/tables/relative-importance/'+result.base+'.htm':'https://www.bls.gov/bls/news-release/cpi.htm';
+  const rows=result.rows.map(r=>({Category:r.label,'Published weight (%)':r.weight.toFixed(3),'Weight date':'December '+result.base,'Basket year':String(result.year),Source:source}));
+  const labels=result.rows.map(r=>r.label),weights=result.rows.map(r=>r.weight);
+  const trace={type:'bar',orientation:'h',x:weights,y:labels,marker:{color:'#315e8e'},hovertemplate:'%{y}<br>%{x:.3f}%<extra></extra>'};
+  const layout={height:395,margin:{t:15,r:25,b:55,l:10},hovermode:'closest',xaxis:{title:{text:'Published relative importance (%)'},rangemode:'tozero'},yaxis:{autorange:'reversed',automargin:true,type:'category'}};
+  return start+`<p class="caption">December ${result.base} CPI-U relative importance · Basket used in ${result.year} · U.S. city average. These are published index weights, not dollar flows, inflation rates, or a household budget. Prices change over time, so these base weights are not today's price-updated shares.</p>`+
+    plot([trace],layout,false,false,'December '+result.base+' CPI-U relative importance by major expenditure group')+
+    '<p class="caption">Published weights sum to '+fmt(result.sum,3)+'%. They are shown as published, without normalization. <a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">BLS relative importance source</a>.</p>'+
+    '<details><summary>View all eight published weights</summary>'+table(rows.map(({Source,...r})=>r))+'<div class="download-row">'+download('Download basket weights',rows,'cpi-basket-weights.csv')+'</div></details></section>';
+}
+function gdpBridgePanel(d,last){
+  const result=gdpBridge(last,d.stack);
+  const start='<section class="panel" data-gdp-bridge><h2>How each component adds to GDP growth</h2>';
+  if(result.status!=='available')return start+empty(result.reason)+'</section>';
+  const when=quarter(result.date),source='https://apps.bea.gov/iTable/?reqid=19&step=3&isuri=1&1921=survey&1903=2';
+  const parts=[...result.components,{label:'Unallocated difference',value:result.residual}];
+  const labels=['Consumption','Fixed investment','Inventories','Net exports','Government','Residual','Real GDP'];
+  const names=[...parts.map(r=>r.label),'Real GDP (headline)'];
+  const values=[...parts.map(r=>r.value),result.total];
+  const trace={type:'waterfall',x:labels,y:[...parts.map(r=>r.value),0],measure:[...parts.map(()=> 'relative'),'total'],customdata:names.map((n,i)=>[n,values[i]]),connector:{line:{color:'#8292a2'}},increasing:{marker:{color:'#3a8c7b'}},decreasing:{marker:{color:'#bd6379'}},totals:{marker:{color:'#172f4b'}},hovertemplate:'%{customdata[0]}<br>%{customdata[1]:+.2f}<extra></extra>'};
+  const layout={height:430,margin:{t:25,r:15,b:110,l:55},hovermode:'closest',xaxis:{type:'category',tickangle:-35},yaxis:{title:{text:'Percentage points / GDP %'}}};
+  const rows=names.map((n,i)=>({Quarter:when,Component:n,'Value':values[i].toFixed(2),Unit:i===names.length-1?'Annualized percent':'Percentage points',Source:source}));
+  return start+`<p class="caption">${esc(when)} · Real GDP · Seasonally adjusted annual rates. Positive contributions increase the running total; negative contributions decrease it. The unallocated difference reconciles the five non-overlapping contributions to the reported headline. These are not GDP shares or sector growth rates.</p>`+
+    plot([trace],layout,false,false,'Signed GDP contribution waterfall for '+when)+
+    '<p class="caption">BEA NIPA table 1.1.2 · '+esc(d.source)+' · Retrieved '+date(d.retrieved)+' · <a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">Official source</a>. Releases may be revised.</p><details><summary>View contribution reconciliation</summary>'+table(rows.map(({Source,...r})=>r))+'<div class="download-row">'+download('Download GDP bridge',rows,'gdp-bridge.csv')+'</div></details></section>';
+}
 async function macroView(){
   const data=await load('macro'),cpi=state.view==='cpi',d=cpi?data.cpi:data.gdp;
   let html=intro('LOOK INSIDE THE HEADLINE',cpi?'What’s moving household prices?':'What’s driving economic growth?',cpi?'Separate the headline from the components. Explore price changes and their estimated contribution to the household basket.':'See how consumption, investment, trade, and government contribute to real GDP growth.');
@@ -808,6 +839,7 @@ async function macroView(){
       : 'No selected CPI series has a usable latest reading.';
     html+=`<section class="panel"><h2>${esc(comparisonFinding)}</h2><p class="caption">Each series uses its latest available ${state.months}-month reading; dates can differ when source observations are missing.</p><div class="toolbar">${choices.map(k=>`<label class="check"><input type="checkbox" data-cpi-series="${esc(k)}" ${state.cpiSeries.includes(k)?'checked':''}>${esc(k)}</label>`).join('')}</div>${keysHtml(state.cpiSeries)}${state.cpiSeries.length?plot(state.cpiSeries.map((k,n)=>cpiLine(rates,k,palette[n%palette.length])),{yaxis:{title:{text:`${state.months}-month change (%)`}}},false,true,comparisonFinding):empty('Select at least one component to compare.')}</section>`;
     html+=breadthPanel(d,data);
+    html+=cpiCompositionPanel(d,last.date);
     html+=macroTable(rates,'CPI component changes (%)','cpi-rates.csv');
     if(approximations?.indexes?.length)html+=`<div class="download-row">${download('Download approximated indexes and sources',approximations.indexes,'cpi-approximated-indexes.csv')}</div>`;
     html+=`<section class="panel source-notes"><h2>How the estimates work</h2><p>Price-updated December relative-importance weights are applied to unadjusted indexes. Intervals spanning an annual basket change are calculated in separate segments. Rounded weights and indexes leave a residual; it is never normalized away. The optional approximation fills only the documented October 2025 gap when both adjacent indexes exist. Original observations are preserved. Resulting percent changes are unofficial estimates, not published BLS rates. Other missing months stay blank.</p><p>Verified December weights cover ${Object.keys(d.weights).join(', ')}. Each basket expires after one year. Monthly changes contain seasonality and are not annualized. CPI is not the Federal Reserve’s PCE inflation target.</p><a href="https://www.bls.gov/cpi/tables/relative-importance/" target="_blank" rel="noopener noreferrer">BLS relative-importance tables</a> · <a href="https://www.bls.gov/bls/news-release/cpi.htm" target="_blank" rel="noopener noreferrer">Archived January CPI releases</a></section>`;
@@ -842,6 +874,7 @@ async function macroView(){
     }
     if(last===rows.at(-1)&&complete.length!==rows.length)html+=notice('Some earlier quarters have incomplete contributions. Missing values are unavailable, not zero.');
     html+=`<section class="panel"><h2>${esc(title)}</h2><p class="caption">Quarterly, seasonally adjusted annual rates · bars are percentage points; the line is growth in percent.</p>${keysHtml(Object.values(d.stack))}${plot([...Object.entries(d.stack).map(([k,name],n)=>({type:'bar',x:rows.map(r=>r.date),y:rows.map(r=>r[k]),name,marker:{color:palette[n]}})),line(rows,'1','Real GDP','#172f4b')],{barmode:'relative',yaxis:{title:{text:'Percentage points / GDP %'}}})}</section>`;
+    html+=gdpBridgePanel(d,last);
     html+=macroTable(rows.map(r=>Object.fromEntries([['date',r.date],...Object.entries(d.rows).map(([k,v])=>[v,r[k]])])),'GDP contributions · pp; GDP headline is annualized %','gdp-contributions.csv');
     html+=`<section class="panel"><h2>The cyclical parts of GDP</h2><p class="caption">Contributions, not sector growth rates or GDP shares. These detail rows overlap with the headline stack.</p>${table(rows.slice(-12).reverse().map(r=>({Quarter:quarter(r.date),'Durable consumer goods':r['4'],'Residential investment':r['13'],'Business equipment':r['11']})),{heat:true})}</section>`;
     html+=`<section class="panel source-notes"><h2>Read growth in context</h2><p>The stack uses consumption, fixed investment, inventories, net exports, and government. Nested detail rows must not be added to their parents. Imports retain the BEA contribution sign. Annualization magnifies quarterly movements; releases are revised. One negative quarter does not establish a recession.</p><a href="https://apps.bea.gov/iTable/?reqid=19&step=3&isuri=1&1921=survey&1903=2" target="_blank" rel="noopener noreferrer">BEA NIPA table 1.1.2</a></section>`;
