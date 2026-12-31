@@ -405,3 +405,15 @@ main:has(.overview-title) #snapshot-status .notice{clear:both}
 .sovereign-map-legend{list-style:none;margin:0 0 15px;padding:0;display:flex;flex-wrap:wrap;gap:7px 16px;font-size:.8rem;color:#40596e}
 .sovereign-map-legend li{display:flex;gap:6px;align-items:center}
 .sovereign-map-legend li span{width:16px;height:16px;border:1px solid #bacddc;border-radius:3px;flex:none}
+
+/* Benner descriptive matrix: values and sample counts remain legible without color. */
+.cycle-heatmap{min-width:520px;font-variant-numeric:tabular-nums}
+.cycle-heatmap th{white-space:normal}
+.cycle-heatmap .cycle-matrix-cell{vertical-align:top;text-align:left;white-space:normal;min-width:116px}
+.cycle-matrix-cell strong,.cycle-matrix-cell small,.cycle-matrix-detail{display:block}
+.cycle-matrix-detail{font-size:.74rem;line-height:1.4;margin-top:4px;color:#304b60}
+.cycle-matrix-cell.lower{background:#f7e8eb;color:#6a283c}
+.cycle-matrix-cell.lower-strong{background:#ebc5cd;color:#672338}
+.cycle-matrix-cell.higher{background:#e0edf8;color:#16436c}
+.cycle-matrix-cell.higher-strong{background:#bfd8ed;color:#183c59}
+.cycle-matrix-cell.neutral,.cycle-matrix-cell.unavailable{background:#eff3f6;color:#40566a}
