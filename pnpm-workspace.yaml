@@ -1,3 +1,7 @@
 allowBuilds:
   esbuild: true
   workerd: true
+
+# Temporary security override for Miniflare; remove when its ws pin is patched.
+overrides:
+  'miniflare>ws': 8.23.4
