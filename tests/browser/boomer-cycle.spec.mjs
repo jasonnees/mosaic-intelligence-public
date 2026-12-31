@@ -35,7 +35,13 @@ test('Boomer experiment renders actual-shaped synthetic cohort data and benchmar
   await expect(page.getByText('2026 Q3 · Fed DFA',{exact:true})).toBeVisible();
   await expect(page.getByText('Demographic model RMSE',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Download generation-share history'})).toBeVisible();
-  await expect(page.locator('#content .chart')).toHaveCount(3);
+  await expect(page.locator('#content .chart')).toHaveCount(4);
+  const errors=page.getByRole('img',{name:'Absolute annual errors of the demographic model and historical mean'});
+  await expect(errors.locator('.barlayer .trace')).toHaveCount(2);
+  await page.getByText('Annual errors and training years',{exact:true}).click();
+  await expect(page.getByRole('button',{name:'Download annual errors'})).toBeVisible();
+  const first=await errors.evaluate(el=>el.data.map(t=>t.x[0]));
+  expect(first).toEqual([2015,2015]);
   await expect(page.getByRole('region',{name:'Boomer research warnings'})).not.toContainText('unavailable or unverified');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(()=>window.innerWidth)+2);
 });
