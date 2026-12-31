@@ -29,7 +29,7 @@ import {COUNTRIES as EQUITY_SIZE_COUNTRIES,equitySizeSummary,equitySizeSnapshotS
 import {inventorySummary,inventorySnapshotStatus} from './commodity-inventory.js';
 import {gasolineSeasonality} from './gasoline-seasonality.js';
 import {realDollarSummary} from './real-dollar-index.js';
-import {renderCompanyResearch,mountCompanyResearch,validateCompanyResearch,companyDataStatus} from './company-research-view.js';
+import {renderCompanyResearch,mountCompanyResearch,validateCompanyResearch,companyDataStatus,companyFlowCoverage,companyFlowCoverageText} from './company-research-view.js';
 
 import {MARKET_PE_SOURCE,marketPeArchive} from './market-pe-archive.js';
 import {ANNUAL_SOURCE,annualEarningsArchive} from './us-equity-earnings-archive.js';
@@ -1015,7 +1015,9 @@ async function healthView(){
       if(!validateCompanyResearch(data))throw Error('Unverified company research');
       const status=companyDataStatus(data);
       const attention=status.unavailable.length||status.late.length||status.partialHistory.length;
+      const coverage=companyFlowCoverage(data,{expires:catalog.expires,sourceMode:catalog.mode,expired:expiry(catalog)});
       researchHealth+=heading+(attention?notice('Some annual company filings or history are unavailable or outside the age window.'):'')+
+        (coverage.available?`<p class="caption">${esc(companyFlowCoverageText(coverage))}</p>`:notice(companyFlowCoverageText(coverage)))+
         table([{ 'Latest annual FCF available':status.available+' / '+status.total, Unavailable:status.unavailable.join(', ')||'None', 'Past fiscal age window':status.late.join(', ')||'None', 'Incomplete history':status.partialHistory.join(', ')||'None'}])+
         '<p><a href="?view=companies">Open company cash flow and valuation research</a></p></section>';
     }catch(e){rethrowViewError(e);researchHealth+=heading+notice('Company research source context could not be verified.')+'</section>';}

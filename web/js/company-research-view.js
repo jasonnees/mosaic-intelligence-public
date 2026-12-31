@@ -19,6 +19,7 @@ const TAGS={
   diluted_shares:['WeightedAverageNumberOfDilutedSharesOutstanding'],
 };
 const tickerList=Object.keys(COMPANY_UNIVERSE);
+const SEC_CONTACT_UNCONFIGURED='SEC contact identity not configured; source not requested.';
 const sourceUrl=cik=>SOURCE+'CIK'+String(cik).padStart(10,'0')+'.json';
 const fallbackCompanies=()=>tickerList.map(ticker=>({ticker,cik:COMPANY_UNIVERSE[ticker],name:null,annual:[],error:'SEC data unavailable or not verified.'}));
 const dateNumber=s=>{
@@ -45,7 +46,7 @@ export function validateCompanyResearch(data){
     if(!exactKeys(c,['ticker','cik','name','source_url','source_sha256','error','annual'])||
        c.ticker!==ticker||c.cik!==cik||c.source_url!==sourceUrl(cik)||!Array.isArray(c.annual)||c.annual.length>11)return false;
     if(c.error!==null){
-      if(!['Offline preview; source not requested.','SEC data unavailable or not verified.','SEC access limited; remaining issuer requests paused.','SEC retrieval paused after consecutive source failures.','SEC retrieval time budget reached; remaining issuer requests paused.'].includes(c.error)||
+      if(!['Offline preview; source not requested.','SEC data unavailable or not verified.','SEC access limited; remaining issuer requests paused.','SEC retrieval paused after consecutive source failures.','SEC retrieval time budget reached; remaining issuer requests paused.',SEC_CONTACT_UNCONFIGURED].includes(c.error)||
         c.name!==null||c.source_sha256!==null||c.annual.length)return false;
       continue;
     }
@@ -83,6 +84,25 @@ export function companyDataStatus(data,now=Date.now()){
       c.annual.some((a,i)=>i>0&&dateNumber(a.start)-dateNumber(c.annual[i-1].end)!==DAY))partialHistory.push(c.ticker);
   }
   return {unavailable,late,partialHistory,available:companies.length-unavailable.length,total:companies.length};
+}
+
+// Count issuers with an actually drawable, current, verified accounting
+// bridge. Having a schema-valid unavailable row does not count as coverage.
+export function companyFlowCoverage(data,{expires,sourceMode,expired,now=Date.now()}={}){
+  const total=tickerList.length;
+  if(!validateCompanyResearch(data))return {available:0,total,contactMissing:false};
+  const contactMissing=data.companies.every(c=>c.error===SEC_CONTACT_UNCONFIGURED);
+  const available=data.companies.filter(c=>{
+    const latest=c.annual.at(-1);
+    if(!companyFlowFresh({generated:data.generated,expires,sourceMode,expired,latest,now}))return false;
+    return (incomeBridge(latest)?.links.length??0)>0||(cashBridge(latest)?.links.length??0)>0;
+  }).length;
+  return {available,total,contactMissing};
+}
+export function companyFlowCoverageText(coverage){
+  return coverage.available+' / '+coverage.total+' issuers have current verified financial diagrams.'+
+    (coverage.contactMissing?' SEC contact identity is not configured; no source request was made.':'')+
+    (!coverage.available?' No company financial diagrams are available in this snapshot.':'');
 }
 
 const defaults=()=>({cashFlow:'',marketCap:'',shares:'',growth:'5',discount:'10',terminalGrowth:'2',multiple:''});
@@ -292,6 +312,8 @@ export function renderCompanyResearch(data,ctx){
     const parts=[status.unavailable.length?`${status.unavailable.length} issuers lack complete latest annual FCF`:'',status.late.length?`${status.late.length} have a fiscal period more than 460 days old`:'',status.partialHistory.length?`${status.partialHistory.length} have incomplete or noncomparable annual history`:''].filter(Boolean);
     html+=ctx.notice(parts.join('; ')+'. Missing readings are not zero. Annual data are not trailing-twelve-month measures or a verification of the very latest filing.');
   }
+  const coverage=companyFlowCoverage(data,{expires:ctx.expires,sourceMode:ctx.sourceMode,expired:ctx.expired,now});
+  html+=coverage.available?`<p class="caption">${ctx.esc(companyFlowCoverageText(coverage))}</p>`:ctx.notice(companyFlowCoverageText(coverage));
   html+=`<section class="panel" aria-label="Select company">
     <label class="field" for="company-select">Company <select id="company-select" aria-label="Company">${companies.map(c=>`<option value="${c.ticker}"${c.ticker===selected?' selected':''}>${ctx.esc(c.ticker+(c.name?' · '+c.name:''))}</option>`).join('')}</select></label>
     <h2>${ctx.esc(company.name?company.name+' · '+company.ticker:company.ticker)}</h2>

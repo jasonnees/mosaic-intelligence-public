@@ -36,12 +36,14 @@ ANNUAL_OBSERVATIONS = 11  # 10-year growth needs both endpoints
 MAX_AGE_DAYS = 460  # annual fiscal period age, not price or latest filing verification
 SOURCE_BUDGET_SECONDS = 150  # measured live 25-company retrieval can exceed 120s
 MAX_CONSECUTIVE_FAILURES = 3
+SEC_CONTACT_UNCONFIGURED = 'SEC contact identity not configured; source not requested.'
 UNAVAILABLE_ERRORS = (
     'Offline preview; source not requested.',
     'SEC data unavailable or not verified.',
     'SEC access limited; remaining issuer requests paused.',
     'SEC retrieval paused after consecutive source failures.',
     'SEC retrieval time budget reached; remaining issuer requests paused.',
+    SEC_CONTACT_UNCONFIGURED,
 )
 
 
@@ -162,9 +164,44 @@ class SourceDeadline(TimeoutError):
     """The dedicated SEC acquisition time budget is exhausted."""
 
 
+def declared_sec_agent():
+    # SEC's published declared-bot example contains an organization name and
+    # administrative contact email. Require that format before automated
+    # acquisition; a public method URL is not an administrative contact.
+    # This checks syntax only; a real, monitored contact must be supplied by
+    # the owner. Never log or publish an operator identity.
+    raw = os.environ.get('SEC_EDGAR_USER_AGENT', '')
+    if len(raw) > 256 or any(not 32 <= ord(c) <= 126 for c in raw):
+        return None
+    agent = raw.strip()
+    parts = agent.rsplit(' ', 1)
+    if len(parts) != 2:
+        return None
+    organization, email = parts
+    if not re.search(r'[A-Za-z]', organization) or '@' in organization:
+        return None
+    match = re.fullmatch(
+        r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
+        r"([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+)",
+        email,
+    )
+    if not match:
+        return None
+    local, domain = email.rsplit('@', 1)
+    domain = domain.lower()
+    if (local.startswith('.') or local.endswith('.') or '..' in local
+            or any(len(label) > 63 for label in domain.split('.'))
+            or domain.rsplit('.', 1)[-1] in ('example', 'invalid', 'localhost', 'test')
+            or any(domain == reserved or domain.endswith('.' + reserved)
+                   for reserved in ('example.com', 'example.net', 'example.org'))):
+        return None
+    return agent
+
+
 def get_company(cik, *, timeout=12, deadline=None):
-    agent = (os.environ.get('SEC_EDGAR_USER_AGENT', '').strip()
-             or 'Mosaic Income research (https://mosaicincome.com/?view=method)')
+    agent = declared_sec_agent()
+    if agent is None:
+        raise ValueError(SEC_CONTACT_UNCONFIGURED)
     request = Request(source_url(cik), headers={'User-Agent': agent, 'Accept': 'application/json'})
     with urlopen(request, timeout=timeout) as response:
         if response.geturl() != source_url(cik):
@@ -185,7 +222,9 @@ def get_company(cik, *, timeout=12, deadline=None):
 
 def build_company_research(now, offline=False, get=None, *, clock=time.monotonic):
     rows = []
-    paused = None
+    # An injected test getter is not a live acquisition. A real source must
+    # not be contacted until the owner-supplied contact identity is eligible.
+    paused = SEC_CONTACT_UNCONFIGURED if not offline and get is None and declared_sec_agent() is None else None
     failed = 0
     deadline = clock() + SOURCE_BUDGET_SECONDS
     for ticker, cik in UNIVERSE:

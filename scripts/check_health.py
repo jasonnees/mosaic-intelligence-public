@@ -32,7 +32,7 @@ from macro_sources import (SOURCE_REGISTRY, assess_domain_health, PORTWATCH_IDS,
 from research_context import validate_context, HOUSEHOLD_METRICS, HOUSEHOLD_V1_METRICS, BIS_METRICS
 from treasury_curve import validate_curve_context, assess_curve_context, SPECS
 from corporate_valuation import validate_valuation
-from company_research import validate_company_research, assess_companies
+from company_research import validate_company_research, assess_companies, SEC_CONTACT_UNCONFIGURED
 from reading_archive import validate_archive
 from wdi_equity_size import validate_size_context, assess_size
 from commodity_inventory import validate_inventory, assess_inventory
@@ -658,8 +658,15 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
             validate_company_research(payload, manifest['generated'])
             report.add(scope + '.context.company-research', 'PASS', 'SEC issuer fundamentals match release and source schema')
             states = assess_companies(payload, report.now)
+            total = len(payload['companies'])
+            current_fcf = total - len(set(states['unavailable']) | set(states['late']))
+            message = f'Annual fiscal-period age and history coverage: {current_fcf} / {total} current latest annual FCF'
+            if all(row['error'] == SEC_CONTACT_UNCONFIGURED for row in payload['companies']):
+                message += '; SEC contact identity not configured, source not requested'
+            elif not current_fcf:
+                message += '; no current latest annual FCF available'
             report.add(scope + '.context_freshness.company-research',
-                       'WARN' if any(states.values()) else 'PASS', 'Annual fiscal-period age and history coverage',
+                       'WARN' if any(states.values()) else 'PASS', message,
                        states, alert=bool(states['unavailable'] or states['late']))
         except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
             report.add(scope + '.context.company-research', 'FAIL', 'SEC issuer fundamentals match release and source schema')

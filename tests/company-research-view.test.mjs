@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {COMPANY_UNIVERSE,validateCompanyResearch,companyDataStatus,renderCompanyResearch} from '../web/js/company-research-view.js';
+import {COMPANY_UNIVERSE,validateCompanyResearch,companyDataStatus,companyFlowCoverage,companyFlowCoverageText,renderCompanyResearch} from '../web/js/company-research-view.js';
 
 const SOURCE='https://data.sec.gov/api/xbrl/companyfacts/';
-const errors=['Offline preview; source not requested.','SEC data unavailable or not verified.','SEC access limited; remaining issuer requests paused.','SEC retrieval paused after consecutive source failures.','SEC retrieval time budget reached; remaining issuer requests paused.'];
+const errors=['Offline preview; source not requested.','SEC data unavailable or not verified.','SEC access limited; remaining issuer requests paused.','SEC retrieval paused after consecutive source failures.','SEC retrieval time budget reached; remaining issuer requests paused.','SEC contact identity not configured; source not requested.'];
 const PP='PaymentsToAcquirePropertyPlantAndEquipment',PRODUCTIVE='PaymentsToAcquireProductiveAssets';
 function fixture(){
   return {schema:1,generated:'2025-07-01T00:00:00Z',source:SOURCE,companies:Object.entries(COMPANY_UNIVERSE).map(([ticker,cik],i)=>({
@@ -111,4 +111,18 @@ test('current issuer view renders two separate signed diagrams and local CSV pro
   assert.equal(downloads[0].rows[2]['Fiscal end'],annual.end);
   const withheld=renderCompanyResearch(d,{...ctx,expired:true});
   assert.match(withheld,/Company financial diagrams are withheld/);assert.doesNotMatch(withheld,/data-company-flow="income"/);
+});
+
+test('flow coverage counts only current drawable diagrams and explicitly withholds missing SEC contact',()=>{
+  const d=fixture(),now=Date.parse(d.generated),opts={now,expires:'2025-07-02T00:00:00Z',sourceMode:'scheduled'};
+  for(const c of d.companies)c.error='SEC contact identity not configured; source not requested.';
+  let coverage=companyFlowCoverage(d,opts);
+  assert.deepEqual(coverage,{available:0,total:25,contactMissing:true});
+  assert.match(companyFlowCoverageText(coverage),/0 \/ 25 issuers.*no source request was made/);
+  available(d.companies[0],[row(2024)]);
+  available(d.companies[1],[row(2023)]);
+  coverage=companyFlowCoverage(d,opts);
+  assert.deepEqual(coverage,{available:1,total:25,contactMissing:false});
+  assert.equal(companyFlowCoverage(d,{...opts,sourceMode:'offline'}).available,0);
+  assert.equal(companyFlowCoverage(d,{...opts,expires:'2025-06-30T00:00:00Z'}).available,0);
 });

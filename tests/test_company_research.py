@@ -304,12 +304,29 @@ def test_company_facts_request_user_agent_and_source_url(monkeypatch):
         return Response(raw)
 
     monkeypatch.setattr(research, 'urlopen', fake_urlopen)
-    monkeypatch.setenv('SEC_EDGAR_USER_AGENT', '   ')
-    assert research.get_company(CIK) == raw
-    assert requested[-1] == (source_url(CIK), 'Mosaic Income research (https://mosaicincome.com/?view=method)', 12)
-    monkeypatch.setenv('SEC_EDGAR_USER_AGENT', 'Research organization registered source contact')
+    monkeypatch.delenv('SEC_EDGAR_USER_AGENT', raising=False)
+    for identity in (None, '   ', 'Mosaic Income research (https://mosaicincome.com/?view=method)',
+                     'Research organization registered source contact', 'Fixture Org qa@example.com',
+                     'Fixture Org qa@sub.example.org', 'Fixture Org qa@domain.test',
+                     'qa@fixture.synthetic', 'Fixture Org qa@broken..synthetic',
+                     'Fixture Org qa@fixture.synthetic\nInjected: header'):
+        if identity is not None:
+            monkeypatch.setenv('SEC_EDGAR_USER_AGENT', identity)
+        assert research.declared_sec_agent() is None
+        with pytest.raises(ValueError, match='SEC contact identity not configured'):
+            research.get_company(CIK)
+        release = research.build_company_research(NOW)
+        assert len(release['companies']) == 25
+        assert {r['error'] for r in release['companies']} == {research.SEC_CONTACT_UNCONFIGURED}
+        assert all(r['annual'] == [] and r['source_sha256'] is None for r in release['companies'])
+        assert len(research.assess_companies(release, NOW)['unavailable']) == 25
+        research.validate_company_research(release, NOW.isoformat())
+    assert requested == []
+    # Synthetic contact syntax for mocked transport only; never transmitted.
+    fake_identity = 'Fixture Org qa@fixture.synthetic'
+    monkeypatch.setenv('SEC_EDGAR_USER_AGENT', fake_identity)
     assert research.get_company(CIK, timeout=2) == raw
-    assert requested[-1] == (source_url(CIK), 'Research organization registered source contact', 2)
+    assert requested[-1] == (source_url(CIK), fake_identity, 2)
 
 
 def test_company_facts_rejects_unexpected_response_location(monkeypatch):
@@ -321,5 +338,6 @@ def test_company_facts_rejects_unexpected_response_location(monkeypatch):
             return 'https://example.invalid/company.json'
 
     monkeypatch.setattr(research, 'urlopen', lambda *_a, **_k: Response(b'{}'))
+    monkeypatch.setenv('SEC_EDGAR_USER_AGENT', 'Fixture Org qa@fixture.synthetic')
     with pytest.raises(ValueError, match='Unexpected SEC response URL'):
         research.get_company(CIK)

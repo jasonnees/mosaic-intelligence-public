@@ -31,7 +31,7 @@ function companies({offline=false}={}){
       annual:unavailable?[]:Array.from({length:11},(_,i)=>{const a=annual(fiscalYear-10+i,cik,latest-10+i);if(ticker==='AMZN')a.facts.capital_expenditures.tag='PaymentsToAcquireProductiveAssets';return a;})};
   });
 }
-async function mockCompanies(page,{offline=false,malformed=false,missingCapex=false,late=false,losses=false,missingRevenue=false}={}){
+async function mockCompanies(page,{offline=false,malformed=false,missingCapex=false,late=false,losses=false,missingRevenue=false,missingContact=false}={}){
   const generated=new Date().toISOString(),releaseId=createHash('sha256').update(generated).digest('hex');
   await page.route('**/data/catalog.json',async route=>{
     const res=await route.fetch(),catalog=await res.json();
@@ -42,7 +42,8 @@ async function mockCompanies(page,{offline=false,malformed=false,missingCapex=fa
     syntheticContextMarkers(catalog,{company_research_schema:1});
     await route.fulfill({response:res,json:catalog});
   });
-  const issuers=companies({offline});
+  const issuers=companies({offline:offline||missingContact});
+  if(missingContact)for(const issuer of issuers)issuer.error='SEC contact identity not configured; source not requested.';
   if(losses){const annual=issuers[0].annual.at(-1);annual.facts.net_income.value=-20e9;
     annual.facts.operating_cash_flow.value=-15e9;annual.facts.capital_expenditures.value=5e9;annual.free_cash_flow=-20e9;}
   if(missingRevenue)issuers[0].annual.at(-1).facts.revenue=null;
@@ -216,4 +217,16 @@ test('Company diagrams withhold unavailable or stale facts without substituting 
   await page.getByRole('combobox',{name:'Company',exact:true}).selectOption('AMD');
   await expect(page.locator('section[aria-labelledby="company-flow-heading"]')).toContainText('Company financial diagrams are withheld');
   await expect(page.locator('[data-company-flow]')).toHaveCount(0);
+});
+
+test('Unconfigured SEC administrative contact reports zero verified diagrams in company view and data health',async ({page})=>{
+  await mockCompanies(page,{missingContact:true});
+  await openView(page,'companies','Company research');
+  await expect(page.locator('#content')).toContainText('0 / 25 issuers have current verified financial diagrams.');
+  await expect(page.locator('#content')).toContainText('SEC contact identity is not configured; no source request was made.');
+  await expect(page.locator('[data-company-flow]')).toHaveCount(0);
+  await openView(page,'health','Data health');
+  const panel=page.locator('section.panel').filter({has:page.getByRole('heading',{name:'U.S. company research',exact:true})});
+  await expect(panel).toContainText('0 / 25 issuers have current verified financial diagrams.');
+  await expect(panel).toContainText('SEC contact identity is not configured; no source request was made.');
 });

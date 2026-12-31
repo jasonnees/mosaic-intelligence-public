@@ -55,10 +55,20 @@ not a source for these outputs.
   the issuer's latest filing has been incorporated.
 
 SEC requests are bounded, sequential, and honor access-denial/rate-limit
-responses. For a production SEC contact identity set optional
-`SEC_EDGAR_USER_AGENT` in a private GitHub Actions secret, as organization name
-and contact email; the default identifies Mosaic Income's public methodology
-page. Do not print access keys or raw source payloads in public logs.
+responses. The [SEC fair-access guidance](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)
+and [Webmaster FAQ](https://www.sec.gov/about/webmaster-frequently-asked-questions)
+instruct automated downloaders to declare their User-Agent and give an
+organization plus administrative-contact email example (reviewed December 31,
+2026). This conservative implementation requires the existing private GitHub
+Actions setting `SEC_EDGAR_USER_AGENT` to contain a real organization name
+and monitored administrative-contact email supplied by the owner. It validates
+syntax, rejects placeholder domains and control characters, and intentionally
+does not fall back to the methodology URL or attempt unconfigured requests.
+It cannot independently establish ownership or deliverability of a contact.
+No identity or source request is emitted when the setting is absent or
+inadequate; all 25 issuer rows explicitly record source not requested.
+The public API requires no authentication/API key. Never print the contact
+identity, credentials, or raw source payloads in public logs.
 The released file is `company-research.json` (manifest digest, catalog schema
 marker and immutable release-addressed counterpart). Health checks independently
 validate the schema, issuer universe, arithmetic and annual age/coverage. The
@@ -156,3 +166,20 @@ Only numeric filing facts and provenance are presented; raw filings, logos,
 third-party charts, narrative and licensed market data are not redistributed.
 The parent SEC annual ledger must pass its source/schema/freshness checks and
 current-main CI before any publication; this is not a new company data provider.
+
+
+### Release availability gate
+
+A valid schema and an unavailable issuer row do not establish an acquired
+source fact. Company and Data Health views count only issuers with at least
+one currently verified, nonzero, exactly reconciled diagram; the 0 / 25
+state explicitly indicates when the administrative contact is not configured.
+Release health separately reports the number of issuers with complete latest
+annual FCF inside the age window. Missing current source observations retain
+the existing warning/alert (the optional SEC source must not break unrelated
+site releases). A passing integrity check or successful general deployment
+cannot by itself establish that Release 3 was delivered. Before counting
+Release 3 as shipped, verify the real production payload's source accession,
+units, age and data values and at least one actual eligible rendered diagram.
+Do not configure the operator identity without the owner's authorized contact;
+do not bypass SEC denial or rate-limit responses.
