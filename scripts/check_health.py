@@ -32,6 +32,7 @@ from macro_sources import (SOURCE_REGISTRY, assess_domain_health, PORTWATCH_IDS,
 from research_context import validate_context, HOUSEHOLD_METRICS, HOUSEHOLD_V1_METRICS, BIS_METRICS
 from treasury_curve import validate_curve_context, assess_curve_context, SPECS
 from corporate_valuation import validate_valuation
+from company_research import validate_company_research, assess_companies, SEC_CONTACT_UNCONFIGURED
 from reading_archive import validate_archive
 from wdi_equity_size import validate_size_context, assess_size
 from commodity_inventory import validate_inventory, assess_inventory
@@ -502,8 +503,13 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
         len(boomer_markers) == 2 and all(type(marker) is int and marker == 1 for marker in boomer_markers))
     if boomer_markers:
         expected.add('boomer-source.json')
+    company_markers = [obj['company_research_schema'] for obj in (manifest, catalog or {}) if 'company_research_schema' in obj]
+    company_valid = (not company_markers and (not isinstance(files, dict) or 'company-research.json' not in files)) or (
+        len(company_markers) == 2 and all(type(v) is int and v == 1 for v in company_markers))
+    if company_markers:
+        expected.add('company-research.json')
     valid = isinstance(files, dict) and len(files) <= 200 and all(safe_path(p) and isinstance(h, str) and re.fullmatch(r'[0-9a-f]{64}', h) for p, h in files.items())
-    valid = valid and version_valid and curve_version_valid and valuation_valid and twse_valid and erp_valid and size_valid and inventory_valid and dollar_valid and boomer_valid and expected <= set(files)
+    valid = valid and version_valid and curve_version_valid and valuation_valid and twse_valid and erp_valid and size_valid and inventory_valid and dollar_valid and boomer_valid and company_valid and expected <= set(files)
     report.add(scope + '.manifest.coverage', 'PASS' if valid else 'FAIL',
                'Manifest lists every required data file with a SHA-256 digest',
                {'expected_files': len(expected), 'listed_files': len(files) if isinstance(files, dict) else 0})
@@ -515,7 +521,7 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
     # matching digests; an invalid pointer must not suppress canonical evidence.
     advertised = 'release_id' in manifest or 'release_id' in (catalog or {})
     addressed = {name for name in files if name.startswith('releases/')}
-    if advertised or addressed or dollar_markers:
+    if advertised or addressed or dollar_markers or company_markers:
         companion_valid, expected_count = False, 0
         if advertised:
             try:
@@ -643,6 +649,27 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
                        states, alert=any(s['status'] == 'unavailable' for s in states.values()))
         except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
             report.add(scope + '.context.treasury-curve', 'FAIL', 'Treasury par curves match release and source schema')
+    if 'company-research.json' in files:
+        try:
+            raw = read('company-research.json')
+            if hashlib.sha256(raw).hexdigest() != files['company-research.json']:
+                raise ValueError('Company research changed during validation')
+            payload = json.loads(raw)
+            validate_company_research(payload, manifest['generated'])
+            report.add(scope + '.context.company-research', 'PASS', 'SEC issuer fundamentals match release and source schema')
+            states = assess_companies(payload, report.now)
+            total = len(payload['companies'])
+            current_fcf = total - len(set(states['unavailable']) | set(states['late']))
+            message = f'Annual fiscal-period age and history coverage: {current_fcf} / {total} current latest annual FCF'
+            if all(row['error'] == SEC_CONTACT_UNCONFIGURED for row in payload['companies']):
+                message += '; SEC contact identity not configured, source not requested'
+            elif not current_fcf:
+                message += '; no current latest annual FCF available'
+            report.add(scope + '.context_freshness.company-research',
+                       'WARN' if any(states.values()) else 'PASS', message,
+                       states, alert=bool(states['unavailable'] or states['late']))
+        except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError, OverflowError):
+            report.add(scope + '.context.company-research', 'FAIL', 'SEC issuer fundamentals match release and source schema')
     if 'twse-valuation.json' in files:
         try:
             raw = read('twse-valuation.json')
