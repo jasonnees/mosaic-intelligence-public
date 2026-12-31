@@ -66,7 +66,8 @@ syntax, rejects placeholder domains and control characters, and intentionally
 does not fall back to the methodology URL or attempt unconfigured requests.
 It cannot independently establish ownership or deliverability of a contact.
 No identity or source request is emitted when the setting is absent or
-inadequate; all 25 issuer rows explicitly record source not requested.
+inadequate; all 25 issuer rows explicitly record source not requested. The
+client refuses redirects before an identifying header can be forwarded.
 The public API requires no authentication/API key. Never print the contact
 identity, credentials, or raw source payloads in public logs.
 The released file is `company-research.json` (manifest digest, catalog schema

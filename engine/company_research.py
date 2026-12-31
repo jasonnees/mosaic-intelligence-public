@@ -6,7 +6,7 @@ import math
 import os
 import re
 import time
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 
@@ -162,6 +162,18 @@ def parse_company(raw, ticker, cik, today):
 
 class SourceDeadline(TimeoutError):
     """The dedicated SEC acquisition time budget is exhausted."""
+
+
+class _RejectSECRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # urllib's default redirect handler copies the User-Agent. Refuse
+        # before any redirected request can disclose the operator identity.
+        fp.close()
+        raise ValueError('Unexpected SEC redirect')
+
+
+_SEC_OPENER = build_opener(_RejectSECRedirect())
+urlopen = _SEC_OPENER.open
 
 
 def declared_sec_agent():

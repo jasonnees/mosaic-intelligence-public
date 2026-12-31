@@ -341,3 +341,49 @@ def test_company_facts_rejects_unexpected_response_location(monkeypatch):
     monkeypatch.setenv('SEC_EDGAR_USER_AGENT', 'Fixture Org qa@fixture.synthetic')
     with pytest.raises(ValueError, match='Unexpected SEC response URL'):
         research.get_company(CIK)
+
+
+@pytest.mark.parametrize('status', [301, 302, 303, 307, 308])
+@pytest.mark.parametrize('location', [
+    'https://example.invalid/redirect',
+    'http://example.invalid/redirect',
+    'https://data.sec.gov/redirect',
+])
+def test_company_facts_never_follows_redirect_with_contact(monkeypatch, status, location):
+    import io
+    from http.client import HTTPMessage
+    from urllib.request import HTTPHandler, HTTPSHandler, ProxyHandler
+    from urllib.response import addinfourl
+    import company_research as research
+
+    identity = 'Fixture Org qa@fixture.synthetic'
+    monkeypatch.setenv('SEC_EDGAR_USER_AGENT', identity)
+    requested, responses = [], []
+
+    def fake_transport(request):
+        requested.append((request.full_url, request.get_header('User-agent')))
+        assert len(requested) == 1, 'The contact must never reach a redirected request'
+        headers = HTTPMessage()
+        headers['Location'] = location
+        response = addinfourl(io.BytesIO(b''), headers, request.full_url, status)
+        response.msg = 'Synthetic redirect'
+        responses.append(response)
+        return response
+
+    # Use the production opener and real urllib response/redirect handlers.
+    # Replace only transport and proxy routing so no requests leave the test.
+    assert research.urlopen == research._SEC_OPENER.open
+    for handler in research._SEC_OPENER.handlers:
+        if isinstance(handler, ProxyHandler):
+            for method in ('all_open', 'http_open', 'https_open'):
+                if hasattr(handler, method):
+                    monkeypatch.setattr(handler, method, lambda request: None)
+        elif isinstance(handler, HTTPSHandler):
+            monkeypatch.setattr(handler, 'https_open', fake_transport)
+        elif isinstance(handler, HTTPHandler):
+            monkeypatch.setattr(handler, 'http_open', fake_transport)
+
+    with pytest.raises(ValueError, match='Unexpected SEC redirect'):
+        research.get_company(CIK)
+    assert requested == [(source_url(CIK), identity)]
+    assert len(responses) == 1 and responses[0].closed
