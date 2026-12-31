@@ -10,6 +10,7 @@ import {simulate, PRESETS, effectiveObservation, clip, toCSV, latestAvailableRea
 import {publicationHeld,protectHeldCatalog,heldReason,heldPublisherEvidence} from './source-rights.js';
 import {referenceRateRights,referenceRateIds,referenceRateRows,referenceRateTableRows} from './nyfed-reference-rights.js';
 import {assessPublication} from './ecb-calendar.js';
+import {currencyHeatmap,currencyHeatmapRows} from './currency-heatmap.js';
 import {protectPortwatchSnapshot,PORTWATCH_DATASET,PORTWATCH_TERMS,PORTWATCH_REASON} from './portwatch-hold.js';
 import {figures} from './market-figures.js';
 import {householdBudget,mortgageReset, contextMetricStatus, publicationCoverageLabel, datedHouseholdCoverage} from './household.js';
@@ -1255,6 +1256,32 @@ async function flowAtlasView(){
   return html+'</div><p class="caption">The diagrams use the latest verified observation for each source; periods may differ across exhibits. Values may be revised. <a href="?view=macro">See source freshness and the historical charts in Global Macro Watch.</a></p>';
 }
 
+function currencyHeatmapPanel(data,sources,signals){
+  const model=currencyHeatmap(data,catalog,sources,signals);
+  const rows=model.rows,values=currencyHeatmapRows(model);
+  let html='<section class="panel" data-currency-heatmap><h2>Currency movement heatmap</h2>';
+  html+='<p class="caption">Percentage change in each USD reference cross-rate over approximately 30 or 90 calendar days. A positive value means the quoted currency units per USD increased. The USD* row is the EUR-per-USD reference. Color is direction and magnitude, not risk or a return forecast.</p>';
+  if(!model.available)html+=notice('No current, verified currency comparisons are available. Missing or unverified readings never appear as zero.');
+  else{
+    html+='<p class="caption">'+model.available+' of '+model.total+' comparisons verified. Blue indicates a decrease; amber indicates an increase. Both columns share the same symmetric color scale. Blank cells are unavailable. The dates and source observations, not History, determine this exhibit.</p>';
+    if(model.available<model.total)html+=notice('Some comparisons are unavailable or unverified; inspect dates and status in the table below.',true);
+    const labels=rows.map(r=>r.code==='USD'?'USD*':r.code);
+    html+=plot([{type:'heatmap',x:['30 days','90 days'],y:labels,z:rows.map(r=>r.cells.map(c=>c.value)),
+      zmin:-model.magnitude,zmax:model.magnitude,zmid:0,colorscale:[[0,'#93b8d0'],[0.5,'#f7f7f7'],[1,'#efba79']],
+      showscale:false,hoverongaps:false,xgap:3,ygap:3,text:rows.map(r=>r.cells.map(c=>c.value===null?'':(c.value>0?'+':'')+fmt(c.value,1)+'%')),
+      texttemplate:'%{text}',textfont:{size:12,color:'#213348'},
+      customdata:rows.map(r=>r.cells.map(c=>c.value===null?'Unavailable':c.from+' to '+c.to+' · '+r.quote)),
+      hovertemplate:'%{y} · %{x}<br>%{text}<br>%{customdata}<extra></extra>'}],
+      {height:Math.max(350,rows.length*31+96),margin:{t:18,r:12,b:50,l:68},plot_bgcolor:'#e8edf2',
+      hovermode:'closest',xaxis:{type:'category',autorange:true,side:'top',fixedrange:true},yaxis:{type:'category',autorange:'reversed',fixedrange:true}},
+      false,false,'Signed currency reference-rate changes, 30 and 90 days');
+  }
+  html+='<details><summary>View all currency values, source dates and download</summary>'+
+    '<p class="caption">Actual observation and comparison dates are listed separately for each usable cell. The comparison starts at the most recent observed rate on or before the calendar target (within five days); rows may use different dates. The source age and ECB fixing calendar must both pass. No cross-rate is substituted.</p>'+
+    table(values)+'<div class="download-row">'+download('Export currency heatmap values',values,'currency-heatmap.csv')+'</div></details>';
+  return html+'<p class="caption">Source: <a href="https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A" target="_blank" rel="noopener noreferrer">European Central Bank (ECB) daily euro reference rates</a>, USD-normalized by Mosaic from matched same-day ECB reference rates. The currency-specific series links and comparison dates are in the table and CSV.</p></section>';
+}
+
 async function macroWatchView(){
   let data;
   try{data=await load('macro-watch');}catch(e){rethrowViewError(e);return intro('GLOBAL CONDITIONS','Global Macro Watch','Monitor currency pressure, maritime disruption, and global temperature anomalies with source dates and freshness shown for every feed.')+portwatchNotice()+notice(e instanceof ReleaseMismatch?e.message:'The macro-watch snapshot could not be loaded. Check the data refresh and try again.')+(e instanceof ReleaseMismatch?'<button id="retry">Try again</button>':'');}
@@ -1309,6 +1336,7 @@ async function macroWatchView(){
     const graph=plot([{type:'bar',orientation:'h',x:vals,y:labels,marker:{color:vals.map(v=>Math.abs(v)>=limit?'#bd6379':'#5995b0')},text:vals.map(v=>fmt(v,1)+'%'),textposition:'outside',cliponaxis:false,hovertemplate:'%{y}: %{x:.1f}%<extra></extra>'}],{title:{text:'Largest '+horizon+'-day moves'},height:Math.max(270,ranked.length*34+100),margin:{t:35,r:48,b:55,l:120},xaxis:{autorange:true,title:{text:'Change (%)'},automargin:true},yaxis:{automargin:true},shapes:[{type:'line',xref:'x',yref:'paper',x0:-limit,x1:-limit,y0:0,y1:1,line:{color:'#b36d25',dash:'dot',width:1.5}},{type:'line',xref:'x',yref:'paper',x0:0,x1:0,y0:0,y1:1,line:{color:'#94a2ae',width:1}},{type:'line',xref:'x',yref:'paper',x0:limit,x1:limit,y0:0,y1:1,line:{color:'#b36d25',dash:'dot',width:1.5}}]});
     return '<div class="macro-chart">'+graph+'</div>';
   }).join('')+'</div></section>';
+  html+=currencyHeatmapPanel(data,sources,signals);
   const shipEntries=Object.entries(data.series?.shipping||{}).filter(([,points])=>points.length);
   const shipSignals=data.watches?.shipping||[];
   if(shipEntries.length)html+='<section class="panel"><h2>'+(largestRoute?esc(largestRoute.name)+' transits are near '+(largestRoute.seven_day_average<1?'zero':'their lowest point'):'Shipping disruption by route')+'</h2><p class="caption">Each chart shows daily transit estimates, the route’s same-week historical average, and the 25% watch limit. The shaded area marks the most recent seven days. A watch describes unusual traffic; it does not explain the cause.</p><div class="shipping-grid">'+shipEntries.map(([id,points])=>{
