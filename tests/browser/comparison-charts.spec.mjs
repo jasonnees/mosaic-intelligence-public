@@ -1,3 +1,4 @@
+import {jstAuditFixture} from '../fixtures/jst-audit.mjs';
 import {test,expect,openView} from './fixtures.mjs';
 
 test('risk chart follows the highlighted mix and withholds one-year volatility',async({page})=>{
@@ -15,6 +16,7 @@ test('risk chart follows the highlighted mix and withholds one-year volatility',
 });
 
 test('Benner calendar distinguishes observations from calls as the scope changes',async({page})=>{
+  await page.route('**/data/cycles-source-audit.json',route=>route.fulfill({json:jstAuditFixture()}));
   await openView(page,'cycles','Cycles & waves (experimental)');
   const strip=page.locator('#panic-result .panic-timeline');
   await expect(strip.locator('.call')).toHaveCount(2);
