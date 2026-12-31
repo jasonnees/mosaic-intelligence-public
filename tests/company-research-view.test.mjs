@@ -90,3 +90,25 @@ test('server-independent public research view renders dated financial history an
   assert.match(offline,/No earlier period is substituted/);
   assert.doesNotMatch(offline,/10-K filing<\/a>/);
 });
+
+test('current issuer view renders two separate signed diagrams and local CSV provenance',()=>{
+  const now=new Date(),year=now.getUTCFullYear()-(now.toISOString().slice(5,10)>='03-01'?1:2),d=fixture();
+  d.generated=now.toISOString();
+  const annual=row(year);
+  annual.facts.revenue={tag:'Revenues',value:400};annual.facts.net_income={tag:'NetIncomeLoss',value:-20};
+  available(d.companies[0],[annual]);
+  assert.equal(validateCompanyResearch(d),true);
+  const traceCalls=[],downloads=[];
+  const ctx={esc:v=>String(v??''),fmt:(v,n)=>v.toFixed(n),intro:(k,h,p)=>`<h1>${h}</h1><p>${p}</p>`,
+    notice:v=>`<p>${v}</p>`,metric:(k,v,n)=>`<p>${k} ${v} ${n??''}</p>`,table:rows=>JSON.stringify(rows),
+    plot:(...args)=>{traceCalls.push(args);return '<div>chart</div>';},download:(label,rows,file)=>{downloads.push({label,rows,file});return '<button>CSV</button>';},
+    macro:[],sourceMode:'scheduled',expires:new Date(+now+3600000).toISOString(),expired:false};
+  const content=renderCompanyResearch(d,ctx);
+  assert.equal(traceCalls.length,3);assert.equal(traceCalls[0][0][0].type,'sankey');assert.equal(traceCalls[1][0][0].type,'sankey');
+  assert.match(content,/Net reduction|net reduction/);assert.match(content,/-20\.00/);assert.match(content,/not a source of cash/);
+  assert.equal(downloads.length,2);assert.equal(downloads[0].rows[2]['Signed USD'],'420.00');
+  assert.match(downloads[0].rows[2]['Source filing'],/sec\.gov\/Archives\/edgar\/data\/320193\//);
+  assert.equal(downloads[0].rows[2]['Fiscal end'],annual.end);
+  const withheld=renderCompanyResearch(d,{...ctx,expired:true});
+  assert.match(withheld,/Company financial diagrams are withheld/);assert.doesNotMatch(withheld,/data-company-flow="income"/);
+});

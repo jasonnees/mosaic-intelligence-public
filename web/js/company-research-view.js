@@ -2,6 +2,8 @@
 // No market-data vendor feed, price scraping, or financial recommendation.
 import {annualMetrics,dcfe,reverseDcf,sensitivityGrid,sectorGuidance,macroScenarioInputs,peerFcfComparison,historicalFcfMultipleSummary} from './company-valuation.js';
 
+import {incomeBridge,cashBridge,companyFlowFresh,companySankey,signedUSD} from './company-flows.js';
+
 const SOURCE='https://data.sec.gov/api/xbrl/companyfacts/';
 export const COMPANY_UNIVERSE=Object.freeze({
   AAPL:320193,ABBV:1551152,AMD:2488,AMZN:1018724,CAT:18230,COST:909832,CRM:1108524,
@@ -117,6 +119,26 @@ function cashFlowHistory(company,metrics,ctx){
     ${ctx.table(evidenceRows)}
     <p><a href="${sourceUrl(company.cik)}" target="_blank" rel="noopener noreferrer">SEC Company Facts JSON</a> · <a href="https://www.sec.gov/edgar/browse/?CIK=${company.cik}" target="_blank" rel="noopener noreferrer">SEC issuer filings</a></p>
     <p class="caption jst-digest">Retrieved source SHA-256: ${ctx.esc(company.source_sha256)}</p></details></section>`;
+}
+
+// Existing source validation and latest-period selection remain authoritative.
+function companyFlowPanel(company,row,data,ctx,now,valid){
+  const fresh=valid&&companyFlowFresh({generated:data.generated,expires:ctx.expires,sourceMode:ctx.sourceMode,expired:ctx.expired,latest:row,now});
+  const intro='<section class="panel" aria-labelledby="company-flow-heading"><h2 id="company-flow-heading">Company financial flows</h2>';
+  if(!fresh)return intro+ctx.notice('Company financial diagrams are withheld without a current verified SEC release and an annual fiscal period within 460 days. No earlier period is substituted.')+'</section>';
+  const filing=`https://www.sec.gov/Archives/edgar/data/${company.cik}/${row.accession.replace(/-/g,'')}/${row.accession}-index.html`;
+  const models=[
+    {id:'income',title:'Revenue to net income',bridge:incomeBridge(row),note:'Revenue equals net income plus the derived net reduction. That difference combines every intervening cost, expense, tax, nonoperating item and other adjustment; it is not a reported expense line. A negative net loss or net increase is a signed accounting offset, not a source of cash.'},
+    {id:'cash',title:'Operating cash flow to free cash flow',bridge:cashBridge(row),note:'Operating cash flow less tagged cash capital expenditure equals the free cash flow proxy. A negative operating cash flow runs in reverse; a negative FCF is an accounting deficit, not a financing source. These bands do not trace borrowing or payments. The exact cash capex tag is in the table; it may omit other reinvestment. FCF is not FCFE or cash available to distribute.'},
+  ];
+  return intro+`<p class="caption">${ctx.esc(company.ticker)} · Fiscal period ${ctx.esc(row.start)} to ${ctx.esc(row.end)} · Filed ${ctx.esc(row.filed)} · Snapshot ${ctx.esc(data.generated)} · Nominal USD billions in chart; signed nominal USD in tables and CSV.</p>
+    <p><a href="${filing}" target="_blank" rel="noopener noreferrer">Source annual filing</a> · <a href="${sourceUrl(company.cik)}" target="_blank" rel="noopener noreferrer">SEC Company Facts JSON</a>. All facts within each diagram share the same annual filing and period.</p>`+models.map(({id,title,bridge,note})=>{
+      if(!bridge)return `<section data-company-flow="${id}"><h3>${title}</h3>${ctx.notice('Diagram unavailable: the latest annual facts are missing or cannot be reconciled exactly. No prior year or zero is substituted.')}</section>`;
+      const trace=companySankey(bridge,ctx.esc),chart=trace?ctx.plot([trace],{height:275,margin:{l:12,r:12,t:8,b:8},font:{size:11,color:'#34495e'}},false,false,title+', USD billions'):ctx.notice('All reconciled terms are zero; there are no nonzero bands.');
+      const rows=bridge.rows.map(r=>({Company:company.ticker,'Fiscal start':row.start,'Fiscal end':row.end,Filed:row.filed,Accession:row.accession,Metric:r.label,'Signed USD':signedUSD(r.cents),Basis:r.source,'Source filing':filing}));
+      return `<section data-company-flow="${id}"><h3>${title}</h3>${chart}<p class="caption">${ctx.esc(note)} Link widths are absolute magnitudes; signed values are below.</p>
+        <details><summary>Signed accounting reconciliation</summary>${ctx.table(rows.map(r=>({Metric:r.Metric,'Signed USD':r['Signed USD'],Basis:r.Basis})))}<div class="download-row">${ctx.download('Download '+(id==='income'?'income':'cash')+' reconciliation CSV',rows,company.ticker+'-'+id+'-reconciliation.csv')}</div></details></section>`;
+    }).join('')+'</section>';
 }
 
 function macroContext(ctx){
@@ -286,7 +308,7 @@ export function renderCompanyResearch(data,ctx){
     <div class="metrics">${ctx.metric('Operating cash flow',bill(ctx,latest?.operatingCashFlow))}${ctx.metric('Cash capex',bill(ctx,latest?.capitalExpenditures))}${ctx.metric('Net income',bill(ctx,latest?.netIncome))}${ctx.metric('FCF / net income',percent(ctx,latest?.fcfConversion),'Only when net income is positive')}</div>
     ${ctx.table([{'1-year FCF growth':percent(ctx,metrics.growth[1]),'3-year FCF CAGR':percent(ctx,metrics.growth[3]),'5-year FCF CAGR':percent(ctx,metrics.growth[5]),'10-year FCF CAGR':percent(ctx,metrics.growth[10])}])}
     <p class="caption">Growth is unavailable when comparable positive start/end FCF, complete contiguous annual periods, or consistent capex scope are absent. No interpolation or split adjustment is assumed.</p></section>`;
-  html+=cashFlowHistory(company,metrics,ctx)+modelPanel(company,ctx)+comparisonPanel(companies,company,ctx,now)+screener(companies,ctx,now);
+  html+=companyFlowPanel(company,latestAnnual,data,ctx,now,valid)+cashFlowHistory(company,metrics,ctx)+modelPanel(company,ctx)+comparisonPanel(companies,company,ctx,now)+screener(companies,ctx,now);
   html+=`<section class="panel"><h2>Research considerations</h2>
     <p><strong>${ctx.esc(guidance.sector)}:</strong> ${ctx.esc(guidance.method)}</p><p>${ctx.esc(guidance.caution)}</p>
     <details><summary>Coverage, valuation and data limitations</summary>

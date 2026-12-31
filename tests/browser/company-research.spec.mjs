@@ -31,17 +31,21 @@ function companies({offline=false}={}){
       annual:unavailable?[]:Array.from({length:11},(_,i)=>{const a=annual(fiscalYear-10+i,cik,latest-10+i);if(ticker==='AMZN')a.facts.capital_expenditures.tag='PaymentsToAcquireProductiveAssets';return a;})};
   });
 }
-async function mockCompanies(page,{offline=false,malformed=false,missingCapex=false,late=false}={}){
+async function mockCompanies(page,{offline=false,malformed=false,missingCapex=false,late=false,losses=false,missingRevenue=false}={}){
   const generated=new Date().toISOString(),releaseId=createHash('sha256').update(generated).digest('hex');
   await page.route('**/data/catalog.json',async route=>{
     const res=await route.fetch(),catalog=await res.json();
     catalog.release_id=releaseId;
     catalog.generated=generated;
     catalog.expires=new Date(Date.now()+3600000).toISOString();
+    catalog.mode=offline?'offline':'scheduled';
     syntheticContextMarkers(catalog,{company_research_schema:1});
     await route.fulfill({response:res,json:catalog});
   });
   const issuers=companies({offline});
+  if(losses){const annual=issuers[0].annual.at(-1);annual.facts.net_income.value=-20e9;
+    annual.facts.operating_cash_flow.value=-15e9;annual.facts.capital_expenditures.value=5e9;annual.free_cash_flow=-20e9;}
+  if(missingRevenue)issuers[0].annual.at(-1).facts.revenue=null;
   if(malformed)issuers[0].source_url='https://example.invalid/fake';
   if(late)issuers.find(c=>c.ticker==='AMD').annual.splice(-2);
   if(missingCapex){
@@ -168,4 +172,48 @@ test('Data Health reports unavailable, stale and incomplete company filings',asy
   await expect(cells.nth(1)).toHaveText('ABBV');
   await expect(cells.nth(2)).toHaveText('AMD');
   await expect(cells.nth(3)).toHaveText('ABBV, AMD');
+});
+
+
+test('Company financial charts reconcile current signed filing values and export provenance',async ({page})=>{
+  await mockCompanies(page);
+  await openView(page,'companies','Company research');
+  const income=page.locator('[data-company-flow="income"]'),cash=page.locator('[data-company-flow="cash"]');
+  await expect(income.getByRole('img',{name:'Revenue to net income, USD billions',exact:true}).locator('.sankey-link')).toHaveCount(3);
+  await expect(cash.getByRole('img',{name:'Operating cash flow to free cash flow, USD billions',exact:true}).locator('.sankey-link')).toHaveCount(3);
+  await income.locator('summary').click();await cash.locator('summary').click();
+  await expect(income.locator('table')).toContainText('240000000000.00');
+  await expect(cash.locator('table')).toContainText('80000000000.00');
+  const event=page.waitForEvent('download');
+  await income.getByRole('button',{name:'Download income reconciliation CSV',exact:true}).click();
+  const download=await event,stream=await download.createReadStream();let csv='';for await(const chunk of stream)csv+=chunk.toString();
+  expect(csv).toContain('240000000000.00');expect(csv).toContain('Calculated: revenue minus net income');expect(csv).toContain('https://www.sec.gov/Archives/edgar/data/320193/');
+  await page.getByRole('combobox',{name:'Company',exact:true}).selectOption('MSFT');
+  await expect(page.locator('[data-company-flow="income"] .sankey-link')).toHaveCount(3);
+  await expect(page.locator('section[aria-labelledby="company-flow-heading"]')).toContainText('MSFT · Fiscal period');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(()=>innerWidth)+2);
+});
+
+test('Loss and negative cash flow do not appear as ordinary positive money flows',async ({page})=>{
+  await mockCompanies(page,{losses:true});
+  await openView(page,'companies','Company research');
+  const income=page.locator('[data-company-flow="income"]'),cash=page.locator('[data-company-flow="cash"]');
+  const incomeTrace=await income.getByRole('img',{name:'Revenue to net income, USD billions',exact:true}).evaluate(el=>el.data[0]);
+  const cashTrace=await cash.getByRole('img',{name:'Operating cash flow to free cash flow, USD billions',exact:true}).evaluate(el=>el.data[0]);
+  expect(incomeTrace.node.label).toContain('Net loss (offset)');expect(cashTrace.node.label).toContain('FCF deficit (offset)');
+  expect(incomeTrace.link.value).toEqual([400,20,420]);expect(incomeTrace.link.target).toEqual([0,0,3]);
+  expect(cashTrace.link.value).toEqual([15,5,20]);expect(cashTrace.link.source).toEqual([0,0,3]);
+  await income.locator('summary').click();await cash.locator('summary').click();
+  await expect(income.locator('table')).toContainText('-20000000000.00');await expect(cash.locator('table')).toContainText('-15000000000.00');
+});
+
+test('Company diagrams withhold unavailable or stale facts without substituting another annual period',async ({page})=>{
+  await mockCompanies(page,{missingRevenue:true,missingCapex:true,late:true});
+  await openView(page,'companies','Company research');
+  for(const panel of [page.locator('[data-company-flow="income"]'),page.locator('[data-company-flow="cash"]')]){
+    await expect(panel).toContainText('Diagram unavailable');await expect(panel.locator('.sankey-link')).toHaveCount(0);
+  }
+  await page.getByRole('combobox',{name:'Company',exact:true}).selectOption('AMD');
+  await expect(page.locator('section[aria-labelledby="company-flow-heading"]')).toContainText('Company financial diagrams are withheld');
+  await expect(page.locator('[data-company-flow]')).toHaveCount(0);
 });

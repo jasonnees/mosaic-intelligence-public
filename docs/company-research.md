@@ -126,3 +126,33 @@ Focused Company Research preview tests passed 12/12 in desktop/mobile using
 an isolated Chromium 158 executable (the locked Playwright CDN download was
 not accessible in the local executor). CI must still pass with its pinned
 browser version; the local preview test is not production browser evidence.
+
+## Visualization release 3: accounting bridges
+
+The company view now includes two independently withheld Sankeys from the latest
+verified annual fiscal period only. Revenue and net income are reported SEC
+facts; their difference (net reduction) is explicitly calculated, **not** a
+reported expense line. It combines every intervening cost, expense, tax,
+nonoperating item and other adjustment. The separate operating cash flow minus
+tagged cash capex = FCF proxy diagram uses the existing same-filing identity.
+No cost-of-revenue, operating income, tax, financing or investing component is
+invented when it is not present. Negative terms run in reverse as accounting
+offsets or uses; neither an income loss nor an FCF deficit is a source of cash.
+Both identities reconcile in safe integer cents before magnitudes are converted
+to USD billions for Plotly, with original signed USD, fiscal dates, exact tag,
+filing accession and filing-source URL available as tables and local CSVs. Zero
+terms are retained in tables; no zero-width bands are rendered.
+
+No new feed, request, credential or vendor data is added. The diagrams require
+the existing verified SEC Company Facts schema/generation/address, an unexpired
+live/scheduled release no more than 36 hours old, an annual fiscal end within
+460 days, both reported terms and exact reconciliation. They do not substitute
+an older period; other historical functionality remains unchanged. Source
+qualification: SEC's [August 2021 open-data announcement](https://www.sec.gov/newsroom/press-releases/2021-159)
+explicitly describes these free APIs for developers and third-party services,
+and the [API documentation](https://www.sec.gov/search-filings/edgar-application-programming-interfaces)
+confirms no authentication or key is required (consulted December 31, 2026).
+Only numeric filing facts and provenance are presented; raw filings, logos,
+third-party charts, narrative and licensed market data are not redistributed.
+The parent SEC annual ledger must pass its source/schema/freshness checks and
+current-main CI before any publication; this is not a new company data provider.

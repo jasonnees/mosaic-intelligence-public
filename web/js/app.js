@@ -1521,7 +1521,7 @@ async function companyResearchView(){
     if(reading.status==='fresh'&&Number.isFinite(reading.value)&&reading.observed_at)
       macro.push({label:id==='CPIAUCSL'?'U.S. headline CPI (12-month change)':label,value:reading.value,date:String(reading.observed_at).slice(0,10),unit:item.unit});
   }
-  return renderCompanyResearch(data,{intro,notice,metric,table,plot,esc,fmt,macro,expired:expiry(catalog)});
+  return renderCompanyResearch(data,{intro,notice,metric,table,plot,download,esc,fmt,macro,sourceMode:catalog.mode,expires:catalog.expires,expired:expiry(catalog)});
 }
 function resetFields(){
   const first=resetInputs.stage==='first';
