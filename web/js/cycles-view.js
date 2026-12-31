@@ -1,4 +1,5 @@
 import {assets, calendars, markers, panicStudy, returnStudy} from './benner.js';
+import {cycleMatrix,differenceBand,horizons,matrixRows} from './cycle-matrix.js';
 
 const select=(id,label,entries,selected)=>`<label class="field">${label}
   <select id="${id}">${Object.entries(entries).map(([key,value])=>
@@ -44,6 +45,7 @@ export function bennerPanel(){
       ${select('cycle-years','Years after each date',{1:'1 year',5:'5 years',10:'10 years'},'5')}
     </div>
     <div id="cycle-performance"></div>
+    <div id="cycle-matrix"></div>
     <details><summary>How the return comparison works</summary>
       <p>We compound inflation-adjusted returns starting the next January, annualize each complete period and average those rates equally. The overall average includes every possible start, including marked dates. We compare every other shift of the same calendar with equally many complete periods.</p>
       <p>Periods can overlap. The small samples and many possible comparisons make the results descriptive. This exercise does not measure iron price accuracy or provide trading signals.</p>
@@ -86,6 +88,25 @@ function performance(data,calendar,asset,horizon,pct){
       <div class="cycle-track" aria-hidden="true"><i class="${rate<0?'loss':'gain'}" style="width:${Math.abs(rate)/max*50}%"></i></div><b role="cell">${pct(rate)}</b></div>`).join('')}</div>`;
 }
 
+function matrixPanel(data,asset,{esc,download}){
+  const cells=cycleMatrix(data,asset);
+  const label='Average real annualized return after marked dates minus all complete periods (percentage points)';
+  const signed=n=>Math.abs(n)<.005?'0.00':(n>0?'+':'')+n.toFixed(2);
+  const fmt=n=>n.toFixed(2)+'%';
+  const available=cells.some(r=>r.status==='available');
+  if(!available)return '<h3>Compare the three calendars</h3><p class="notice">Complete historical periods are unavailable for this matrix.</p>';
+  const first=cells.find(r=>r.status==='available');
+  const cell=r=>r?.status==='available'
+    ? `<td class="cycle-matrix-cell ${differenceBand(r.difference)}"><strong>${signed(r.difference)} pp</strong><small>n=${r.marked}</small><span class="cycle-matrix-detail">Marked ${fmt(r.mean)} · all ${fmt(r.baseline)} · ${r.windows} windows</span></td>`
+    : '<td class="cycle-matrix-cell unavailable">Unavailable</td>';
+  const rows=Object.entries(calendars).map(([kind,c])=>`<tr><th scope="row">${esc(c.name)}</th>${horizons.map(h=>cell(cells.find(r=>r.kind===kind&&r.horizon===h))).join('')}</tr>`).join('');
+  return `<h3>Compare the three calendars</h3>
+    <p class="caption">${esc(assets[asset])} · ${first.first}–${first.last} · ${label}. Each cell uses the same calculation as the selected calendar above. Blue indicates a higher average, rose a lower average; the number and n (marked periods) are the evidence.</p>
+    <div class="table-wrap"><table class="cycle-heatmap" aria-label="${label}"><thead><tr><th scope="col">Calendar</th>${horizons.map(h=>`<th scope="col">${h}-year</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="caption">Periods may overlap and marked samples are small. These are revised historical comparisons, not out-of-sample probability estimates, statistical significance or trading signals. All-period baselines include marked dates.</p>
+    <div class="download-row">${download('Download calendar comparison',matrixRows(cells),'benner-calendar-comparison.csv')}</div>`;
+}
+
 const labels={crisisJST:'Banking crisis indicator',tloans:'Private sector loans',thh:'Household loans',tbus:'Business loans',tmort:'Mortgage loans',
   hpnom:'House prices',eq_tr:'Equity total returns',housing_tr:'Housing total returns',bond_tr:'Government bond returns',cpi:'Consumer prices'};
 const groups={credit:['crisisJST','tloans','tmort','thh','tbus'],returns:['hpnom','eq_tr','housing_tr','bond_tr','cpi']};
@@ -102,7 +123,7 @@ export function coveragePanel(audit){
 }
 
 // Update only the related output, preserving keyboard focus and open disclosures.
-export function bindCycles(root,audit,data,{esc,pct}){
+export function bindCycles(root,audit,data,{esc,pct,download}){
   const el=id=>root.querySelector('#'+id);
   const bind=(ids,render)=>{
     const update=()=>render(...ids.map(id=>el(id).value));
@@ -112,6 +133,7 @@ export function bindCycles(root,audit,data,{esc,pct}){
   bind(['panic-window','panic-scope'],(w,s)=>{el('panic-result').innerHTML=panicResult(Number(w),s==='all');});
   bind(['cycle-calendar','cycle-asset','cycle-years'],(c,a,y)=>{
     el('cycle-performance').innerHTML=performance(data,c,a,Number(y),pct);
+    el('cycle-matrix').innerHTML=matrixPanel(data,a,{esc,download});
   });
   if(audit)bind(['cycle-topic'],topic=>{
     const rows=audit.coverage_by_variable.filter(v=>topic==='all'||groups[topic].includes(v.variable))
