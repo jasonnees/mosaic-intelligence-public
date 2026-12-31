@@ -1,0 +1,59 @@
+name: SEC source qualification (one-off, unpublished)
+on:
+  push:
+    branches: [qualification/sec-source-20261231t1511z]
+permissions:
+  contents: read
+concurrency:
+  group: sec-source-20261231t1511z
+  cancel-in-progress: false
+jobs:
+  qualify:
+    # Precreate the unique branch at the exact candidate (no workflow), then
+    # advance it once nonforce. This guard excludes creation, deletion, forced
+    # pushes, later pushes/removal and reruns. Replace BOTH occurrences of the
+    # deliberately invalid parent placeholder only after source review.
+    if: github.repository == 'jasonnees/mosaic-intelligence-public' && github.ref == 'refs/heads/qualification/sec-source-20261231t1511z' && github.event_name == 'push' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '91292194f00a68b039f0a6fe51fb7ec7262dde89' && github.event.after == github.sha && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      # Exact checkout@v4 revision observed in verified deployment 52983415511.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify isolated, exact reviewed source parent and preflight-only diff
+        env:
+          # REPLACE with the exact reviewed redirect-hardened #176 head before
+          # creating the qualification commit and advancing its new branch ref. The
+          # placeholder is deliberately ineligible to run.
+          EXPECTED_SEC_SHA: 91292194f00a68b039f0a6fe51fb7ec7262dde89
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == 'jasonnees/mosaic-intelligence-public' ]]
+          [[ "$GITHUB_REF" == 'refs/heads/qualification/sec-source-20261231t1511z' ]]
+          [[ "$GITHUB_EVENT_NAME" == 'push' && "$GITHUB_RUN_ATTEMPT" == '1' ]]
+          [[ "$EXPECTED_SEC_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD^)" == "$EXPECTED_SEC_SHA" ]]
+          [[ "$(git rev-list --parents -n 1 HEAD | wc -w)" == '2' ]]
+          diff -u <(printf '%s\n' '.github/workflows/sec-qualification-once.yml' 'scripts/qualify-sec-source-once.mjs' 'scripts/qualify-sec-source-once.py') <(git diff --name-only "$EXPECTED_SEC_SHA" HEAD | LC_ALL=C sort)
+      - name: Run existing deterministic bridge and browser-schema unit tests (no live source)
+        run: |
+          set -euo pipefail
+          node --check scripts/qualify-sec-source-once.mjs
+          python3 -I -B - <<'PY'
+          from pathlib import Path
+          path = Path('scripts/qualify-sec-source-once.py')
+          compile(path.read_text(), str(path), 'exec')
+          PY
+          node --test tests/company-flows.test.mjs tests/company-research-view.test.mjs
+      - name: Acquire and qualify SEC data once (no publish, no raw artifacts)
+        env:
+          SEC_EDGAR_USER_AGENT: ${{ secrets.SEC_EDGAR_USER_AGENT }}
+        run: |
+          set -euo pipefail
+          set +x
+          # The guarded client retains its stricter 150-second source budget.
+          timeout 210s python3 -I -B scripts/qualify-sec-source-once.py
