@@ -1,4 +1,5 @@
 import {bennerPanel, coveragePanel, bindCycles} from './cycles-view.js';
+import {flowAtlas,sankeyTrace} from './flow-atlas.js';
 import {visitHistory,changesSince,historicalPosition} from './visit.js';
 import {research} from './research.js';
 import {labs} from './labs.js';
@@ -48,7 +49,7 @@ const cache=new Map();let catalog,task=0,plots=[],downloads=new Map(),rendering=
 let activeView=null,refreshing=false,addressedSeen=false;
 const retryBudget=new ReleaseRetryBudget();
 const aliases={'Overview':'overview','CPI & components':'cpi','GDP & components':'gdp','Market history':'history','Portfolio Stress Lab':'portfolio','Portfolio implications':'portfolio','Data catalog':'catalog','Equity risk':'equity','Recession & growth risk':'growth','Inflation risk':'inflation','Interest-rate risk':'rates','Credit stress':'credit','Housing conditions':'housing'};
-const names={overview:'Overview',equity:'Equity risk',valuation:'Corporate valuation',stocks:'Listed-stock valuation',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',household:'Household financial stress',sovereign:'Global sovereign debt',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',boomer:'Boomer cycle (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',income:'Retirement Income Stress Lab',lookalikes:'Historical Lookalikes',regimes:'Economic Regime Explorer',fiscal:'Debt & diversification',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
+const names={overview:'Overview',equity:'Equity risk',valuation:'Corporate valuation',stocks:'Listed-stock valuation',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',household:'Household financial stress',sovereign:'Global sovereign debt',macro:'Global Macro Watch',flows:'Flow atlas',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',boomer:'Boomer cycle (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',income:'Retirement Income Stress Lab',lookalikes:'Historical Lookalikes',regimes:'Economic Regime Explorer',fiscal:'Debt & diversification',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
 const initialRoute=readRoute(location.search,names,aliases);
 const state={...initialRoute,spotlight:null,filter:'All',search:'',details:false,
   pre:false,months:12,macroRecent:true,cpiApproximate:true,cpiSeries:['Headline CPI','Core CPI','Shelter','Energy'],
@@ -134,7 +135,7 @@ function table(rows,{heat=false,markEstimates=false}={}){
 }
 function historyAxis(){if(!state.years)return {autorange:true};const end=new Date(),start=new Date(end);start.setUTCFullYear(start.getUTCFullYear()-state.years);return {type:'date',autorange:false,range:[start.toISOString(),end.toISOString()]};}
 function plot(traces,layout={},small=false,respectHistory=true,ariaLabel=null,referenceRateId=null){if(respectHistory&&!['history','portfolio','compare','income','regimes','lookalikes','fiscal','method','health'].includes(state.view)&&(layout.xaxis?.autorange!==true||(state.view==='macro'&&layout.xaxis?.type==='date')))layout={...layout,xaxis:{...layout.xaxis,...historyAxis()}};const id=`chart-${plots.length}`;plots.push({id,traces,layout,referenceRateId});return `<div id="${id}" class="chart${small?' small':''}" role="img" aria-label="${esc(ariaLabel||layout.title?.text||layout.title||'Interactive data chart')}"></div>`;}
-async function mountPlot(p){const el=document.getElementById(p.id);if(!el||el.dataset.plotReady||el.closest('details:not([open])'))return;el.dataset.plotReady='true';await Plotly.newPlot(p.id,p.traces,{autosize:true,height:350,showlegend:false,paper_bgcolor:'#ffffff',plot_bgcolor:'#ffffff',font:{family:'-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif',size:12,color:'#5c7085'},margin:{t:18,r:18,b:45,l:65},hovermode:'x unified',...p.layout,xaxis:{gridcolor:'#edf1f5',zerolinecolor:'#d6dfe8',automargin:true,...p.layout.xaxis},yaxis:{gridcolor:'#e9eff4',zerolinecolor:'#cbd9e5',automargin:true,...p.layout.yaxis}},{responsive:true,displaylogo:false,modeBarButtonsToRemove:['lasso2d','select2d',...(referenceRateRights(p.referenceRateId)?['toImage']:[])],toImageButtonOptions:{format:'png',filename:'mosaic-income-chart',scale:2}});}
+async function mountPlot(p){const el=document.getElementById(p.id);if(!el||el.dataset.plotReady||el.closest('details:not([open])'))return;el.dataset.plotReady='true';await Plotly.newPlot(p.id,p.traces,{autosize:true,height:350,showlegend:false,paper_bgcolor:'#ffffff',plot_bgcolor:'#ffffff',font:{family:'-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif',size:12,color:'#40596e'},hoverlabel:{bgcolor:'#172f4b',bordercolor:'#172f4b',font:{color:'#ffffff',size:12}},margin:{t:18,r:18,b:45,l:65},hovermode:'x unified',...p.layout,xaxis:{gridcolor:'#edf1f5',zerolinecolor:'#d6dfe8',automargin:true,...p.layout.xaxis},yaxis:{gridcolor:'#e9eff4',zerolinecolor:'#cbd9e5',automargin:true,...p.layout.yaxis}},{responsive:true,displaylogo:false,modeBarButtonsToRemove:['lasso2d','select2d',...(referenceRateRights(p.referenceRateId)?['toImage']:[])],toImageButtonOptions:{format:'png',filename:'mosaic-income-chart',scale:2}});}
 function line(points,key,label,color=palette[0],extra={}){return {x:points.map(p=>p.date??p.year),y:points.map(p=>p[key]),name:label,type:'scatter',mode:'lines',connectgaps:false,line:{color,width:2.5},...extra};}
 function estimateText(row,key){return (row?.['Unofficial estimate']||'').split('; ').includes(key)?'Unofficial estimate · approximated October 2025 index':'';}
 function cpiLine(points,key,color){return line(points,key,key,color,{mode:'lines+markers',marker:{color,size:points.map(r=>estimateText(r,key)?8:0),symbol:'diamond'},text:points.map(r=>estimateText(r,key)),hovertemplate:'%{x|%b %Y}<br>%{y:.2f}%<br>%{text}<extra>%{fullData.name}</extra>'});}
@@ -160,12 +161,12 @@ function nav(){
   const openGroups=new Set([...$('#navigation').querySelectorAll('.nav-group[open]')].map(g=>g.dataset.group));
   const group=(title,views)=>'<details class="nav-group" data-group="'+esc(title)+'" '+(views.includes(state.view)||openGroups.has(title)?'open':'')+'><summary>'+esc(title)+'</summary>'+views.map(v=>link(v,'','nav-subitem')).join('')+'</details>';
   if(navigationView!==state.view){
-    $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('sovereign','¤')+link('health','◉')+link('catalog','▤')+group('Risk areas',['equity','valuation','stocks','growth','inflation','rates','credit','housing','household'])+group('Explore history',['cpi','gdp','jst','cycles','boomer','history','lookalikes','regimes','fiscal'])+group('Portfolio tools',['portfolio','compare','income'])+group('Reference',['method']);
+    $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('flows','⇄')+link('sovereign','¤')+link('health','◉')+link('catalog','▤')+group('Risk areas',['equity','valuation','stocks','growth','inflation','rates','credit','housing','household'])+group('Explore history',['cpi','gdp','jst','cycles','boomer','history','lookalikes','regimes','fiscal'])+group('Portfolio tools',['portfolio','compare','income'])+group('Reference',['method']);
     navigationView=state.view;
   }
   $('#breadcrumb').hidden=state.view==='overview';
   $('#breadcrumb').textContent='Mosaic Income / '+(names[state.view]||'Overview');
-  $('#history-control').hidden=['stocks','history','portfolio','compare','income','regimes','lookalikes','fiscal','method','health','jst','cycles','boomer'].includes(state.view);
+  $('#history-control').hidden=['stocks','history','portfolio','compare','income','regimes','lookalikes','fiscal','method','health','jst','cycles','boomer','flows'].includes(state.view);
   $('#history').value=String(state.years);
   document.title=(names[state.view]||'Overview')+' · Mosaic Income';
 }
@@ -617,7 +618,7 @@ async function riskView(){
   if(unresolvedLink)html+=notice('The linked indicator is not available in this view. Select another indicator below.');
   const alerts=indicatorAlerts(isOverview?catalog.indicators:all);
   html+=alerts.summary;
-  if(isOverview)html+=await overviewBrief()+await visitBrief()+'<h2>Across the economy</h2>'+await overviewCards();
+  if(isOverview)html+=await overviewBrief()+await visitBrief()+'<h2>Across the economy</h2>'+await overviewCards()+flowAtlasCallout();
   if(domain)html+=riskInsight(all)+referenceRateNotices(all.map(i=>i.series_id))+await domainMetrics(all);
   if(domain)html+=notice(domain[2],true);
   if(state.view==='housing')html+='<p><a href="?view=household">Explore outstanding adjustable-rate mortgages, new originations and payment resets</a></p>';
@@ -1196,6 +1197,43 @@ async function realDollarPanel(healthOnly=false){
   }catch(e){rethrowViewError(e);return heading+notice('Official real dollar history unavailable or belongs to another release.')+attribution+'</section>';}
 }
 
+function flowAtlasCallout(){
+  return '<section class="panel flow-callout"><div><h2>Follow the money</h2><p>Explore capital flows, U.S. trade, and foreign Treasury holdings through proportional diagrams.</p></div><a class="flow-link" href="?view=flows">Open the flow atlas <span aria-hidden="true">→</span></a></section>';
+}
+
+async function flowAtlasView(){
+  let html=intro('FINANCIAL CONNECTIONS','Flow atlas','Follow cross-border economic activity and see how foreign holdings are distributed. Band width represents the reported dollar amount.');
+  let payload;
+  try{payload=await load('macro-watch');}
+  catch(e){rethrowViewError(e);return html+notice('The Macro Watch snapshot could not be verified. Check for an update and try again.');}
+  const atlas=flowAtlas(payload,catalog);
+  const panels=[
+    ['tic','Cross-border capital flows','Treasury TIC net private and official portfolio flows'],
+    ['trade','U.S. trade with the world','BEA imports and exports of goods and services'],
+    ['holdings','Who holds U.S. Treasuries abroad?','Treasury TIC Table 5 month-end holdings'],
+  ];
+  const unavailable=panels.filter(([id])=>!atlas[id]);
+  if(unavailable.length)html+=notice('Unavailable, out-of-date or unreconciled: '+unavailable.map(([,title])=>title).join('; ')+'. These exhibits are withheld rather than estimated.');
+  html+='<div class="flow-atlas-grid">';
+  for(const [id,title,source] of panels){
+    const model=atlas[id];
+    if(!model){html+='<section class="panel flow-panel" data-flow="'+id+'"><h2>'+esc(title)+'</h2>'+empty('No verified current diagram is available.')+'<p class="caption">'+esc(source)+'</p></section>';continue;}
+    const dateLabel=id==='holdings'?date(model.period):month(model.period);
+    const rows=model.rows.map(([measure,value])=>({Measure:measure,'Amount ($ billions)':fmt(value,3)}));
+    const exportRows=model.rows.map(([measure,value])=>({Measure:measure,'Amount ($ billions)':value,Observation:model.period,Source:model.sources.map(s=>s.label+' '+s.url).join('; '),Retrieved:catalog.generated}));
+    const chart=model.links.length?'<div class="flow-chart-scroll" role="region" aria-label="'+esc(title+' diagram; scroll horizontally if needed')+'" tabindex="0">'+
+      plot([sankeyTrace(model,esc)],{height:id==='holdings'?420:300,margin:{l:24,r:24,t:16,b:16},hovermode:'closest',font:{family:'-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif',size:13,color:'#213348'},xaxis:{visible:false},yaxis:{visible:false}},false,false,title+' · '+model.kind+' · '+dateLabel)+
+      '</div>':empty('All reported components are zero for this period.');
+    html+='<section class="panel flow-panel" data-flow="'+id+'">'+
+      '<div class="flow-panel-heading"><div><p class="flow-meta">'+esc(model.kind)+' · '+esc(dateLabel)+'</p><h2>'+esc(title)+'</h2><p class="caption">'+esc(model.subtitle)+'</p></div>'+
+      '<div class="flow-stat"><span>'+esc(model.summary.label)+'</span><strong>$'+fmt(model.summary.value,model.summary.value>=100?1:3)+'B</strong></div></div>'+
+      chart+'<p class="caption flow-note">'+esc(model.note)+'</p>'+
+      '<details class="flow-data"><summary>View values and export data</summary>'+table(rows)+'<div class="download-row">'+download('Download diagram data',exportRows,'mosaic-'+id+'-flow.csv')+'</div></details>'+
+      '<p class="caption flow-source">Source: '+model.sources.map(s=>'<a href="'+esc(s.url)+'" target="_blank" rel="noopener noreferrer">'+esc(s.label)+'</a>').join(' · ')+' · Snapshot retrieved '+esc(date(catalog.generated))+'.</p></section>';
+  }
+  return html+'</div><p class="caption">The diagrams use the latest verified observation for each source; periods may differ across exhibits. Values may be revised. <a href="?view=macro">See source freshness and the historical charts in Global Macro Watch.</a></p>';
+}
+
 async function macroWatchView(){
   let data;
   try{data=await load('macro-watch');}catch(e){rethrowViewError(e);return intro('GLOBAL CONDITIONS','Global Macro Watch','Monitor currency pressure, maritime disruption, and global temperature anomalies with source dates and freshness shown for every feed.')+portwatchNotice()+notice(e instanceof ReleaseMismatch?e.message:'The macro-watch snapshot could not be loaded. Check the data refresh and try again.')+(e instanceof ReleaseMismatch?'<button id="retry">Try again</button>':'');}
@@ -1283,6 +1321,7 @@ async function macroWatchView(){
     html+='<h3>'+ (holdingsCurrent?'Foreign holdings over the published history':'Historical foreign holdings (not a current reading)')+'</h3><p class="caption">Table 5 is a rolling recent history; figures are revised by Treasury. The official subtotal is included in total holdings.</p>'+keysHtml(['All foreign holdings','Foreign official'],['#315e8e','#5995b0'])+plot([line(holdingsPoints.map(p=>({date:p.date,value:p.grand_total_billions/1000})),'value','All foreign holdings','#315e8e'),line(holdingsPoints.map(p=>({date:p.date,value:p.foreign_official_billions/1000})),'value','Foreign official','#5995b0')],{xaxis:{autorange:true,type:'date',automargin:true},yaxis:{title:{text:'Trillions of U.S. dollars'},automargin:true}},false,false);
   }
   html+='<p class="caption"><a href="https://home.treasury.gov/data/treasury-international-capital-tic-system-home-page/tic-securities-b">Source: U.S. Treasury TIC securities data</a> · <a href="https://ticdata.treasury.gov/resource-center/data-chart-center/tic/Documents/slt_table5.txt">Download Table 5</a></p></section>';
+  html+=flowAtlasCallout();
   html+='<details class="panel macro-us-context"><summary><strong>U.S. debt, auction, capital-flow, and trade context</strong></summary>';
   const debtPoints=data.series?.sovereign_debt||[],debtLatest=[...data.series?.sovereign_debt||[]].reverse().find(p=>Number.isFinite(p.total_public_debt));
   if(debtPoints.length)html+=`<section class="panel"><h2>${debtLatest?'U.S. federal debt is $'+fmt(debtLatest.total_public_debt/1e12,2)+' trillion':'U.S. federal debt · reading unavailable'}</h2><p class="caption">Daily debt outstanding and recent marketable-security auction results from Treasury. Auction yields and bid-to-cover ratios are context, not calibrated stress alerts; this remains a U.S.-only panel.</p>${plot([line(debtPoints.map(p=>({date:p.date,value:p.total_public_debt/1e12})),'value','Total federal debt','#315e8e',{mode:'lines+text',text:debtPoints.map((p,n)=>n===debtPoints.length-1?' Total debt':''),textposition:'middle right'}),line(debtPoints.map(p=>({date:p.date,value:p.debt_held_by_public/1e12})),'value','Debt held by public','#5995b0',{mode:'lines+text',text:debtPoints.map((p,n)=>n===debtPoints.length-1?' Held by public':''),textposition:'middle right'})],{xaxis:{autorange:true,type:'date',automargin:true},yaxis:{title:{text:'Trillions of U.S. dollars'},automargin:true}})}</section>`;
@@ -1567,7 +1606,7 @@ async function render(editedField=null){
   rendering=true;
   const current=++task;activeView={task:current,epoch:refreshEpoch,catalog};plots=[];downloads=new Map();
   try{
-    let html=['regimes','fiscal','lookalikes'].includes(state.view)?await studies.view(catalog):state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='cycles'?await cyclesView():state.view==='boomer'?await boomerView():state.view==='health'?await healthView():state.view==='sovereign'?await sovereignView():state.view==='valuation'?await valuationView():state.view==='stocks'?await stockValuationView():state.view==='household'?await householdView():state.view==='macro'?await macroWatchView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():state.view==='income'?lab.incomeView(await load('portfolio')):['cpi','gdp'].includes(state.view)?await macroView():await riskView();
+    let html=['regimes','fiscal','lookalikes'].includes(state.view)?await studies.view(catalog):state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='cycles'?await cyclesView():state.view==='boomer'?await boomerView():state.view==='health'?await healthView():state.view==='sovereign'?await sovereignView():state.view==='valuation'?await valuationView():state.view==='stocks'?await stockValuationView():state.view==='household'?await householdView():state.view==='macro'?await macroWatchView():state.view==='flows'?await flowAtlasView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():state.view==='income'?lab.incomeView(await load('portfolio')):['cpi','gdp'].includes(state.view)?await macroView():await riskView();
     if(current!==task)return;
     if(state.view==='income'){
       lab.mountIncome($('#content'),html,editedField);
