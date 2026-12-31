@@ -13,6 +13,7 @@ import {assessPublication} from './ecb-calendar.js';
 import {protectPortwatchSnapshot,PORTWATCH_DATASET,PORTWATCH_TERMS,PORTWATCH_REASON} from './portwatch-hold.js';
 import {figures} from './market-figures.js';
 import {householdBudget,mortgageReset, contextMetricStatus, publicationCoverageLabel, datedHouseholdCoverage} from './household.js';
+import {sovereignMap,sovereignMapRows,SOVEREIGN_REGIONS,SOVEREIGN_BANDS} from './sovereign-map.js';
 import {JST_SHA256, verifiedJstAudit} from './jst-audit.js';
 import {ReleaseMismatch, ViewSuperseded, ReleaseRetryBudget, RELEASE_RETRY_DELAY_MS, assertViewCurrent, settleViewLoads, requireAddressedCatalog, verifySnapshot, fetchSnapshot} from './release-data.js';
 import {readRoute, routeSearch, isPlainLinkClick} from './navigation.js';
@@ -1599,6 +1600,31 @@ async function householdView(){
   return html;
 }
 
+function sovereignMapPanel(data){
+  const model=sovereignMap(data,catalog),rows=sovereignMapRows(model);
+  let html='<section class="panel" data-sovereign-map><h2>Government debt map</h2>'+
+    '<p class="caption">Regional country tiles, not geographic boundaries or relative land areas. The eight economies are a selected BIS series set, not global coverage. Values are consolidated gross core general-government debt as a percentage of GDP.</p>';
+  if(!model.available)html+=notice('No current, comparable country observations are verified. The tiles show missing coverage, not zero debt.');
+  else{
+    if(model.available<model.total)html+=notice('Some countries have no verified current reading for the newest available quarter. They are not colored using an older quarter.',true);
+    html+='<p><strong>'+model.available+' of '+model.total+' selected economies · quarter ending '+esc(model.date)+'</strong></p>';
+    if(model.available<2)html+='<p class="caption">Only one country has a verified latest-quarter reading; a cross-country comparison is not available.</p>';
+  }
+  html+='<div class="sovereign-map-regions" aria-label="Schematic regional country tiles, debt as percentage of GDP">'+SOVEREIGN_REGIONS.map(region=>
+    '<section class="sovereign-map-region"><h3>'+esc(region.name)+'</h3><ul class="sovereign-map-countries">'+
+    model.tiles.filter(row=>row.region===region.name).map(row=>
+      '<li class="sovereign-map-tile debt-band-'+row.band+'" data-country="'+row.code+'" data-band="'+row.band+'">'+
+      '<span class="sovereign-map-code">'+row.code+'</span><span class="sovereign-map-country">'+esc(row.name)+'</span>'+
+      '<strong class="sovereign-map-value">'+(row.value===null?'Not comparable':esc(String(row.value))+'%')+'</strong>'+
+      (row.value===null?'<span class="sovereign-map-status">'+esc(row.status)+'</span>':'')+'</li>').join('')+'</ul></section>').join('')+'</div>';
+  html+='<ul class="sovereign-map-legend" aria-label="Debt to GDP bands">'+SOVEREIGN_BANDS.map(b=>
+    '<li><span aria-hidden="true" class="debt-band-'+b.id+'"></span>'+esc(b.label)+'</li>').join('')+'</ul>'+
+    '<p class="caption">Darker blue means a larger published ratio, not a risk grade or forecast. Unequal latest quarters, stale data and unverified observations are withheld. History changes the time-series chart, not this comparison.</p>'+
+    '<details><summary>View selected country values, periods and sources</summary>'+
+    table(rows)+'<div class="download-row">'+download('Export sovereign debt map values',rows,'sovereign-debt-map.csv')+'</div></details>';
+  return html+'<p class="caption">Source: <a href="https://data.bis.org/topics/TOTAL_CREDIT" target="_blank" rel="noopener noreferrer">Bank for International Settlements (BIS), Credit to the non-financial sector, WS_TC 2.0</a> · <a href="https://data.bis.org/help/legal" target="_blank" rel="noopener noreferrer">Statistical reuse terms</a>. No BIS endorsement implied. Country coverage/proxies differ; ratios do not establish borrowing needs or default probabilities.</p></section>';
+}
+
 async function sovereignView(){
   let data;
   let html=intro('SOVEREIGN CONDITIONS','Global sovereign debt','Compare general-government core debt relative to GDP using a consistent BIS definition.');
@@ -1609,6 +1635,7 @@ async function sovereignView(){
   // Do not compare asynchronous quarter observations as if they were contemporaneous.
   const dates=new Set(current.map(m=>m.latest_observation));
   html+=answerPanel(current.length&&dates.size===1?current.length+' of '+data.metrics.length+' economies have current, same-quarter BIS debt readings. Debt ratios do not measure immediate refinancing needs.':'Coverage is incomplete or dates differ. Compare each economy on its own observation date.',dates.size===1?[...dates][0]:'');
+  html+=sovereignMapPanel(data);
   html+='<div class="metrics">'+data.metrics.map(m=>contextTile(m,data)).join('')+'</div>';
   if(data.metrics.length===8&&data.metrics.every(m=>!m.points.length)){
     const archive={US:115.4,JP:191.7,GB:102.7,DE:63.3,FR:118.9,CA:101.9,CN:101.7,AU:51.7};
