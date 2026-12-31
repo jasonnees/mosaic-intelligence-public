@@ -52,9 +52,22 @@ export function bennerPanel(){
   </section>`;
 }
 
+function panicTimeline(r,radius){
+  const years=Array.from({length:37},(_,i)=>1877+i);
+  const row=(name,cell)=>`<div class="panic-track"><span>${name}</span><div>${years.map(y=>`<i class="${cell(y)}" title="${y}"></i>`).join('')}</div></div>`;
+  const calls=r.pairs.map(p=>p.call);
+  const hits=r.pairs.map(p=>p.event).filter(Number.isInteger);
+  return `<div class="panic-timeline" role="img" aria-label="1877 to 1913. Published call ${calls[0]}, Mosaic extension ${calls[1]}. Observed panics: ${r.events.join(', ')}. Matched years: ${hits.join(', ')||'none'}">
+    ${row('Call window',y=>calls.includes(y)?'call':calls.some(c=>Math.abs(c-y)<=radius)?'window':'')}
+    ${row('Panics',y=>hits.includes(y)?'matched':r.events.includes(y)?'observed':'')}
+    <div class="panic-axis"><span>1877</span><span>1889</span><span>1901</span><span>1913</span></div>
+    </div><p class="caption">Each column spans one year. Dark ticks mark calls, shading marks the timing window, and diamonds show matched panics. Circles show missed panics.</p>`;
+}
+
 function panicResult(radius,regional){
   const r=panicStudy(radius,regional);
   return `<div class="cycle-answer"><strong>${r.hits} of ${r.pairs.length} dates matched</strong> · ${r.falseAlarms} false alarm${r.falseAlarms===1?'':'s'} · ${r.missed.length} missed</div>
+    ${panicTimeline(r,radius)}
     <div class="panic-pairs">${r.pairs.map(({call,event,regional})=>`<div>
       <span>${call} · ${call===1891?'Published forecast':'Mosaic extension'}</span>
       <strong>${event?`${event} · ${regional?'Regional':'Nationwide'} panic`:'No match'}</strong></div>`).join('')}</div>
