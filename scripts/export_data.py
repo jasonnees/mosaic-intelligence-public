@@ -50,6 +50,7 @@ def export(output, offline=False):
     from commodity_inventory import build_inventory, validate_inventory
     from real_dollar_index import build_real_dollar, validate_real_dollar
     from boomer_cycle import build_boomer_context
+    from treasury_budget import build_budget
     from company_research import build_company_research, validate_company_research
     now = datetime.now(timezone.utc)
     generated = now.isoformat()
@@ -137,6 +138,7 @@ def export(output, offline=False):
                        'method_note': 'Offline preview: live global macro sources were not fetched.'}
     else:
         macro_watch = build_macro_watch(now, batch_ecb=True)
+    macro_watch['treasury_budget'] = build_budget(now, offline=offline)
     write(output / 'macro-watch.json', macro_watch)
     household = household_context(now, offline=offline)
     validate_context(household, HOUSEHOLD_METRICS, datetime.now(timezone.utc), generated)

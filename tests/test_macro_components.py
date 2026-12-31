@@ -114,3 +114,25 @@ def test_cpi_failed_component_does_not_shorten_other_historical_series():
     assert data.frame['CPILFENS'].isna().all()
     assert data.frame['CPIAUCNS'].first_valid_index() == dates[0]
     assert data.errors == ['CPILFENS: source unavailable; no substitute data.']
+
+
+def test_cpi_archive_supports_two_decades_without_extending_a_basket():
+    from macro_components import CPI_WEIGHTS
+    assert set(range(2004, 2026)) <= set(CPI_WEIGHTS)
+    for weights in CPI_WEIGHTS.values():
+        assert set(weights) == set(CPI_GROUPS)
+        assert all(0 < w < 100 for w in weights.values())
+        assert sum(weights.values()) == pytest.approx(100, abs=.004)
+    assert CPI_WEIGHTS[2005]['CPIHOSNS'] == 42.380
+    assert CPI_WEIGHTS[2019]['CPITRNNS'] == 15.738
+    dates = pd.date_range('2004-12-01', '2026-12-01', freq='MS')
+    data = pd.DataFrame({name: 100. for name in ['CPIAUCNS', *CPI_GROUPS]}, index=dates)
+    data.loc['2006-01-01':, 'CPIHOSNS'] = 101.
+    annual = cpi_effects(data, 12)
+    assert annual.index.equals(dates[12:])
+    assert annual.loc['2007':'2026'].shape[0] == 240
+    assert annual.at[pd.Timestamp('2006-01-01'), 'Housing'] == pytest.approx(.42380)
+    assert cpi_effects(data, 1).index.equals(dates[1:])
+    # A missing basket creates a gap instead of borrowing another year's shares.
+    without = {year: w for year, w in CPI_WEIGHTS.items() if year != 2012}
+    assert cpi_effects(data, 12, without).loc['2013'].empty

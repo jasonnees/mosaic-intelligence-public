@@ -23,6 +23,7 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'engine'))
+from treasury_budget import valid_budget
 from boomer_cycle import SOURCE as DFA_SOURCE, FIELDS as DFA_FIELDS, GROUPS as DFA_GROUPS
 from ecb_calendar import assess_publication, FRANKFURT, is_target_day
 from macro_sources import (SOURCE_REGISTRY, assess_domain_health, PORTWATCH_IDS,
@@ -826,6 +827,14 @@ def inspect_bundle(report, scope, read, parallel=False, expected_manifest_sha256
             try:
                 raw = reference_bytes['macro-watch.json']
                 watch = json.loads(raw)
+                if isinstance(watch, dict) and 'treasury_budget' in watch:
+                    budget = watch['treasury_budget']
+                    valid = valid_budget(budget, catalog['generated'])
+                    available = valid and budget['status'] == 'available'
+                    report.add(scope + '.context.treasury_budget',
+                               ('PASS' if available else 'WARN') if valid else 'FAIL',
+                               ('Treasury statement reconciles for month and fiscal year to date' if available
+                                else 'Treasury budget withheld' if valid else 'Invalid Treasury budget evidence'))
                 check_portwatch_hold(report, scope, watch, manifest, offline=catalog.get('mode') == 'offline')
                 matched = (matched and hashlib.sha256(raw).hexdigest() == files['macro-watch.json']
                            and isinstance(watch, dict) and watch.get('generated') == catalog['generated'])

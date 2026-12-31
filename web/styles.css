@@ -290,3 +290,97 @@ main:has(.overview-title) #snapshot-status .notice{clear:both}
   .plan-calendar{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
   .plan-calendar .field:last-child{grid-column:1/-1}
 }
+
+/* Historical calendars and the separate JST study */
+.cycle-warning{font-size:.88rem;color:#664719;background:#fff8e9;border-left:3px solid #c58c39;padding:10px 14px;margin-bottom:18px}
+.benner{border-top:3px solid #326f86}
+.benner h2{font-size:clamp(1.3rem,2.4vw,1.8rem);line-height:1.25}
+.benner p{max-width:82ch}
+.benner-controls,.panic-pairs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.benner-controls.assets{grid-template-columns:1.3fr 1fr 1fr}
+.benner-controls .field,.cycle-coverage .field{min-width:0;font-weight:600}
+.benner-controls select,.cycle-coverage select{font-weight:400}
+.benner .cycle-answer{background:#e8f4f4;color:#174556;border-left:4px solid #247680;max-width:none;padding:15px 18px;margin:18px 0;font-variant-numeric:tabular-nums}
+.panic-pairs{margin-bottom:12px}
+.panic-pairs span,.panic-pairs strong{display:block}
+.panic-pairs span,.cycle-key,.cycle-years:before{font-size:.82rem;color:#4f6579}
+.panic-pairs strong{font-size:1.14rem;color:#1a3958}
+.benner details,.cycle-questions details{border-top:1px solid #dce6ef}
+.benner summary,.cycle-questions summary,.cycle-coverage summary{cursor:pointer;font-weight:600;color:#245a7e;padding:12px 0}
+.benner details:last-child:not([open]) summary{padding-bottom:0}
+.cycle-key,.cycle-line{display:grid;grid-template-columns:1.15fr 2fr 1.3fr 1.2fr;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid #e0e8ef}
+.cycle-line h3{margin:0;font-size:.92rem}
+.cycle-line+p{margin-top:16px}
+.cycle-years{display:flex;flex-wrap:wrap;gap:5px}
+.cycle-years span{font-size:.85rem;background:#eff3f7;border-radius:5px;color:#334e66;padding:4px 8px}
+.cycle-years.printed span{background:#1c435f;color:white}
+.cycle-years.extended span{background:#dff0ef;color:#12535a}
+.cycle-bars,.cycle-questions{margin:12px 0 18px}
+.cycle-bar{display:grid;grid-template-columns:64px 110px 1fr 84px;align-items:center;gap:8px;font-size:.9rem;border-bottom:1px solid #e4ebf1;padding:8px 0;font-variant-numeric:tabular-nums}
+.cycle-bar:first-child{font-size:.8rem;color:#50647b}
+.cycle-bar:first-child b:last-child{grid-column:3/-1}
+.cycle-bar b:last-child{text-align:right}
+.cycle-track{height:20px;position:relative;background:linear-gradient(to right,transparent calc(50% - .5px),#9cb1bd calc(50% - .5px),#9cb1bd calc(50% + .5px),transparent calc(50% + .5px))}
+.cycle-track i{position:absolute;height:14px;top:3px;border-radius:2px}
+.cycle-track .loss{right:50%;background:#ad5360}
+.cycle-track .gain{left:50%;background:#217b80}
+.cycle-questions summary span{display:inline-block;margin-left:6px;font-size:.78rem;background:#edf2f7;color:#4a5e76;padding:3px 8px;border-radius:6px}
+.cycle-coverage select{max-width:350px}
+#cycle-coverage>div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:10px 0;overflow-wrap:anywhere}
+#cycle-coverage progress,#cycle-coverage small{grid-column:1/-1;width:100%;color:#4c6478;accent-color:#227880}
+@media(max-width:1000px){
+  .cycle-key{display:none}
+  .cycle-line{grid-template-columns:1fr;gap:6px}
+  .cycle-years:before{content:attr(aria-label);align-self:center;width:124px}
+  .benner-controls.assets{grid-template-columns:1fr 1fr}
+  .benner-controls.assets label:first-child{grid-column:1/-1}
+}
+@media(max-width:590px){
+  .benner-controls,.benner-controls.assets,.panic-pairs{grid-template-columns:1fr;gap:10px}
+  .cycle-years:before{width:100%}
+  .cycle-bar{grid-template-columns:44px 80px 1fr 55px;font-size:.79rem;gap:4px}
+  .cycle-bar:first-child{font-size:.73rem}
+}
+
+
+/* Financial visualization system: shared chart framing and flow atlas. */
+.flow-callout{display:flex;align-items:center;justify-content:space-between;gap:20px;border-left:4px solid #237e80;background:linear-gradient(115deg,#f5faf9,#fff 75%);padding:22px 24px}
+.flow-callout h2{margin:0 0 4px}
+.flow-callout p{margin:0;color:#536c7a;font-size:.9rem;max-width:52ch}
+.flow-link{display:inline-flex;align-items:center;gap:10px;flex-shrink:0;text-decoration:none;font-weight:650;background:#244e78;color:white;padding:11px 16px;border-radius:7px;font-size:.875rem}
+.flow-link:hover{background:#17324f;color:white}
+.flow-atlas-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:22px;margin-bottom:20px}
+.flow-panel{margin:0;padding:26px;box-shadow:0 4px 18px #21334808}
+.flow-panel-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:22px;margin-bottom:16px}
+.flow-panel-heading h2{font-size:1.55rem;margin:2px 0 5px}
+.flow-panel-heading p{margin:0}
+.flow-meta{color:#596e7d;font-size:.78rem;line-height:1.4;font-weight:600}
+.flow-stat{min-width:145px;max-width:50%;padding:13px 17px;background:#f0f5f9;border-radius:9px;text-align:right;border:1px solid #dce6ed}
+.flow-stat span{display:block;font-size:.78rem;font-weight:600;color:#536d81}
+.flow-stat strong{display:block;font-size:clamp(1.35rem,3vw,2rem);line-height:1.3;letter-spacing:-.04em;font-variant-numeric:tabular-nums;color:#244e78;overflow-wrap:anywhere}
+.flow-chart-scroll{max-width:100%;overflow-x:auto;overflow-y:hidden;border:1px solid #e2e9ef;border-radius:9px;background:#fff;scrollbar-color:#a6b7c6 #f1f5f8}
+.flow-chart-scroll:focus-visible{outline:3px solid #4f8daf;outline-offset:2px}
+.flow-chart-scroll .chart{min-width:580px}
+.flow-note{border-left:3px solid #8caabd;padding-left:12px;margin:14px 0 7px}
+.flow-data{margin-top:15px}
+.flow-data .table-wrap{max-height:340px}
+.flow-source{margin:12px 0 0}
+@media(max-width:800px){
+  .flow-panel{padding:17px}
+  .flow-panel-heading{flex-direction:column;gap:12px}
+  .flow-stat{text-align:left;min-width:0;max-width:100%;width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .flow-stat strong{flex-shrink:0;max-width:55%}
+  .flow-callout{flex-direction:column;align-items:flex-start;padding:18px}
+}
+
+/* The call and event rows share 37 equal calendar-year columns. */
+.panic-timeline{margin:18px 0 8px;--axis:92px;font-size:12px;color:#40596e;font-variant-numeric:tabular-nums}
+.panic-track{display:grid;grid-template-columns:var(--axis) minmax(0,1fr);align-items:center;margin-block:5px}
+.panic-track>div{display:grid;grid-template-columns:repeat(37,minmax(0,1fr));height:23px;align-items:center;background:#f1f5f9;border-radius:4px}
+.panic-track i{display:block;justify-self:center;width:100%;height:100%;border-right:1px solid #fff}
+.panic-track .call{background:#244f78}
+.panic-track .window{background:#a8c9df}
+.panic-track .matched,.panic-track .observed{width:min(76%,13px);height:auto;aspect-ratio:1;border:0;background:#a84325;border-radius:50%}
+.panic-track .matched{background:#116657;border-radius:1px;transform:rotate(45deg)}
+.panic-axis{margin-left:var(--axis);display:flex;justify-content:space-between}
+@media(max-width:500px){.panic-timeline{--axis:76px;font-size:11px}}

@@ -1,3 +1,6 @@
+import {riskReturn,errorRows} from './comparison-charts.js';
+import {bennerPanel, coveragePanel, bindCycles} from './cycles-view.js';
+import {flowAtlas,sankeyTrace,budgetFlow} from './flow-atlas.js';
 import {visitHistory,changesSince,historicalPosition} from './visit.js';
 import {research} from './research.js';
 import {labs} from './labs.js';
@@ -48,7 +51,7 @@ const cache=new Map();let catalog,task=0,plots=[],downloads=new Map(),rendering=
 let activeView=null,refreshing=false,addressedSeen=false;
 const retryBudget=new ReleaseRetryBudget();
 const aliases={'Overview':'overview','CPI & components':'cpi','GDP & components':'gdp','Market history':'history','Portfolio Stress Lab':'portfolio','Portfolio implications':'portfolio','Data catalog':'catalog','Equity risk':'equity','Recession & growth risk':'growth','Inflation risk':'inflation','Interest-rate risk':'rates','Credit stress':'credit','Housing conditions':'housing'};
-const names={overview:'Overview',equity:'Equity risk',valuation:'Corporate valuation',stocks:'Listed-stock valuation',companies:'Company research',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',household:'Household financial stress',sovereign:'Global sovereign debt',macro:'Global Macro Watch',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',boomer:'Boomer cycle (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',income:'Retirement Income Stress Lab',lookalikes:'Historical Lookalikes',regimes:'Economic Regime Explorer',fiscal:'Debt & diversification',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
+const names={overview:'Overview',equity:'Equity risk',valuation:'Corporate valuation',stocks:'Listed-stock valuation',companies:'Company research',growth:'Recession & growth',inflation:'Inflation risk',rates:'Interest rates',credit:'Credit stress',housing:'Housing conditions',household:'Household financial stress',sovereign:'Global sovereign debt',macro:'Global Macro Watch',flows:'Flow atlas',cpi:'CPI & components',gdp:'GDP & components',jst:'JST Macrohistory',cycles:'Cycles & waves (experimental)',boomer:'Boomer cycle (experimental)',history:'Market history',portfolio:'Portfolio Stress Lab',compare:'Allocation comparison',income:'Retirement Income Stress Lab',lookalikes:'Historical Lookalikes',regimes:'Economic Regime Explorer',fiscal:'Debt & diversification',catalog:'Data catalog',health:'Data health',method:'Sources & methodology'};
 const initialRoute=readRoute(location.search,names,aliases);
 const state={...initialRoute,spotlight:null,filter:'All',search:'',details:false,
   pre:false,months:12,macroRecent:true,cpiApproximate:true,cpiSeries:['Headline CPI','Core CPI','Shelter','Energy'],
@@ -134,7 +137,7 @@ function table(rows,{heat=false,markEstimates=false}={}){
 }
 function historyAxis(){if(!state.years)return {autorange:true};const end=new Date(),start=new Date(end);start.setUTCFullYear(start.getUTCFullYear()-state.years);return {type:'date',autorange:false,range:[start.toISOString(),end.toISOString()]};}
 function plot(traces,layout={},small=false,respectHistory=true,ariaLabel=null,referenceRateId=null){if(respectHistory&&!['history','portfolio','compare','income','regimes','lookalikes','fiscal','method','health'].includes(state.view)&&(layout.xaxis?.autorange!==true||(state.view==='macro'&&layout.xaxis?.type==='date')))layout={...layout,xaxis:{...layout.xaxis,...historyAxis()}};const id=`chart-${plots.length}`;plots.push({id,traces,layout,referenceRateId});return `<div id="${id}" class="chart${small?' small':''}" role="img" aria-label="${esc(ariaLabel||layout.title?.text||layout.title||'Interactive data chart')}"></div>`;}
-async function mountPlot(p){const el=document.getElementById(p.id);if(!el||el.dataset.plotReady||el.closest('details:not([open])'))return;el.dataset.plotReady='true';await Plotly.newPlot(p.id,p.traces,{autosize:true,height:350,showlegend:false,paper_bgcolor:'#ffffff',plot_bgcolor:'#ffffff',font:{family:'-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif',size:12,color:'#5c7085'},margin:{t:18,r:18,b:45,l:65},hovermode:'x unified',...p.layout,xaxis:{gridcolor:'#edf1f5',zerolinecolor:'#d6dfe8',automargin:true,...p.layout.xaxis},yaxis:{gridcolor:'#e9eff4',zerolinecolor:'#cbd9e5',automargin:true,...p.layout.yaxis}},{responsive:true,displaylogo:false,modeBarButtonsToRemove:['lasso2d','select2d',...(referenceRateRights(p.referenceRateId)?['toImage']:[])],toImageButtonOptions:{format:'png',filename:'mosaic-income-chart',scale:2}});}
+async function mountPlot(p){const el=document.getElementById(p.id);if(!el||el.dataset.plotReady||el.closest('details:not([open])'))return;el.dataset.plotReady='true';await Plotly.newPlot(p.id,p.traces,{autosize:true,height:350,showlegend:false,paper_bgcolor:'#ffffff',plot_bgcolor:'#ffffff',font:{family:'-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif',size:12,color:'#40596e'},hoverlabel:{bgcolor:'#172f4b',bordercolor:'#172f4b',font:{color:'#ffffff',size:12}},margin:{t:18,r:18,b:45,l:65},hovermode:'x unified',...p.layout,xaxis:{gridcolor:'#edf1f5',zerolinecolor:'#d6dfe8',automargin:true,...p.layout.xaxis},yaxis:{gridcolor:'#e9eff4',zerolinecolor:'#cbd9e5',automargin:true,...p.layout.yaxis}},{responsive:true,displaylogo:false,modeBarButtonsToRemove:['lasso2d','select2d',...(referenceRateRights(p.referenceRateId)?['toImage']:[])],toImageButtonOptions:{format:'png',filename:'mosaic-income-chart',scale:2}});}
 function line(points,key,label,color=palette[0],extra={}){return {x:points.map(p=>p.date??p.year),y:points.map(p=>p[key]),name:label,type:'scatter',mode:'lines',connectgaps:false,line:{color,width:2.5},...extra};}
 function estimateText(row,key){return (row?.['Unofficial estimate']||'').split('; ').includes(key)?'Unofficial estimate · approximated October 2025 index':'';}
 function cpiLine(points,key,color){return line(points,key,key,color,{mode:'lines+markers',marker:{color,size:points.map(r=>estimateText(r,key)?8:0),symbol:'diamond'},text:points.map(r=>estimateText(r,key)),hovertemplate:'%{x|%b %Y}<br>%{y:.2f}%<br>%{text}<extra>%{fullData.name}</extra>'});}
@@ -160,12 +163,12 @@ function nav(){
   const openGroups=new Set([...$('#navigation').querySelectorAll('.nav-group[open]')].map(g=>g.dataset.group));
   const group=(title,views)=>'<details class="nav-group" data-group="'+esc(title)+'" '+(views.includes(state.view)||openGroups.has(title)?'open':'')+'><summary>'+esc(title)+'</summary>'+views.map(v=>link(v,'','nav-subitem')).join('')+'</details>';
   if(navigationView!==state.view){
-    $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('sovereign','¤')+link('health','◉')+link('catalog','▤')+group('Risk areas',['equity','valuation','stocks','companies','growth','inflation','rates','credit','housing','household'])+group('Explore history',['cpi','gdp','jst','cycles','boomer','history','lookalikes','regimes','fiscal'])+group('Portfolio tools',['portfolio','compare','income'])+group('Reference',['method']);
+    $('#navigation').innerHTML=link('overview','◫')+link('macro','◎')+link('flows','⇄')+link('sovereign','¤')+link('health','◉')+link('catalog','▤')+group('Risk areas',['equity','valuation','stocks','companies','growth','inflation','rates','credit','housing','household'])+group('Explore history',['cpi','gdp','jst','cycles','boomer','history','lookalikes','regimes','fiscal'])+group('Portfolio tools',['portfolio','compare','income'])+group('Reference',['method']);
     navigationView=state.view;
   }
   $('#breadcrumb').hidden=state.view==='overview';
   $('#breadcrumb').textContent='Mosaic Income / '+(names[state.view]||'Overview');
-  $('#history-control').hidden=['stocks','companies','history','portfolio','compare','income','regimes','lookalikes','fiscal','method','health','jst','cycles','boomer'].includes(state.view);
+  $('#history-control').hidden=['stocks','companies','history','portfolio','compare','income','regimes','lookalikes','fiscal','method','health','jst','cycles','boomer','flows'].includes(state.view);
   $('#history').value=String(state.years);
   document.title=(names[state.view]||'Overview')+' · Mosaic Income';
 }
@@ -617,7 +620,7 @@ async function riskView(){
   if(unresolvedLink)html+=notice('The linked indicator is not available in this view. Select another indicator below.');
   const alerts=indicatorAlerts(isOverview?catalog.indicators:all);
   html+=alerts.summary;
-  if(isOverview)html+=await overviewBrief()+await visitBrief()+'<h2>Across the economy</h2>'+await overviewCards();
+  if(isOverview)html+=await overviewBrief()+await visitBrief()+'<h2>Across the economy</h2>'+await overviewCards()+flowAtlasCallout();
   if(domain)html+=riskInsight(all)+referenceRateNotices(all.map(i=>i.series_id))+await domainMetrics(all);
   if(domain)html+=notice(domain[2],true);
   if(state.view==='housing')html+='<p><a href="?view=household">Explore outstanding adjustable-rate mortgages, new originations and payment resets</a></p>';
@@ -688,8 +691,8 @@ async function indicatorDetail(i){
 function cpiCoverageNotice(data){
   const rows=(data.indexes||[]).filter(row=>row?.date&&Number.isFinite(Date.parse(row.date))).sort((a,b)=>Date.parse(a.date)-Date.parse(b.date));
   if(!rows.length)return '';
-  const cutoff=new Date();cutoff.setUTCFullYear(cutoff.getUTCFullYear()-20);
-  const windowRows=rows.filter(row=>Date.parse(row.date)>=cutoff.getTime());
+  const windowRows=clip(rows,state.years);
+  const range=state.years?state.years+'-year window':'available history';
   const series={...(data.groups||{}),...(data.detail||{})};
   const gaps=Object.entries(series).flatMap(([id,label])=>{
     const observed=windowRows.filter(row=>Number.isFinite(row[id]));
@@ -708,10 +711,10 @@ function cpiCoverageNotice(data){
   const missingSummary=affected.length?affected.length+' of '+gapCount+' series have missing months.':'No series have missing months.';
   const emptySummary=empty.length?empty.length+' series have no readings in the selected window.':'';
   const text=gaps.length
-    ?'The full 20-year CPI history is retained. '+missingSummary+' '+emptySummary+' Other series and months remain available; missing values stay blank.'
-    :'The CPI page opens to a 20-year window. Available component histories are shown independently; missing source observations remain blank.';
+    ?'CPI indexes · '+range+' · '+missingSummary+' '+emptySummary+' Missing source values stay blank unless an estimate is marked.'
+    :'CPI indexes · '+range+' · Each series uses its own available dates.';
   const detail=gaps.length?'<details><summary>See affected CPI series ('+gaps.length+')</summary><ul>'+gaps.map(gap=>{
-    if(gap.empty)return '<li><strong>'+esc(gap.label)+'</strong>: no readings in the selected 20-year window.</li>';
+    if(gap.empty)return '<li><strong>'+esc(gap.label)+'</strong>: no readings in this window.</li>';
     const months=gap.missingMonths;
     const span=months.length+' missing month(s) between '+month(gap.first)+' and '+month(gap.last);
     const exact=months.length<=4?' ('+months.map(month).join(', ')+')':'';
@@ -774,22 +777,41 @@ async function macroView(){
     const lastEffect=effects.at(-1);
     const componentImpact=lastEffect?Object.values(d.groups).map(name=>({name,value:lastEffect[name]})).filter(item=>Number.isFinite(item.value)).sort((a,b)=>Math.abs(b.value)-Math.abs(a.value))[0]:null;
     const contributionFinding=componentImpact
-      ? `${componentImpact.name} had the largest component effect on the latest CPI change: ${componentImpact.value>0?'+':''}${fmt(componentImpact.value,2)} percentage points (${month(lastEffect.date)}).`
-      : 'No complete component contribution is available for the latest CPI period.';
-    html+=`<section class="panel"><h2>${esc(contributionFinding)}</h2><p class="caption">Percentage-point estimates · ${state.months}-month · Not seasonally adjusted</p>`;
-    if(effects.length){html+=keysHtml(effectNames,effectNames.map((k,n)=>k==='Unallocated difference'?'#a6adb7':palette[n%palette.length]));html+=plot([...effectNames.map((k,n)=>({type:'bar',x:effects.map(r=>r.date),y:effects.map(r=>r[k]),name:k,textposition:'none',text:effects.map(r=>estimateText(r,k)),hovertemplate:'%{x|%b %Y}<br>%{y:.2f} pp<br>%{text}<extra>%{fullData.name}</extra>',marker:{color:k==='Unallocated difference'?'#a6adb7':palette[n%palette.length],pattern:{shape:effects.map(r=>estimateText(r,k)?'/':'')}}})),cpiLine(effects,'Headline CPI','#172f4b')],{title:{text:contributionFinding},barmode:'relative',yaxis:{title:{text:'Percentage points / headline %'}}});html+=`<p class="caption">Navy line: headline CPI. Estimated components use dated December weights; the unallocated difference is shown explicitly. Effects coverage: ${date(effects[0].date)} – ${date(effects.at(-1).date)}. A wider History selection cannot extend contributions beyond verified annual basket weights; blank chart periods have no calculated effects.</p>`;}else html+=empty('No complete effect estimates in this window. Dated weights and all required comparison observations are necessary.');
-    html+=`<div class="download-row">${download('Download contribution estimates',effects,'cpi-effects.csv')}</div></section>`;
+      ? `${componentImpact.name} had the largest effect in ${month(lastEffect.date)} (${componentImpact.value>0?'+':''}${fmt(componentImpact.value,2)} percentage points)`
+      : 'CPI contributions by category';
+    html+=`<section class="panel" data-cpi-contributions><h2>${esc(contributionFinding)}</h2>`;
+    if(effects.length){
+      const from=month(effects[0].date),through=month(lastEffect.date);
+      const estimated=effects.filter(r=>r['Unofficial estimate']).length;
+      const coverage=`${from} – ${through} · ${effects.length} monthly estimates${estimated?' · '+estimated+' using an approximated index':''}`;
+      const colors=effectNames.map((k,n)=>k==='Unallocated difference'?'#a6adb7':palette[n%palette.length]);
+      const bars=effectNames.map((k,n)=>({
+        type:'bar',name:k,x:effects.map(r=>r.date),y:effects.map(r=>r[k]),
+        textposition:'none',text:effects.map(r=>estimateText(r,k)),
+        hovertemplate:'%{x|%b %Y}<br>%{y:.2f} pp<br>%{text}<extra>%{fullData.name}</extra>',
+        marker:{color:colors[n],pattern:{shape:effects.map(r=>estimateText(r,k)?'/':'')}}
+      }));
+      html+=`<p class="caption" data-effect-coverage>${esc(coverage)}</p>`;
+      if(effects.length<rates.length)html+='<p class="caption">Bars require all eight indexes and dated basket weights. The headline line can cover more months. Missing bars are unavailable estimates.</p>';
+      html+=keysHtml([...effectNames,'Headline CPI'],[...colors,'#172f4b']);
+      html+=plot([...bars,cpiLine(rates,'Headline CPI','#172f4b')],
+        {barmode:'relative',bargap:0.04,yaxis:{title:{text:'Percentage points / headline %'}}},
+        false,true,`CPI contributions to the ${state.months}-month change, ${coverage}. ${contributionFinding}`);
+      html+=`<p class="caption">Bars show estimated contributions in percentage points to the ${state.months}-month change. The navy line shows unadjusted headline CPI inflation. The unallocated difference reconciles the bars to the headline.</p>
+        <div class="download-row">${download('Download contribution estimates',effects,'cpi-effects.csv')}</div>`;
+    }else html+=empty('No complete effect estimates in this window. Dated weights and all required comparison observations are necessary.');
+    html+='</section>';
     const choices=[...Object.values(d.detail),...Object.values(d.groups)];
     const selectedLatest=state.cpiSeries.map(name=>({name,reading:latestAvailableReading(rates,name)})).filter(item=>item.reading);
     const leader=selectedLatest.slice().sort((a,b)=>b.reading.value-a.reading.value)[0];
     const comparisonFinding=leader
       ? `${leader.name} has the highest selected ${state.months}-month inflation rate at ${fmt(leader.reading.value)}%.`
       : 'No selected CPI series has a usable latest reading.';
-    html+=`<section class="panel"><h2>${esc(comparisonFinding)}</h2><p class="caption">Each series uses its latest available ${state.months}-month reading; dates can differ when source observations are missing.</p><div class="toolbar">${choices.map(k=>`<label class="check"><input type="checkbox" data-cpi-series="${esc(k)}" ${state.cpiSeries.includes(k)?'checked':''}>${esc(k)}</label>`).join('')}</div>${keysHtml(state.cpiSeries)}${state.cpiSeries.length?plot(state.cpiSeries.map((k,n)=>cpiLine(rates,k,palette[n%palette.length])),{title:{text:comparisonFinding},yaxis:{title:{text:`${state.months}-month change (%)`}}}):empty('Select at least one component to compare.')}</section>`;
+    html+=`<section class="panel"><h2>${esc(comparisonFinding)}</h2><p class="caption">Each series uses its latest available ${state.months}-month reading; dates can differ when source observations are missing.</p><div class="toolbar">${choices.map(k=>`<label class="check"><input type="checkbox" data-cpi-series="${esc(k)}" ${state.cpiSeries.includes(k)?'checked':''}>${esc(k)}</label>`).join('')}</div>${keysHtml(state.cpiSeries)}${state.cpiSeries.length?plot(state.cpiSeries.map((k,n)=>cpiLine(rates,k,palette[n%palette.length])),{yaxis:{title:{text:`${state.months}-month change (%)`}}},false,true,comparisonFinding):empty('Select at least one component to compare.')}</section>`;
     html+=breadthPanel(d,data);
     html+=macroTable(rates,'CPI component changes (%)','cpi-rates.csv');
     if(approximations?.indexes?.length)html+=`<div class="download-row">${download('Download approximated indexes and sources',approximations.indexes,'cpi-approximated-indexes.csv')}</div>`;
-    html+=`<section class="panel source-notes"><h2>How the estimates work</h2><p>Price-updated December relative-importance weights are applied to unadjusted indexes. Intervals spanning an annual basket change are calculated in separate segments. Rounded weights and indexes leave a residual; it is never normalized away. The optional approximation fills only the documented October 2025 gap when both adjacent indexes exist. Original observations are preserved. Resulting percent changes are unofficial estimates, not published BLS rates. Other missing months stay blank.</p><p>Verified weight years: ${Object.keys(d.weights).join(', ')}. Each basket expires after one year. Monthly changes contain seasonality and are not annualized. CPI is not the Federal Reserve’s PCE inflation target.</p><a href="https://www.bls.gov/cpi/tables/relative-importance/" target="_blank" rel="noopener noreferrer">BLS relative-importance tables</a></section>`;
+    html+=`<section class="panel source-notes"><h2>How the estimates work</h2><p>Price-updated December relative-importance weights are applied to unadjusted indexes. Intervals spanning an annual basket change are calculated in separate segments. Rounded weights and indexes leave a residual; it is never normalized away. The optional approximation fills only the documented October 2025 gap when both adjacent indexes exist. Original observations are preserved. Resulting percent changes are unofficial estimates, not published BLS rates. Other missing months stay blank.</p><p>Verified December weights cover ${Object.keys(d.weights).join(', ')}. Each basket expires after one year. Monthly changes contain seasonality and are not annualized. CPI is not the Federal Reserve’s PCE inflation target.</p><a href="https://www.bls.gov/cpi/tables/relative-importance/" target="_blank" rel="noopener noreferrer">BLS relative-importance tables</a> · <a href="https://www.bls.gov/bls/news-release/cpi.htm" target="_blank" rel="noopener noreferrer">Archived January CPI releases</a></section>`;
   }else{
     const rows=clip(d.points,state.years);if(!rows.length)return html+empty('GDP observations are unavailable in this window.');
     if(Date.parse(rows.at(-1).date)>Date.now())return html+notice('Future-dated GDP observations detected; current readings are withheld.');
@@ -897,6 +919,12 @@ async function compareView(){
   const chosen=results.find(p=>p.label===state.highlight),r=chosen.result;
   html+=answerPanel(state.highlight+' returned '+pct(r.annualized)+' annualized from '+state.start+' to '+state.end+', ending at '+money(r.endingValue)+' before fees and taxes.',state.end)+`<div class="metrics">${metric(`${state.highlight} annualized return`,pct(r.annualized),`${state.start}–${state.end}`)}${metric('Ending value',money(r.endingValue),state.real?'Purchasing-power dollars':'Nominal dollars')}${metric('Year-end drawdown',pct(r.drawdown),'Largest fall from a prior peak')}${r.volatility===null?'':metric('Annual volatility',pct(r.volatility),'Sample standard deviation')}</div>`;
   html+=`<section class="panel"><h2>${state.highlight} ended at ${money(r.endingValue)} over ${state.start}–${state.end}</h2>${keysHtml(mixes.map(p=>p.label))}${plot(results.map((p,n)=>line(p.result.path.filter(r=>r.year<=state.end),'value',p.label,palette[n],{opacity:p.label===state.highlight?1:.45,line:{color:palette[n],width:p.label===state.highlight?3.5:1.5}})),{yaxis:{type:state.log?'log':'linear',title:{text:'Portfolio value ($)'}},xaxis:{title:{text:'Year end'}}})}<h3>${esc(state.highlight)} · distance below its prior high</h3>${plot([line(r.path.filter(r=>r.year<=state.end).map(p=>({...p,drawdown:p.drawdown*100})),'drawdown','Drawdown','#b96077',{fill:'tozeroy'})],{height:240,yaxis:{title:{text:'Drawdown (%)'}}},true)}<p class="caption">Peak: ${r.peak??'none'} · trough: ${r.trough??'none'} · recovery: ${r.trough===null?'no decline':r.recovery??`not by ${data.manifest.last_year}`}. Recovery searches the remaining history beyond the selected window.</p></section>`;
+  const risk=riskReturn(results,state.highlight);
+  html+='<section class="panel"><h2>Risk and return by allocation</h2>'+
+    (risk?'<p class="caption">'+state.start+'–'+state.end+' · '+(state.real?'Inflation-adjusted':'Nominal')+' returns. The diamond marks '+esc(risk[1].text[0])+'. Each circle represents another mix. Identical results share a point.</p>'+
+      plot(risk,{hovermode:'closest',xaxis:{title:{text:'Annual volatility (%)'},rangemode:'tozero'},yaxis:{title:{text:'Annualized return (%)'},rangemode:'tozero'}},false,false,'Annual volatility versus annualized return for the allocations in the comparison table')+
+      '<p class="caption">Farther right means wider swings in calendar-year returns. Higher points earned more per year over the selected period.</p>':
+      '<p class="caption">Select at least two calendar years to compare annual volatility.</p>')+'</section>';
   const rows=results.map(p=>({Allocation:p.label,'Annualized return (%)':p.result.annualized*100,...(p.result.volatility===null?{}:{'Annual volatility (%)':p.result.volatility*100}),'Worst year (%)':p.result.worstYear*100,'Worst year':p.result.worstYearDate,'Drawdown (%)':p.result.drawdown*100,'Ending value ($)':p.result.endingValue,Recovery:p.result.trough===null?'No decline':p.result.recovery??`Not by ${data.manifest.last_year}`}));
   const wealth=r.path.filter(r=>r.year<=state.end).map((p,n)=>({year:p.year,...Object.fromEntries(results.map(v=>[v.label,v.result.path[n].value]))}));
   const annual=r.annual.filter(r=>r.year<=state.end).map((p,n)=>({year:p.year,...Object.fromEntries(results.map(v=>[v.label,v.result.annual[n].return]))}));
@@ -1054,6 +1082,17 @@ async function boomerView(){
       plot(['actual','model','baseline'].map((key,i)=>line(pp.map(p=>({...p,[key]:100*p[key]})),key,['Actual real stocks','Demographic model','Historical mean'][i],palette[i])),{xaxis:{type:'linear',autorange:true},yaxis:{title:'Annual real return (%)'}},false,false,'Annual actual and model real stock returns versus historical mean')+
       '<p class="caption">Latest training coefficient: '+esc(fmt(100*predictive.lastBeta,2))+' return percentage points per percentage-point change in lagged Boomer wealth share. '+(predictive.modelRmse<predictive.baselineRmse?'The demographic model has lower error in this sample only.':'The demographic model did not beat the historical average in this sample.')+' No real-time out-of-sample claim: the DFA is revised and interpolated, and the evaluation history predates this research plan.</p>'+
       '<div class="download-row">'+download('Download prediction evaluation',pp,'mosaic-boomer-prediction.csv')+'</div>';
+    const errors=errorRows(pp);
+    if(errors.length)html+='<h3>How far off was each estimate?</h3>'+
+      '<p class="caption">Shorter bars mean smaller absolute errors in real stock returns. Each estimate uses earlier years only. The summary above gives larger misses more weight through RMSE.</p>'+
+      keysHtml(['Demographic model','Historical mean'],[palette[1],palette[2]])+
+      plot(['Model error (pp)','Mean error (pp)'].map((key,i)=>({type:'bar',name:['Demographic model','Historical mean'][i],
+        x:errors.map(r=>r.Year),y:errors.map(r=>r[key]),marker:{color:palette[i+1]},
+        hovertemplate:'%{y:.2f} pp<extra>%{fullData.name}</extra>'})),
+        {barmode:'group',xaxis:{type:'category',nticks:6},yaxis:{title:{text:'Absolute error (pp)'},rangemode:'tozero'}},
+        false,false,'Absolute annual errors of the demographic model and historical mean')+
+      '<details><summary>Annual errors and training years</summary>'+table(errors)+
+      download('Download annual errors',errors,'mosaic-boomer-errors.csv')+'</details>';
   }else html+=empty('Pending verified cohort history and the locked minimum sample. No predictive result is shown.');
   html+='</section><section class="panel"><h2>What would weaken the thesis?</h2><ul><li>Wealth shares do not fall persistently, or asset sales are offset by younger households, institutional investors or foreign capital.</li><li>The regime change is explained by inflation, monetary policy, valuation, productivity or fiscal policy without demographic variables.</li><li>Lagged cohort measures fail to improve forecasts relative to simple benchmarks, or results disappear in other aging countries or after excluding crisis years.</li></ul><p>Further tests (not run): actual net transactions and inheritances; housing inventory and affordability; inflation and real rates; monetary/fiscal response; a country panel with age-adjusted and time controls.</p></section>'+
     '<details class="panel"><summary>Locked specifications, sources and limitations</summary><p>Version 1 · December 21, 2026. Baby Boomers are the 1946–1964 birth cohort; 2011 and 2029 are the years its earliest and latest birth cohorts turn 65, not retirement dates. The paper describes a possible post-2020 transition; the compact window is fixed at 1987–2020, with 1946–1986 for context. These dates are historical hypotheses chosen after the events, not independent holdout evidence. No fixed-period cycle is fitted.</p><p>The Fed DFA uses the generation of the household reference person and estimates quarterly distribution from Financial Accounts and Survey of Consumer Finances; interpolation, extrapolation and revisions limit interpretation. Corporate equities and mutual fund shares are not all retirement equity exposure. Real estate is not a count of listed homes.</p><p>Predictive diagnostic: expanding-window OLS with intercept for annual real equity returns on the change in Boomer net worth share from Q4 of t−3 to Q4 of t−2, compared to the training mean. Minimum 15 training observations; fixed 2015 start and minimum 10 evaluation years. Both models exclude target-year and later returns. RMSE is descriptive; vintage data and independent prospective evidence are required.</p><p><a href="'+THESIS+'" target="_blank" rel="noopener noreferrer">Istari Capital: The Boomer Bubble</a> · <a href="https://www.federalreserve.gov/releases/z1/dataviz/dfa/" target="_blank" rel="noopener noreferrer">Federal Reserve DFA methodology</a> · <a href="'+DFA_SOURCE+'" target="_blank" rel="noopener noreferrer">Federal Reserve generation-share CSV</a> · <a href="https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/histretSP.html" target="_blank" rel="noopener noreferrer">Damodaran’s historical returns</a> · <a href="https://www.nber.org/papers/w6774" target="_blank" rel="noopener noreferrer">Poterba: counterevidence on asset returns</a>.</p><p>Economic and financial research only; no investment recommendation, live risk signal, or market forecast. <a href="https://github.com/jasonnees/mosaic-intelligence-public/blob/main/docs/BOOMER_CYCLE_RESEARCH.md">Read the research protocol.</a></p></details>';
@@ -1064,29 +1103,34 @@ async function cyclesView(){
   let payload=null;
   try{payload=await load('cycles-source-audit');}catch(e){rethrowViewError(e);}
   const audit=verifiedJstAudit(payload);
+  let portfolio=null;
+  try{portfolio=await load('portfolio');}catch(e){rethrowViewError(e);}
   const rows=[
-    {Hypothesis:'Credit expansion contains information about systemic banking crises.',Test:'Replicate the published credit-growth crisis specification on its documented sample; then use it as a locked benchmark.',Result:'Not run. The calibration and empirical tests are pending.',Verdict:'Pending'},
-    {Hypothesis:'Countries move through recurring financial conditions with variable duration.',Test:'Estimate country-year states from six predeclared composites using a duration-aware regime model; fit only on training data.',Result:'Not run. No states or duration estimates are published.',Verdict:'Pending'},
-    {Hypothesis:'A shared global wave captures synchronization across countries.',Test:'Measure the share of countries in each state, with country and time-block uncertainty.',Result:'Not run. Cross-country synchronization has not been estimated.',Verdict:'Pending'},
-    {Hypothesis:'Financial state adds out-of-sample value beyond credit growth and the unconditional baseline.',Test:'Expanding-window crisis-risk and forward-real-return comparisons; report AUC, Brier score, calibration, and block-bootstrap intervals.',Result:'Not run. No forecast or performance claim is available.',Verdict:'Pending'},
-    {Hypothesis:'Fixed-period spectral peaks exceed what red-noise can produce.',Test:'Growth rates and one-sided filtered composites against simulated AR(1) nulls, with adjustment for all scanned periods.',Result:'Not run. No cycle period is assumed or selected.',Verdict:'Pending'},
-    {Hypothesis:'Financial waves can drift in duration and strength.',Test:'Wavelet sensitivity and turning-point durations/amplitudes for credit and house prices; compare with predeclared medium-term benchmarks.',Result:'Not run. No wavelet or turning-point estimates are published.',Verdict:'Pending'},
-    {Hypothesis:'Crisis timing clusters within a state or phase.',Test:'Compare crisis-phase clustering with a memoryless benchmark and test whether elapsed time changes crisis hazard.',Result:'Not run. Crisis chronology has not been folded onto estimated phases.',Verdict:'Pending'},
+    {question:'Can we reproduce the published link between credit growth and banking crises?',Test:'Replicate the published credit-growth crisis specification on its documented sample; then use it as a locked benchmark.',Result:'Not run. The calibration and empirical tests are pending.',Verdict:'Pending'},
+    {question:'Do financial conditions recur, and how long do they last?',Test:'Estimate country-year states from six predeclared composites using a duration-aware regime model; fit only on training data.',Result:'Not run. No states or duration estimates are published.',Verdict:'Pending'},
+    {question:'Do countries move together?',Test:'Measure the share of countries in each state, with country and time-block uncertainty.',Result:'Not run. Cross-country synchronization has not been estimated.',Verdict:'Pending'},
+    {question:'Does knowing the financial state add information beyond credit growth?',Test:'Expanding-window crisis-risk and forward-real-return comparisons; report AUC, Brier score, calibration, and block-bootstrap intervals.',Result:'Not run. No forecast or performance claim is available.',Verdict:'Pending'},
+    {question:'Is there evidence of a regular rhythm?',Test:'Growth rates and one-sided filtered composites against simulated AR(1) nulls, with adjustment for all scanned periods.',Result:'Not run. No cycle period is assumed or selected.',Verdict:'Pending'},
+    {question:'Do waves change in length or strength?',Test:'Wavelet sensitivity and turning-point durations/amplitudes for credit and house prices; compare with predeclared medium-term benchmarks.',Result:'Not run. No wavelet or turning-point estimates are published.',Verdict:'Pending'},
+    {question:'Are crises more common in some phases?',Test:'Compare crisis-phase clustering with a memoryless benchmark and test whether elapsed time changes crisis hazard.',Result:'Not run. Crisis chronology has not been folded onto estimated phases.',Verdict:'Pending'},
   ];
   const warnings=[];
-  if(!audit)warnings.push(payload==null?'Build-time JST coverage audit is unavailable; empirical results are withheld.':'Build-time JST coverage audit does not match the pinned Release 6 source or is incomplete; source metrics and empirical results are withheld.');
+  if(!audit)warnings.push(payload==null?'The JST coverage audit is unavailable. Sample details are withheld.':'The audit does not match the pinned Release 6 source or is incomplete. Sample details are withheld.');
   else{
     const incomplete=(audit.coverage_by_variable||[]).filter(v=>v.coverage_share<1).length;
-    if(incomplete)warnings.push(`Uneven coverage: ${incomplete} of ${audit.jst_variable_count} variables have at least one missing country-year. Composite and outcome coverage will be reported with each estimate.`);
+    if(incomplete)warnings.push(`Uneven coverage: ${incomplete} of ${audit.jst_variable_count} measures have gaps. Explore coverage by measure below.`);
   }
   const sourceDetails=audit?`<details class="panel"><summary>Source coverage and build verification</summary><div class="metrics">${metric('Sample',`${audit.first_year}–${audit.last_year}`,`${audit.distinct_years} distinct annual observations`)}${metric('Economies',audit.country_count,'Country identifiers in workbook')}${metric('Country-years',fmt(audit.row_count,0),`${audit.duplicate_country_year_rows} duplicate country-year rows`)}${metric('Variables',audit.jst_variable_count,'Documented analytical fields')}</div><p class="caption">Source SHA-256: <code class="jst-digest">${esc(audit.sha256)}</code> · source review ${esc(audit.consulted)} · raw workbook is not published.</p></details>`:'<details class="panel"><summary>Source coverage and build verification</summary><p>Awaiting the pinned build-time JST audit. No assumed endpoints are presented as verified.</p></details>';
-  const warningPanel=warnings.length?`<section class="panel data-alerts" aria-label="JST data warnings"><h2>Data warnings first</h2><ul>${warnings.map(w=>`<li><strong>${esc(w)}</strong></li>`).join('')}</ul></section>`:'<section class="panel data-alerts" aria-label="JST data warnings"><h2>Data warnings</h2><p>No structural source warnings were detected in the coverage audit. Variable histories remain uneven; see the source coverage rules in the research plan.</p></section>';
-  const researchStatus=audit?`Reviewed ${esc(audit.consulted)}: the Release 6 sample is verified. None of the seven planned tests has run, so there are no cycle findings yet.`:'The coverage audit is unavailable or flagged a structural issue. The seven planned tests remain unrun; no cycle findings are available.';
-  return intro('EXPERIMENTAL RESEARCH','Cycles & waves (experimental)','A Mosaic research framework for variable-length financial states, country synchronization, and out-of-sample evaluation using the JST Macrohistory Database.')+
-    warningPanel+
-    `<section class="panel cycles-summary"><h2>Research status</h2><p class="answer-copy">${esc(researchStatus)}</p><div class="metrics">${metric('Sample',audit?`${audit.first_year}–${audit.last_year}`:'Unavailable',audit?`${audit.distinct_years} annual years`:'Coverage audit not available')}${metric('Economies',audit?audit.country_count:'Unavailable','Advanced economies in Release 6')}${metric('Evidence','0 of 7 tests run','No cycle conclusion yet')}</div><p class="caption">Exploratory research only: no forecast, signal, or current reading. <a href="https://github.com/jasonnees/mosaic-intelligence-public/blob/main/docs/CYCLES_WAVES_PREREGISTRATION.md">Read the preregistered plan</a>.</p></section>`+
-    sourceDetails+
-    '<section class="panel"><h2>Evidence status</h2><p class="caption">The analysis has not run, so there are no empirical results to report.</p><p><strong>All seven predeclared tests are pending.</strong> Pending does not support or reject a hypothesis.</p><details><summary>Review hypotheses and planned tests</summary>'+table(rows)+'</details></section>'+
+  const warningPanel=`<p class="cycle-warning data-alerts" role="region" aria-label="JST data warnings"><strong>JST data</strong> · ${esc(warnings.join(' ')||'Coverage varies across series. Check the source review below.')}</p>`;
+  const html=intro('EXPERIMENTAL RESEARCH','Cycles & waves (experimental)','Do financial booms repeat on a schedule? Compare Samuel Benner’s calendar with U.S. history and explore the international credit study.')+
+    bennerPanel()+warningPanel+
+    `<section class="panel cycles-summary"><div class="eyebrow">JST Macrohistory · International study</div>
+      <h2>Do financial conditions recur across countries?</h2>
+      <p><strong>${rows.filter(row=>row.Verdict!=='Pending').length} of ${rows.length} tests run.</strong> ${audit?`The Release 6 sample is verified. It spans ${audit.country_count} economies from ${audit.first_year}–${audit.last_year}. Automated source check · ${esc(audit.consulted)}.`:'Sample · Unavailable until the source check passes.'} No cycle findings are available yet.</p>
+      <p>First we will try to reproduce a published study of credit growth and banking crises. The Benner comparison above uses different data and does not count toward these tests.</p>
+      <div class="cycle-questions">${rows.map(row=>`<details><summary>${esc(row.question)} <span>${esc(row.Verdict)}</span></summary><p>${esc(row.Test)}</p><p class="caption">${esc(row.Result)}</p></details>`).join('')}</div>
+      <p class="caption"><a href="https://github.com/jasonnees/mosaic-intelligence-public/blob/main/docs/CYCLES_WAVES_PREREGISTRATION.md">Read the preregistered plan</a> · <a href="?view=regimes">Compare U.S. returns by growth and inflation</a></p>
+    </section>`+coveragePanel(audit)+sourceDetails+
     '<section class="panel"><h2>What the data can and cannot test</h2><div class="grid-equal">'+
       '<article class="panel"><h3>Annual timing</h3><p>Annual observations can distinguish broad multi-year regimes. They cannot establish turning points to the day or month, and dating rules will be reported with uncertainty.</p></article>'+
       '<article class="panel"><h3>Finite horizon</h3><p>A finite annual panel can contain only a limited number of independent financial waves. Usable observations vary by country and variable; sample endpoints and counts are shown above only when the pinned coverage audit is available.</p></article>'+
@@ -1114,7 +1158,8 @@ async function cyclesView(){
       '<li><a href="https://www.nber.org/papers/w15512" target="_blank" rel="noopener noreferrer">Moritz Schularick and Alan M. Taylor (2012), “Credit Booms Gone Bust: Monetary Policy, Leverage Cycles, and Financial Crises, 1870–2008,” <em>American Economic Review</em>, 102(2), 1029–1061.</a></li>'+
       '<li>Òscar Jordà et al. (2019), “The Rate of Return on Everything, 1870–2015,” <em>Quarterly Journal of Economics</em>, 134(3), 1225–1298.</li>'+
       '<li>Òscar Jordà, Björn Richter, Moritz Schularick, and Alan M. Taylor (2021), “Bank Capital Redux: Solvency, Liquidity, and Crisis,” <em>Review of Economic Studies</em>, 88(1), 260–286.</li><li><a href="https://www.bis.org/publications/aer-2018/stronger-expansion-how-make-it-last" target="_blank" rel="noopener noreferrer">BIS, “A stronger expansion: how to make it last” (2018), medium-term financial-cycle bands.</a></li><li><a href="https://www.nber.org/papers/w23429" target="_blank" rel="noopener noreferrer">James D. Hamilton (2017), “Why You Should Never Use the Hodrick–Prescott Filter,” NBER Working Paper 23429.</a></li>'+
-    '</ul><p><strong>JST source consultation date:</strong> December 13, 2026. The source is revised. The build pins SHA-256 <code class="jst-digest">'+esc(JST_SHA256)+'</code>; the build stops if the source changes until the new release is reviewed. <a href="?view=jst">See the database guide and full variable overview</a>.</p></section>';
+    '</ul><p><strong>Original JST source consultation date:</strong> December 13, 2026. The source is revised. The build pins SHA-256 <code class="jst-digest">'+esc(JST_SHA256)+'</code>; the build stops if the source changes until the new release is reviewed. <a href="?view=jst">See the database guide and full variable overview</a>.</p></section>';
+  return {html,audit,portfolio};
 }
 
 // protectPortwatchSnapshot has already removed every old shipping observation.
@@ -1181,6 +1226,46 @@ async function realDollarPanel(healthOnly=false){
     html+='<details><summary>Comparison method</summary><p>The chart follows the History dropdown. The benchmark always uses the complete prior-month history since January 2006, regardless of the history dropdown. Percentile counts observations below the latest level plus half of ties, divided by the number of prior observations. The 12-month percentage change uses the actual index observation in the same reference month one year earlier. No gaps are filled; the benchmark is withheld when any month is missing. Index weights and published values may be revised; historical comparisons use the latest available vintage and do not measure fundamental currency fair value.</p></details>';
     return html+attribution+'</section>';
   }catch(e){rethrowViewError(e);return heading+notice('Official real dollar history unavailable or belongs to another release.')+attribution+'</section>';}
+}
+
+function flowAtlasCallout(){
+  return '<section class="panel flow-callout"><div><h2>Follow the money</h2><p>Explore capital flows, U.S. trade, and foreign Treasury holdings through proportional diagrams.</p></div><a class="flow-link" href="?view=flows">Open the flow atlas <span aria-hidden="true">→</span></a></section>';
+}
+
+async function flowAtlasView(){
+  let html=intro('FINANCIAL CONNECTIONS','Flow atlas','Explore the federal budget, international trade, capital flows and Treasury holdings. Band width represents the reported dollar amount.');
+  let payload;
+  try{payload=await load('macro-watch');}
+  catch(e){rethrowViewError(e);return html+notice('The Macro Watch snapshot could not be verified. Check for an update and try again.');}
+  const atlas=flowAtlas(payload,catalog);
+  atlas.budget=budgetFlow(payload,catalog,state.budgetPeriod);
+  const panels=[
+    ['tic','Cross-border capital flows','Treasury TIC net private and official portfolio flows'],
+    ['trade','U.S. trade with the world','BEA imports and exports of goods and services'],
+    ['holdings','Who holds U.S. Treasuries abroad?','Treasury TIC Table 5 month-end holdings'],
+    ['budget','U.S. federal budget','U.S. Treasury · Monthly Treasury Statement, tables 3 and 9'],
+  ];
+  const unavailable=panels.filter(([id])=>!atlas[id]);
+  if(unavailable.length)html+=notice('Unavailable, out-of-date or unreconciled: '+unavailable.map(([,title])=>title).join('; ')+'. These exhibits are withheld rather than estimated.');
+  html+='<div class="flow-atlas-grid">';
+  for(const [id,title,source] of panels){
+    const model=atlas[id];
+    if(!model){html+='<section class="panel flow-panel" data-flow="'+id+'"><h2>'+esc(title)+'</h2>'+empty('No verified current diagram is available.')+'<p class="caption">'+esc(source)+'</p></section>';continue;}
+    const dateLabel=id==='holdings'?date(model.period):month(model.period);
+    const rows=model.rows.map(([measure,value])=>({Measure:measure,'Amount ($ billions)':fmt(value,3)}));
+    const exportRows=model.rows.map(([measure,value])=>({Measure:measure,'Amount ($ billions)':value,Observation:model.period,Period:model.kind,Source:model.sources.map(s=>s.label+' '+s.url).join('; '),Retrieved:catalog.generated}));
+    const chart=model.links.length?'<div class="flow-chart-scroll" role="region" aria-label="'+esc(title+' diagram; scroll horizontally if needed')+'" tabindex="0">'+
+      plot([sankeyTrace(model,esc)],{height:id==='budget'?530:id==='holdings'?420:300,margin:{l:24,r:24,t:16,b:16},hovermode:'closest',font:{family:'-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif',size:13,color:'#213348'},xaxis:{visible:false},yaxis:{visible:false}},false,false,title+' · '+model.kind+' · '+dateLabel)+
+      '</div>':empty('All reported components are zero for this period.');
+    html+='<section class="panel flow-panel" data-flow="'+id+'">'+
+      '<div class="flow-panel-heading"><div><p class="flow-meta">'+esc(model.kind)+' · '+esc(dateLabel)+'</p><h2>'+esc(title)+'</h2><p class="caption">'+esc(model.subtitle)+'</p></div>'+
+      '<div class="flow-stat"><span>'+esc(model.summary.label)+'</span><strong>$'+fmt(model.summary.value,model.summary.value>=100?1:3)+'B</strong></div></div>'+
+      (id==='budget'?'<label class="field">Budget period<select id="budget-period"><option value="month">Monthly</option><option value="fytd" '+(state.budgetPeriod==='fytd'?'selected':'')+'>Fiscal year to date</option></select></label>':'')+
+      chart+'<p class="caption flow-note">' +esc(model.note)+'</p>'+
+      '<details class="flow-data"><summary>View values and export data</summary>'+table(rows)+'<div class="download-row">'+download('Download diagram data',exportRows,'mosaic-'+id+'-flow.csv')+'</div></details>'+
+      '<p class="caption flow-source">Source: '+model.sources.map(s=>'<a href="'+esc(s.url)+'" target="_blank" rel="noopener noreferrer">'+esc(s.label)+'</a>').join(' · ')+' · Snapshot retrieved '+esc(date(catalog.generated))+'.</p></section>';
+  }
+  return html+'</div><p class="caption">The diagrams use the latest verified observation for each source; periods may differ across exhibits. Values may be revised. <a href="?view=macro">See source freshness and the historical charts in Global Macro Watch.</a></p>';
 }
 
 async function macroWatchView(){
@@ -1270,6 +1355,7 @@ async function macroWatchView(){
     html+='<h3>'+ (holdingsCurrent?'Foreign holdings over the published history':'Historical foreign holdings (not a current reading)')+'</h3><p class="caption">Table 5 is a rolling recent history; figures are revised by Treasury. The official subtotal is included in total holdings.</p>'+keysHtml(['All foreign holdings','Foreign official'],['#315e8e','#5995b0'])+plot([line(holdingsPoints.map(p=>({date:p.date,value:p.grand_total_billions/1000})),'value','All foreign holdings','#315e8e'),line(holdingsPoints.map(p=>({date:p.date,value:p.foreign_official_billions/1000})),'value','Foreign official','#5995b0')],{xaxis:{autorange:true,type:'date',automargin:true},yaxis:{title:{text:'Trillions of U.S. dollars'},automargin:true}},false,false);
   }
   html+='<p class="caption"><a href="https://home.treasury.gov/data/treasury-international-capital-tic-system-home-page/tic-securities-b">Source: U.S. Treasury TIC securities data</a> · <a href="https://ticdata.treasury.gov/resource-center/data-chart-center/tic/Documents/slt_table5.txt">Download Table 5</a></p></section>';
+  html+=flowAtlasCallout();
   html+='<details class="panel macro-us-context"><summary><strong>U.S. debt, auction, capital-flow, and trade context</strong></summary>';
   const debtPoints=data.series?.sovereign_debt||[],debtLatest=[...data.series?.sovereign_debt||[]].reverse().find(p=>Number.isFinite(p.total_public_debt));
   if(debtPoints.length)html+=`<section class="panel"><h2>${debtLatest?'U.S. federal debt is $'+fmt(debtLatest.total_public_debt/1e12,2)+' trillion':'U.S. federal debt · reading unavailable'}</h2><p class="caption">Daily debt outstanding and recent marketable-security auction results from Treasury. Auction yields and bid-to-cover ratios are context, not calibrated stress alerts; this remains a U.S.-only panel.</p>${plot([line(debtPoints.map(p=>({date:p.date,value:p.total_public_debt/1e12})),'value','Total federal debt','#315e8e',{mode:'lines+text',text:debtPoints.map((p,n)=>n===debtPoints.length-1?' Total debt':''),textposition:'middle right'}),line(debtPoints.map(p=>({date:p.date,value:p.debt_held_by_public/1e12})),'value','Debt held by public','#5995b0',{mode:'lines+text',text:debtPoints.map((p,n)=>n===debtPoints.length-1?' Held by public':''),textposition:'middle right'})],{xaxis:{autorange:true,type:'date',automargin:true},yaxis:{title:{text:'Trillions of U.S. dollars'},automargin:true}})}</section>`;
@@ -1570,11 +1656,15 @@ async function render(editedField=null){
   rendering=true;
   const current=++task;activeView={task:current,epoch:refreshEpoch,catalog};plots=[];downloads=new Map();
   try{
-    let html=['regimes','fiscal','lookalikes'].includes(state.view)?await studies.view(catalog):state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='cycles'?await cyclesView():state.view==='boomer'?await boomerView():state.view==='health'?await healthView():state.view==='sovereign'?await sovereignView():state.view==='valuation'?await valuationView():state.view==='stocks'?await stockValuationView():state.view==='companies'?await companyResearchView():state.view==='household'?await householdView():state.view==='macro'?await macroWatchView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():state.view==='income'?lab.incomeView(await load('portfolio')):['cpi','gdp'].includes(state.view)?await macroView():await riskView();
+    let html=['regimes','fiscal','lookalikes'].includes(state.view)?await studies.view(catalog):state.view==='method'?methodView():state.view==='jst'?jstView():state.view==='cycles'?await cyclesView():state.view==='boomer'?await boomerView():state.view==='health'?await healthView():state.view==='sovereign'?await sovereignView():state.view==='valuation'?await valuationView():state.view==='stocks'?await stockValuationView():state.view==='companies'?await companyResearchView():state.view==='household'?await householdView():state.view==='macro'?await macroWatchView():state.view==='flows'?await flowAtlasView():state.view==='history'?await historyView():state.view==='portfolio'?await portfolioView():state.view==='compare'?await compareView():state.view==='income'?lab.incomeView(await load('portfolio')):['cpi','gdp'].includes(state.view)?await macroView():await riskView();
     if(current!==task)return;
     if(state.view==='income'){
       lab.mountIncome($('#content'),html,editedField);
       lab.trials.labelTables();
+    }
+    else if(state.view==='cycles'){
+      $('#content').innerHTML=html.html;
+      bindCycles($('#content'),html.audit,html.portfolio,{esc,pct});
     }
     else $('#content').innerHTML=html;
     if(state.view==='companies')mountCompanyResearch($('#content'),{rerender:()=>render()});
@@ -1747,6 +1837,11 @@ document.addEventListener('change',e=>{
   else if(['balance','start','end'].includes(t.id)){state[t.id]=t.valueAsNumber;if(t.id!=='balance')state.scenario=-1;}
   else if(['real','log'].includes(t.id))state[t.id]=t.checked;
   else if(t.id==='highlight')state.highlight=t.value;
+  else if(t.id==='budget-period'){
+    state.budgetPeriod=t.value;
+    render().then(()=>$('#budget-period')?.focus({preventScroll:true}));
+    return;
+  }
   else return;
   render(t.closest('#household,#income-calendar')?t.id:null);
 });
