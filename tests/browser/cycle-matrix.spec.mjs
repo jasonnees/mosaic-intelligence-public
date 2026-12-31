@@ -1,0 +1,23 @@
+import {jstAuditFixture} from '../fixtures/jst-audit.mjs';
+import {test,expect,openView} from './fixtures.mjs';
+test('Benner matrix uses all calendars and horizons, follows asset selection, and exports comparisons',async({page})=>{
+  await page.route('**/data/cycles-source-audit.json',route=>route.fulfill({json:jstAuditFixture()}));
+  await openView(page,'cycles','Cycles & waves (experimental)');
+  const matrix=page.locator('#cycle-matrix');
+  await expect(matrix.getByRole('table')).toBeVisible();
+  await expect(matrix.locator('tbody tr')).toHaveCount(3);
+  await expect(matrix.locator('tbody td')).toHaveCount(9);
+  await expect(matrix.locator('tbody td strong')).toHaveCount(9);
+  await expect(matrix.locator('tbody td small').first()).toContainText('n=');
+  await expect(matrix).toContainText('Periods may overlap and marked samples are small');
+  const before=await matrix.locator('tbody').innerText();
+  await page.locator('#cycle-asset').selectOption('treasuries');
+  await expect(matrix).toContainText('10-year Treasuries');
+  await expect(matrix.locator('tbody td strong')).toHaveCount(9);
+  expect(await matrix.locator('tbody').innerText()).not.toBe(before);
+  const [downloaded]=await Promise.all([page.waitForEvent('download'),matrix.getByRole('button',{name:'Download calendar comparison'}).click()]);
+  expect(downloaded.suggestedFilename()).toBe('benner-calendar-comparison.csv');
+  const stream=await downloaded.createReadStream();let csv='';for await(const chunk of stream)csv+=chunk.toString();
+  expect(csv).toContain('Difference (pp)');expect(csv).toContain('Marked periods');expect(csv).toContain('10-year Treasuries');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(()=>innerWidth)+2);
+});

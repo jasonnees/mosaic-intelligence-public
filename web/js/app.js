@@ -1723,7 +1723,7 @@ async function render(editedField=null){
     }
     else if(state.view==='cycles'){
       $('#content').innerHTML=html.html;
-      bindCycles($('#content'),html.audit,html.portfolio,{esc,pct});
+      bindCycles($('#content'),html.audit,html.portfolio,{esc,pct,download});
     }
     else $('#content').innerHTML=html;
     // Keep attribution beside the first chart without preceding the main insight.
