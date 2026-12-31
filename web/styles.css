@@ -385,6 +385,27 @@ main:has(.overview-title) #snapshot-status .notice{clear:both}
 .panic-axis{margin-left:var(--axis);display:flex;justify-content:space-between}
 @media(max-width:500px){.panic-timeline{--axis:76px;font-size:11px}}
 
+/* Selected-country schematic: no political boundaries or land-area scaling. */
+.sovereign-map-regions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;margin:18px 0}
+.sovereign-map-region{min-width:0;background:#f4f7fa;border:1px solid #dae3eb;border-radius:10px;padding:12px}
+.sovereign-map-region h3{font-size:.9rem;margin:0 0 10px}
+.sovereign-map-countries{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.sovereign-map-tile{border:1px solid #bacddc;min-width:0;min-height:112px;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:4px;padding:10px;border-radius:7px;overflow-wrap:anywhere}
+.sovereign-map-code{font-size:.7rem;font-weight:700;letter-spacing:.09em}
+.sovereign-map-country{font-size:.75rem;line-height:1.3}
+.sovereign-map-value{font-size:1.28rem;font-variant-numeric:tabular-nums;line-height:1.2;margin-top:auto}
+.sovereign-map-status{font-size:.7rem;line-height:1.35}
+.debt-band-under50{background:#e8f2f8;color:#193951}
+.debt-band-under100{background:#c9deed;color:#193951}
+.debt-band-under150{background:#9dbfd7;color:#193951}
+.debt-band-under200{background:#477c9f;color:#fff}
+.debt-band-over200{background:#244e78;color:#fff}
+.debt-band-missing{background:#fff;color:#536a7e;border-style:dashed}
+.debt-band-missing .sovereign-map-value{font-size:.84rem}
+.sovereign-map-legend{list-style:none;margin:0 0 15px;padding:0;display:flex;flex-wrap:wrap;gap:7px 16px;font-size:.8rem;color:#40596e}
+.sovereign-map-legend li{display:flex;gap:6px;align-items:center}
+.sovereign-map-legend li span{width:16px;height:16px;border:1px solid #bacddc;border-radius:3px;flex:none}
+
 /* Benner descriptive matrix: values and sample counts remain legible without color. */
 .cycle-heatmap{min-width:520px;font-variant-numeric:tabular-nums}
 .cycle-heatmap th{white-space:normal}
