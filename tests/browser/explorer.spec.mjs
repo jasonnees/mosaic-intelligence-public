@@ -434,19 +434,39 @@ for(const [view,title] of [['inflation','Inflation risk'],['cpi','CPI & componen
   test(`${title} charts honor the history range, including rapid changes`,async({page})=>{
     await openView(page,view,title);
     const control=page.getByLabel('History',{exact:true});
-    // The explicitly labeled crude-inventory exhibit intentionally presents
-    // the latest 52 reported periods, independently of the history selector.
-    // Every other chart must meet the existing range-controlled invariant.
-    const fixedSelector=view==='inflation' ? '.commodity-inventory .chart[aria-label="Historical weekly U.S. commercial crude inventories (million barrels)"]' : null;
-    const fixedCharts=fixedSelector ? await page.locator(fixedSelector).evaluateAll(els=>els.map(el=>({
-      type:el.layout?.xaxis?.type,autorange:el.layout?.xaxis?.autorange,dates:Array.from(el.data?.[0]?.x||[]),values:Array.from(el.data?.[0]?.y||[]),
-    }))) : [];
+    // The three explicitly named snapshot exhibits are not historical date series:
+    // crude inventories show 52 reported weeks; CPI shows one applicable basket;
+    // GDP shows one complete quarter. Preserve their exact values across range changes.
+    const fixedSelector={
+      inflation:'.commodity-inventory .chart[aria-label="Historical weekly U.S. commercial crude inventories (million barrels)"]',
+      cpi:'[data-cpi-composition] .chart[aria-label^="December "][aria-label$="CPI-U relative importance by major expenditure group"]',
+      gdp:'[data-gdp-bridge] .chart[aria-label^="Signed GDP contribution waterfall for "]'
+    }[view];
+    const fixedCharts=await page.locator(fixedSelector).evaluateAll(els=>els.map(el=>({
+      type:el.layout?.xaxis?.type,yType:el.layout?.yaxis?.type,autorange:el.layout?.xaxis?.autorange,
+      trace:el.data?.[0]?.type,orientation:el.data?.[0]?.orientation,label:el.getAttribute('aria-label'),
+      dates:Array.from(el.data?.[0]?.x||[]),values:Array.from(el.data?.[0]?.y||[]),
+      measure:Array.from(el.data?.[0]?.measure||[])
+    })));
     expect(fixedCharts.length).toBeLessThanOrEqual(1);
+    if(view!=='inflation')expect(fixedCharts).toHaveLength(1);
     for(const chart of fixedCharts){
-      expect(chart.type).toBe('date');expect(chart.autorange).toBe(true);
-      expect(chart.dates.length).toBeGreaterThan(0);expect(chart.dates.length).toBeLessThanOrEqual(52);
-      expect(chart.values).toHaveLength(chart.dates.length);
-      expect(chart.dates.every((d,i)=>Number.isFinite(Date.parse(d))&&(!i||Date.parse(d)>Date.parse(chart.dates[i-1])))).toBe(true);
+      if(view==='inflation'){
+        expect(chart.type).toBe('date');expect(chart.autorange).toBe(true);
+        expect(chart.dates.length).toBeGreaterThan(0);expect(chart.dates.length).toBeLessThanOrEqual(52);
+        expect(chart.values).toHaveLength(chart.dates.length);
+        expect(chart.dates.every((d,i)=>Number.isFinite(Date.parse(d))&&(!i||Date.parse(d)>Date.parse(chart.dates[i-1])))).toBe(true);
+      }else if(view==='cpi'){
+        expect(chart.trace).toBe('bar');expect(chart.orientation).toBe('h');expect(chart.yType).toBe('category');
+        expect(chart.dates).toHaveLength(8);expect(chart.values).toHaveLength(8);
+        expect(chart.dates.every(v=>Number.isFinite(v)&&v>=0)).toBe(true);
+        expect(Math.abs(chart.dates.reduce((sum,v)=>sum+v,0)-100)).toBeLessThanOrEqual(.004001);
+      }else{
+        expect(chart.trace).toBe('waterfall');expect(chart.type).toBe('category');
+        expect(chart.dates).toHaveLength(7);expect(chart.values).toHaveLength(7);
+        expect(chart.measure).toEqual(['relative','relative','relative','relative','relative','relative','total']);
+        expect(chart.values.every(Number.isFinite)).toBe(true);
+      }
     }
     async function check(years){
       await control.selectOption(String(years));
@@ -458,7 +478,11 @@ for(const [view,title] of [['inflation','Inflation risk'],['cpi','CPI & componen
         // (if shown) independently and retain the range assertion for all others.
         const fixedUnchanged=fixed.length===fixedCharts.length&&fixed.every((el,i)=>{
           const axis=el.layout?.xaxis,dates=Array.from(el.data?.[0]?.x||[]),values=Array.from(el.data?.[0]?.y||[]);
-          return axis?.type==='date'&&axis.autorange===true&&JSON.stringify(dates)===JSON.stringify(fixedCharts[i].dates)&&JSON.stringify(values)===JSON.stringify(fixedCharts[i].values);
+          const expected=fixedCharts[i];
+          return axis?.type===expected.type&&el.layout?.yaxis?.type===expected.yType&&axis.autorange===expected.autorange&&
+            el.data?.[0]?.type===expected.trace&&el.data?.[0]?.orientation===expected.orientation&&el.getAttribute('aria-label')===expected.label&&
+            JSON.stringify(dates)===JSON.stringify(expected.dates)&&JSON.stringify(values)===JSON.stringify(expected.values)&&
+            JSON.stringify(Array.from(el.data?.[0]?.measure||[]))===JSON.stringify(expected.measure);
         });
         return fixedUnchanged&&controlled.length>0&&controlled.every(el=>{
           const axis=el.layout?.xaxis;

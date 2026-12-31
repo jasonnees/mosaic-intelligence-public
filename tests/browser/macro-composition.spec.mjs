@@ -12,7 +12,7 @@ test('CPI composition shows eight published weights, source year and accessible 
   await openView(page,'cpi','CPI & components');
   const panel=page.locator('[data-cpi-composition]');
   await expect(panel).toContainText('published index weights, not dollar flows');
-  await expect(panel.getByRole('img')).toHaveAttribute('aria-label',/December \d{4} CPI-U relative importance/);
+  await expect(panel.getByRole('img',{name:/December \d{4} CPI-U relative importance/})).toHaveAttribute('aria-label',/December \d{4} CPI-U relative importance/);
   await expect(panel.locator('svg.main-svg').first()).toBeAttached();
   await panel.locator('summary').click();
   await expect(panel.locator('tbody tr')).toHaveCount(8);
@@ -28,7 +28,7 @@ test('GDP waterfall reconciles signed components, residual, and headline in one 
     await route.fulfill({response,json:data});
   });
   await openView(page,'gdp','GDP & components');
-  const panel=page.locator('[data-gdp-bridge]'),chart=panel.getByRole('img');
+  const panel=page.locator('[data-gdp-bridge]'),chart=panel.getByRole('img',{name:'Signed GDP contribution waterfall for 2026 Q3',exact:true});
   await expect(chart).toHaveAttribute('aria-label','Signed GDP contribution waterfall for 2026 Q3');
   await expect(chart.locator('svg.main-svg').first()).toBeAttached();
   await expect.poll(()=>chart.evaluateAll(els=>els[0]?.data?.[0]?.measure)).toEqual(['relative','relative','relative','relative','relative','relative','total']);
@@ -50,6 +50,6 @@ test('GDP waterfall withholds a material reconciliation error without suppressin
   await openView(page,'gdp','GDP & components');
   const panel=page.locator('[data-gdp-bridge]');
   await expect(panel).toContainText('materially differs');
-  await expect(panel.getByRole('img')).toHaveCount(0);
+  await expect(panel.locator('.chart')).toHaveCount(0);
   await expect(page.locator('#content')).toContainText('Verify the source before interpreting');
 });
