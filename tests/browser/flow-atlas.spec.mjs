@@ -3,17 +3,19 @@ import {flowFixture} from '../fixtures/flow-atlas.mjs';
 
 async function synthetic(page,change=()=>{}){
   const now=new Date();
+  let fixture;
   await page.route('**/data/catalog.json',async route=>{
     const response=await route.fetch(),catalog=await response.json();
-    const f=flowFixture(now,catalog.generated);
-    Object.assign(catalog,{expires:f.catalog.expires,mode:'live'});
+    fixture=flowFixture(now,catalog.generated);
+    change(fixture);
+    Object.assign(catalog,{expires:fixture.catalog.expires,mode:'live'});
     await route.fulfill({response,json:catalog});
   });
   await page.route(url=>/\/data\/(?:releases\/[a-f0-9]{64}\/)?macro-watch\.json$/.test(url.pathname),async route=>{
-    const response=await route.fetch(),payload=await response.json();
-    const f=flowFixture(now,payload.generated);
-    change(f);
-    await route.fulfill({response,json:f.data});
+    // The isolated preview intentionally lacks a live Macro Watch file.
+    // Match the intercepted catalog generation without requesting that file.
+    if(!fixture)throw Error('Flow fixture requested before catalog');
+    await route.fulfill({status:200,json:fixture.data});
   });
 }
 
